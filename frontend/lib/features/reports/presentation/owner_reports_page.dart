@@ -499,6 +499,7 @@ class _CompletedJobsTab extends StatelessWidget {
 
   static final NumberFormat _currency = NumberFormat.simpleCurrency();
   static final DateFormat _dateFormat = DateFormat('MMM d, yyyy');
+  static final DateFormat _timeFormat = DateFormat('h:mm a');
 
   @override
   Widget build(BuildContext context) {
@@ -512,16 +513,29 @@ class _CompletedJobsTab extends StatelessWidget {
     String durationLabel(Duration? duration) => duration == null
         ? '—'
         : '${duration.inHours}h ${duration.inMinutes.remainder(60)}m';
+    String timeLabel(DateTime? time) =>
+        time == null ? '—' : _timeFormat.format(time);
     String teamLabel(String? teamId) =>
         teamId == null ? 'Unassigned' : (teamNameFor[teamId] ?? teamId);
 
     final exportRows = <List<Object?>>[
-      ['Job', 'Client', 'Date', 'Duration', 'Team', 'Income'],
+      [
+        'Job',
+        'Client',
+        'Date',
+        'Start Time',
+        'End Time',
+        'Duration',
+        'Team',
+        'Income'
+      ],
       for (final row in rows)
         [
           row.estimateNumber,
           row.clientName,
           row.date,
+          row.startTime == null ? '' : _timeFormat.format(row.startTime!),
+          row.endTime == null ? '' : _timeFormat.format(row.endTime!),
           durationLabel(row.duration),
           teamLabel(row.teamId),
           row.income,
@@ -545,6 +559,8 @@ class _CompletedJobsTab extends StatelessWidget {
                 DataColumn(label: Text('Job')),
                 DataColumn(label: Text('Client')),
                 DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Start')),
+                DataColumn(label: Text('End')),
                 DataColumn(label: Text('Duration')),
                 DataColumn(label: Text('Team')),
                 DataColumn(label: Text('Income')),
@@ -555,6 +571,8 @@ class _CompletedJobsTab extends StatelessWidget {
                     DataCell(Text(row.estimateNumber)),
                     DataCell(Text(row.clientName)),
                     DataCell(Text(_dateFormat.format(row.date))),
+                    DataCell(Text(timeLabel(row.startTime))),
+                    DataCell(Text(timeLabel(row.endTime))),
                     DataCell(Text(durationLabel(row.duration))),
                     DataCell(Text(teamLabel(row.teamId))),
                     DataCell(Text(_currency.format(row.income))),

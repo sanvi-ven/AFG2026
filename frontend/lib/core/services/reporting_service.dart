@@ -128,6 +128,8 @@ class ReportingService {
         estimateNumber: job.estimateNumber,
         clientName: ClientProfileService.displayNameFor(clients, job.clientId),
         date: job.scheduledDate,
+        startTime: form?.startTime,
+        endTime: form?.endTime,
         duration: form?.endTime.difference(form.startTime),
         income: invoice?.total ?? job.total,
         teamId: job.teamId,
@@ -217,6 +219,8 @@ class CompletedJobRow {
     required this.estimateNumber,
     required this.clientName,
     required this.date,
+    this.startTime,
+    this.endTime,
     required this.duration,
     required this.income,
     required this.teamId,
@@ -226,6 +230,11 @@ class CompletedJobRow {
   final String estimateNumber;
   final String clientName;
   final DateTime date;
+
+  /// Start/end times the crew entered on the job completion form; null when
+  /// no form was submitted for this job.
+  final DateTime? startTime;
+  final DateTime? endTime;
   final Duration? duration;
   final double income;
   final String? teamId;
