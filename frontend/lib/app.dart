@@ -23,6 +23,8 @@ import 'features/legal/presentation/legal_document_page.dart';
 import 'features/auth/presentation/client_signup_page.dart';
 import 'features/auth/presentation/employee_signup_page.dart';
 import 'features/contracts/presentation/guardian_sign_page.dart';
+import 'features/auth/presentation/reset_password_page.dart';
+import 'core/services/url_cleanup_service.dart';
 import 'features/requests/presentation/request_form_page.dart';
 
 /// picks the app's very first screen based on the actual URL the browser
@@ -39,6 +41,10 @@ import 'features/requests/presentation/request_form_page.dart';
 /// calls (onGenerateRoute never runs on a cold load, only on a later push),
 /// which is fine for pages that are only ever reached from inside the app,
 /// but wasn't for these.
+// top-level finals initialize once, so a rebuild after the URL is cleaned
+// up still sees the original token
+final String _launchResetToken = Uri.base.queryParameters['token'] ?? '';
+
 Widget _resolveInitialHome() {
   final uri = Uri.base;
   if (uri.path == AppRouter.legalDocument) {
@@ -56,6 +62,13 @@ Widget _resolveInitialHome() {
   }
   if (uri.path == AppRouter.guardianSign) {
     return GuardianSignPage(token: uri.queryParameters['token'] ?? '');
+  }
+  if (uri.path == AppRouter.resetPassword) {
+    // read from the launch URL (captured once), then drop the one-time token
+    // from the address bar and browser history
+    final token = _launchResetToken;
+    replaceBrowserUrl(AppRouter.resetPassword);
+    return ResetPasswordPage(token: token);
   }
   return const _SessionGate();
 }

@@ -116,6 +116,9 @@ class AppRouter {
   // carve-out. No in-app Navigator.pushNamed ever targets this, since a
   // guardian never has an app session to push from.
   static const guardianSign = '/contracts/guardian-sign';
+  // also cold-link only: the emailed password reset link (see
+  // ResetPasswordPage and backend routes/password_reset.py)
+  static const resetPassword = '/reset-password';
 /// generates appropriate page route based on settings and passes role/auth context
   
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {

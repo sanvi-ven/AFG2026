@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../core/services/employee_profile_service.dart';
+import '../../../core/services/password_reset_api_service.dart';
 import '../../../core/state/client_session.dart';
 import '../../../core/state/employee_session.dart';
 import '../../../models/legal_document.dart';
@@ -60,16 +61,9 @@ class _LoginPageState extends State<LoginPage> {
   String _authErrorMessage(
     FirebaseAuthException error, {
     required String fallback,
-    bool isReset = false,
   }) {
     switch (error.code) {
       case 'user-not-found':
-        // Only reachable on the reset path if email-enumeration protection is off.
-        if (isReset) {
-          return 'No account was found with that email address.';
-        }
-        continue wrongCredentials;
-      wrongCredentials:
       case 'invalid-credential':
       case 'invalid-login-credentials':
       case 'wrong-password':
@@ -171,20 +165,25 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      // Anchor's own reset (backend routes/password_reset.py), sent from
+      // noreply@rplandscaping.org. The backend answers the same way whether
+      // or not the email has an account, so the message can't say which.
+      await PasswordResetApiService.request(email);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Password reset email sent to $email.')),
-      );
-    } on FirebaseAuthException catch (error) {
-      if (!mounted) return;
-      setState(
-        () => _error = _authErrorMessage(
-          error,
-          fallback: 'Could not send reset email.',
-          isReset: true,
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            'If an account exists for $email, a reset link is on its way. '
+            'It expires in 60 minutes. Check your spam folder if you don\'t see it.',
+          ),
         ),
       );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString().contains('email')
+          ? 'That email address does not look valid. Check it and try again.'
+          : 'Could not send the reset email. Check your connection and try again.');
     } finally {
       if (mounted) setState(() => _isSendingReset = false);
     }

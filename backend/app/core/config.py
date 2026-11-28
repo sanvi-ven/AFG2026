@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     # Empty = the integration routes refuse every call (503).
     website_integration_secret: str = ""
 
+    # Secret path key for the assistant MCP connector (app/assistant/):
+    # the connector URL is /mcp/<this>. Lives in Secret Manager
+    # (anchor-mcp-key). Unset or shorter than 32 chars = endpoint disabled.
+    anchor_mcp_key: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

@@ -1,9 +1,8 @@
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
-from firebase_admin import auth
 
-from app.core.firebase import require_firebase_app
+from app.core.auth_checks import require_owner
 from app.core.rate_limit import limiter
 from app.schemas.comms import EmailSendRequest, SendResult, SmsSendRequest
 from app.services.email_service import EmailService
@@ -33,22 +32,7 @@ _SMS_LIMIT = "30/minute"
 
 
 def _require_owner(authorization: Optional[str]) -> None:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
-    token = authorization.split(" ", 1)[1].strip()
-
-    require_firebase_app()
-
-    try:
-        claims = auth.verify_id_token(token)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired Firebase token",
-        ) from exc
-
-    if claims.get("role") != "owner":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Owner role required")
+    require_owner(authorization)
 
 
 @router.post("/email", response_model=SendResult)

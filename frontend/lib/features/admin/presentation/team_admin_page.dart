@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
@@ -11,6 +12,7 @@ import '../../../core/services/contract_upload_service.dart';
 import '../../../core/services/employee_profile_service.dart';
 import '../../../core/services/invite_code_service.dart';
 import '../../../core/services/job_completion_service.dart';
+import '../../../core/services/password_reset_api_service.dart';
 import '../../../core/services/reporting_service.dart';
 import '../../../core/services/scheduled_work_service.dart';
 import '../../../core/services/team_service.dart';
@@ -117,6 +119,55 @@ class _EmployeesTabState extends State<_EmployeesTab> {
     await EmployeeProfileService.archiveEmployee(employee.employeeId);
   }
 
+  Future<void> _sendPasswordReset(EmployeeProfile employee) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Send password reset?'),
+        content: Text('Email ${employee.fullName} a link to choose a new password '
+            '(${employee.email}). The link works once and expires in 60 minutes.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Send')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final authToken = await FirebaseAuth.instance.currentUser?.getIdToken() ?? '';
+      final result = await PasswordResetApiService.ownerSend(
+        role: 'employee',
+        profileId: employee.employeeId,
+        authToken: authToken,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(result.emailSent ? 'Reset link sent' : 'Email failed to send'),
+          content: Text(result.emailSent
+              ? 'Sent to ${result.email}. If it doesn\'t arrive, copy the link and text it to them. '
+                  'Only share it with ${employee.fullName}.'
+              : 'Copy the link and text it to ${employee.fullName} instead.'),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: result.link));
+                if (context.mounted) Navigator.of(context).pop();
+              },
+              child: const Text('Copy link'),
+            ),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not send reset: ${error.toString().replaceFirst('Exception: ', '')}')));
+    }
+  }
+
   Widget _employeeCard(EmployeeProfile employee, List<Team> teams) {
     final currentTeam = teams.where((t) => t.id == employee.teamId).toList();
 
@@ -139,6 +190,12 @@ class _EmployeesTabState extends State<_EmployeesTab> {
                   onChanged: (value) => EmployeeProfileService.setActive(
                       employee.employeeId, value),
                 ),
+                if ((employee.uid ?? '').isNotEmpty)
+                  IconButton(
+                    icon: const Icon(Icons.key_outlined),
+                    tooltip: 'Send password reset',
+                    onPressed: () => _sendPasswordReset(employee),
+                  ),
                 IconButton(
                   icon: const Icon(Icons.archive_outlined),
                   tooltip: 'Archive',

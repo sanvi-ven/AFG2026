@@ -83,6 +83,36 @@ _TEMPLATES: dict[str, dict] = {
         ),
         "params": {"name", "company_name"},
     },
+    # Password reset (routes/password_reset.py). Also deliberately absent
+    # from EmailTemplateName: the recipient is always the address Firebase
+    # Auth has on file for the account, looked up server-side, never a
+    # caller-supplied `to`.
+    "password-reset": {
+        "subject": "Reset your {company_name} password",
+        "body": (
+            "<p>Hi,</p>"
+            "<p>Someone asked to reset the password for the {company_name} "
+            "account that uses this email address.</p>"
+            "<p><a href=\"{reset_url}\" style=\"display:inline-block;padding:10px 18px;"
+            "background:#2e7d32;color:#ffffff;text-decoration:none;border-radius:6px;"
+            "font-weight:600\">Choose a new password</a></p>"
+            "<p>Or paste this link into your browser:<br>{reset_url}</p>"
+            "<p>This link works once and expires in {expires_minutes} minutes.</p>"
+            "<p>If you didn't ask for this, you can ignore this email. Your "
+            "password won't change.</p>"
+        ),
+        "params": {"company_name", "reset_url", "expires_minutes"},
+    },
+    "password-changed": {
+        "subject": "Your {company_name} password was changed",
+        "body": (
+            "<p>Hi,</p>"
+            "<p>The password for your {company_name} account was just changed, "
+            "and any other signed-in devices were signed out.</p>"
+            "<p>If this wasn't you, contact {company_name} right away.</p>"
+        ),
+        "params": {"company_name"},
+    },
 }
 
 

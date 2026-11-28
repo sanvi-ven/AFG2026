@@ -10,3 +10,5 @@ twilio==9.11.0
 python-multipart==0.0.20
 slowapi==0.1.9
 Pillow==12.3.0
+mcp==1.30.0
+tzdata==2025.2

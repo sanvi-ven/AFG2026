@@ -313,6 +313,20 @@ service cloud.firestore {
       allow read, update, delete: if isOwner();
     }
 
+    // Record of every call the assistant MCP connector makes (backend
+    // app/assistant/, Admin SDK only). Owner can read and clear it; nobody
+    // can forge or edit an entry through the client SDK.
+    match /assistant_audit_log/{entryId} {
+      allow read, delete: if isOwner();
+      allow create, update: if false;
+    }
+
+    // Password reset tokens (backend routes/password_reset.py). Doc ids are
+    // token hashes; only the Admin SDK ever touches them, not even the owner.
+    match /password_reset_tokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
     // Crew Points Program. Every staff member sees everything (the
     // leaderboard is the point), so reads are a plain isStaff() — which also
     // keeps a .doc(id).get() of a not-yet-created doc (today's crews, my
