@@ -327,6 +327,28 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Assistant connector OAuth (backend app/assistant/oauth_provider.py,
+    // Admin SDK only). Grants are the owner's list of connected assistants
+    // (no secrets in them): readable by the owner, revoked through the
+    // backend so their tokens are deleted too. Clients, pending requests,
+    // codes and tokens are never readable by anyone through the client SDK.
+    match /mcp_oauth_grants/{grantId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+    match /mcp_oauth_clients/{docId} {
+      allow read, write: if false;
+    }
+    match /mcp_oauth_pending/{docId} {
+      allow read, write: if false;
+    }
+    match /mcp_oauth_codes/{docId} {
+      allow read, write: if false;
+    }
+    match /mcp_oauth_tokens/{docId} {
+      allow read, write: if false;
+    }
+
     // Crew Points Program. Every staff member sees everything (the
     // leaderboard is the point), so reads are a plain isStaff() — which also
     // keeps a .doc(id).get() of a not-yet-created doc (today's crews, my

@@ -24,6 +24,7 @@ import 'features/auth/presentation/client_signup_page.dart';
 import 'features/auth/presentation/employee_signup_page.dart';
 import 'features/contracts/presentation/guardian_sign_page.dart';
 import 'features/auth/presentation/reset_password_page.dart';
+import 'features/assistant/presentation/assistant_authorize_page.dart';
 import 'core/services/url_cleanup_service.dart';
 import 'features/requests/presentation/request_form_page.dart';
 
@@ -69,6 +70,11 @@ Widget _resolveInitialHome() {
     final token = _launchResetToken;
     replaceBrowserUrl(AppRouter.resetPassword);
     return ResetPasswordPage(token: token);
+  }
+  if (uri.path == AppRouter.assistantAuthorize) {
+    // the backend's OAuth /authorize for the assistant connector sends the
+    // owner here to approve or deny a connection
+    return AssistantAuthorizePage(requestId: uri.queryParameters['request'] ?? '');
   }
   return const _SessionGate();
 }

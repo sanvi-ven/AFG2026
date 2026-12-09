@@ -565,7 +565,7 @@ def create_owner_notification(title: str, body: str) -> dict:
 
 # ---------- audit ----------
 
-def write_audit(tool: str, args: dict, ok: bool, detail: str = "") -> None:
+def write_audit(tool: str, args: dict, ok: bool, detail: str = "", via: str = "") -> None:
     """best-effort record of every assistant tool call, owner-readable"""
     def short(value: Any) -> Any:
         if isinstance(value, str):
@@ -581,5 +581,7 @@ def write_audit(tool: str, args: dict, ok: bool, detail: str = "") -> None:
         "args": {k: short(v) for k, v in args.items()},
         "ok": ok,
         "detail": _clip(detail, 500),
+        # the OAuth connection (mcp_oauth_grants id) or "path-key"
+        "via": via,
         "createdAt": _now(),
     })

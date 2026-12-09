@@ -7,7 +7,9 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api.v1.router import api_router
-from app.assistant.mcp_server import mcp, mcp_asgi_app
+from starlette.routing import Route
+
+from app.assistant.mcp_server import mcp, mcp_asgi_app, oauth_routes
 from app.core.config import settings
 from app.core.middleware import MaxBodySizeMiddleware
 from app.core.rate_limit import limiter
@@ -45,9 +47,13 @@ def create_application() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(api_router, prefix=settings.api_v1_prefix)
-    # assistant connector (Claude Duet / claude.ai custom connector) at
-    # /mcp/<ANCHOR_MCP_KEY> — see app/assistant/mcp_server.py
+    # assistant connector (Claude Duet / claude.ai custom connector) — see
+    # app/assistant/mcp_server.py. /mcp itself (OAuth) is a plain route so a
+    # POST to it isn't slash-redirected; the mount serves the old /mcp/<key>.
+    app.router.routes.append(Route("/mcp", endpoint=mcp_asgi_app))
     app.mount("/mcp", mcp_asgi_app)
+    # the OAuth authorization server for that connector, at the API root
+    app.router.routes.extend(oauth_routes())
 
     @app.get("/health", tags=["health"])
     def health_check() -> dict[str, str]:

@@ -2,16 +2,20 @@
 custom connector) read the business's data and take a small set of safe
 actions.
 
-Mounted by main.py at /mcp/<ANCHOR_MCP_KEY>. The key in the URL path is the
-only credential (Claude custom connectors take a URL, plus optional OAuth,
-which this doesn't implement yet), so:
-  * the key must be long and random, lives in Secret Manager, and an
-    unset/short key disables the endpoint entirely;
-  * a wrong key gets a plain 404 (indistinguishable from no route);
-  * every tool is read-only or writes something the owner sees and can undo
-    in the app — nothing here texts/emails a client, deletes, or touches
-    money. Add OAuth before adding any tool that does.
-Every call is recorded in the owner-only `assistant_audit_log` collection.
+Connector URL: <PUBLIC_API_BASE_URL>/mcp, protected by OAuth. Anchor is its
+own authorization server (app/assistant/oauth_provider.py): claude.ai
+registers itself, the owner signs in to Anchor and clicks Allow, and every
+call then carries a short-lived bearer token tied to that approval, which the
+owner can revoke from Owner Settings.
+
+The old secret-path URL (/mcp/<ANCHOR_MCP_KEY>) still works while that
+setting is set (32+ chars); a wrong key gets a plain 404. Unset it once the
+OAuth connector is in use.
+
+Every tool is read-only or writes something the owner sees and can undo in
+the app; nothing here texts/emails a client, deletes, or touches money.
+Every call is recorded in the owner-only `assistant_audit_log` collection,
+with the connection (grant) it came through.
 """
 
 from __future__ import annotations
@@ -21,9 +25,21 @@ import hmac
 import logging
 import time
 from collections import deque
+from contextvars import ContextVar
 from typing import Any, Callable, Optional
 
+from mcp.server.auth.routes import (
+    build_resource_metadata_url,
+    create_auth_routes,
+    create_protected_resource_routes,
+)
+from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
+from pydantic import AnyHttpUrl
+from starlette.routing import Route
+
+from app.assistant import oauth_provider
+from app.assistant.oauth_provider import SCOPE, SCOPES, AnchorOAuthProvider
 
 from app.core.config import settings
 from app.services import anchor_data_service as data
@@ -34,6 +50,12 @@ logger = logging.getLogger(__name__)
 MIN_KEY_LENGTH = 32
 _RATE_LIMIT = 120          # calls
 _RATE_WINDOW_SECONDS = 60  # per minute, per Cloud Run instance
+
+_PROVIDER = AnchorOAuthProvider()
+
+# which connection the current call came through, for the audit log:
+# a grant id, or "path-key" for the old secret URL
+_current_via: ContextVar[str] = ContextVar("assistant_via", default="")
 
 _INSTRUCTIONS = """\
 Anchor is the CRM for a landscaping business (RP Landscaping): clients, quote
@@ -90,7 +112,7 @@ def _audited(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 def _audit(tool: str, args: dict, ok: bool, detail: str = "") -> None:
     try:
-        data.write_audit(tool, args, ok, detail)
+        data.write_audit(tool, args, ok, detail, via=_current_via.get())
     except Exception:  # auditing must never break the tool call itself
         logger.exception("Assistant audit write failed for %s", tool)
 
@@ -239,18 +261,20 @@ def create_owner_notification(title: str, body: str) -> dict:
 # ---------- ASGI gate ----------
 
 class McpGate:
-    """Checks the secret path key and a simple rate limit, then hands the
-    request to the MCP app with the key stripped from the path. Mounted at
-    /mcp, so the full connector URL is /mcp/<key>."""
+    """Authenticates each request, applies a simple rate limit, then hands it
+    to the MCP app. Serves /mcp (OAuth bearer token) and, while
+    ANCHOR_MCP_KEY is set, the old /mcp/<key>."""
 
     def __init__(self, inner) -> None:
         self.inner = inner
         self._calls: deque[float] = deque()
+        # SlowAPIMiddleware names every matched route endpoint
+        self.__name__ = "mcp_gate"
 
     def _key_ok(self, supplied: str) -> bool:
         key = settings.anchor_mcp_key
         if len(key) < MIN_KEY_LENGTH:
-            return False  # unset or too weak: endpoint disabled
+            return False  # unset or too weak: path-key login disabled
         return hmac.compare_digest(supplied.encode(), key.encode())
 
     def _rate_ok(self) -> bool:
@@ -262,6 +286,22 @@ class McpGate:
         self._calls.append(now)
         return True
 
+    async def _bearer(self, scope) -> Optional[oauth_provider.AnchorAccessToken]:
+        header = ""
+        for name, value in scope.get("headers") or []:
+            if name.lower() == b"authorization":
+                header = value.decode("latin-1")
+                break
+        if not header.lower().startswith("bearer "):
+            return None
+        token = await _PROVIDER.load_access_token(header[7:].strip())
+        if token is None:
+            return None
+        # only tokens issued for this connector (RFC 8707); none = not bound
+        if token.resource and token.resource.rstrip("/") != oauth_provider.resource_url():
+            return None
+        return token
+
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             await self.inner(scope, receive, send)
@@ -269,22 +309,100 @@ class McpGate:
 
         path, root = scope.get("path", ""), scope.get("root_path", "")
         rest = path[len(root):] if root and path.startswith(root) else path.removeprefix("/mcp")
-        if not self._key_ok(rest.strip("/")):
-            await _plain(send, 404, b'{"detail":"Not Found"}')
-            return
+        supplied_key = rest.strip("/")
+
+        if supplied_key:
+            if not self._key_ok(supplied_key):
+                await _plain(send, 404, b'{"detail":"Not Found"}')
+                return
+            via = "path-key"
+        else:
+            token = await self._bearer(scope)
+            if token is None:
+                await _unauthorized(send)
+                return
+            if SCOPE not in token.scopes:
+                await _plain(send, 403, b'{"error":"insufficient_scope"}')
+                return
+            via = token.grant_id
+
         if not self._rate_ok():
             await _plain(send, 429, b'{"detail":"Too many requests."}')
             return
 
+        _current_via.set(via)
         inner_scope = dict(scope, path="/", raw_path=b"/", root_path="")
         await self.inner(inner_scope, receive, send)
 
 
-async def _plain(send, status: int, body: bytes) -> None:
+async def _plain(send, status: int, body: bytes, extra_headers: Optional[list] = None) -> None:
     await send({"type": "http.response.start", "status": status,
                 "headers": [(b"content-type", b"application/json"),
-                            (b"content-length", str(len(body)).encode())]})
+                            (b"content-length", str(len(body)).encode())] + (extra_headers or [])})
     await send({"type": "http.response.body", "body": body})
+
+
+async def _unauthorized(send) -> None:
+    # tells the client where to find the OAuth metadata (RFC 9728), which
+    # is how claude.ai discovers that it should start the login flow
+    metadata_url = build_resource_metadata_url(AnyHttpUrl(oauth_provider.resource_url()))
+    challenge = (f'Bearer error="invalid_token", error_description="Authentication required", '
+                 f'resource_metadata="{metadata_url}"')
+    await _plain(send, 401, b'{"error":"invalid_token","error_description":"Authentication required"}',
+                 [(b"www-authenticate", challenge.encode())])
+
+
+class _PerIpLimit:
+    """ASGI wrapper for the OAuth endpoints: a per-IP request cap (per Cloud
+    Run instance), since slowapi's decorators only work on FastAPI routes.
+    Also gives the endpoint the __name__ SlowAPIMiddleware looks up."""
+
+    def __init__(self, inner, name: str, limit: int = 30, window: float = 60.0) -> None:
+        self.inner, self.limit, self.window = inner, limit, window
+        self.__name__ = name
+        self._hits: dict[str, deque[float]] = {}
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http":
+            ip = (scope.get("client") or ("?", 0))[0]
+            now = time.monotonic()
+            hits = self._hits.setdefault(ip, deque())
+            while hits and now - hits[0] > self.window:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                await _plain(send, 429, b'{"error":"too_many_requests"}')
+                return
+            hits.append(now)
+            if len(self._hits) > 10_000:  # don't grow forever
+                self._hits = {ip: hits}
+        await self.inner(scope, receive, send)
+
+
+def oauth_routes() -> list[Route]:
+    """the OAuth endpoints, served at the API's root (the issuer is the bare
+    base URL): authorization-server metadata, /authorize, /token,
+    /register, /revoke, and the protected-resource metadata for /mcp."""
+    base = AnyHttpUrl(oauth_provider.base_url())
+    routes = create_auth_routes(
+        provider=_PROVIDER,
+        issuer_url=base,
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True, valid_scopes=SCOPES, default_scopes=SCOPES),
+        revocation_options=RevocationOptions(enabled=True),
+    )
+    resource_routes = create_protected_resource_routes(
+        resource_url=AnyHttpUrl(oauth_provider.resource_url()),
+        authorization_servers=[base],
+        scopes_supported=SCOPES,
+        resource_name="Anchor",
+    )
+    # also answer at the bare well-known path, for clients that look there
+    root_alias = Route("/.well-known/oauth-protected-resource", endpoint=resource_routes[0].endpoint,
+                       methods=["GET", "OPTIONS"])
+    return [
+        Route(route.path, endpoint=_PerIpLimit(route.endpoint, f"mcp_oauth{route.path}"), methods=route.methods)
+        for route in routes + resource_routes + [root_alias]
+    ]
 
 
 # built at import so the session manager exists before main.py's lifespan runs it

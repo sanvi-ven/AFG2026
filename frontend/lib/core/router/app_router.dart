@@ -119,6 +119,8 @@ class AppRouter {
   // also cold-link only: the emailed password reset link (see
   // ResetPasswordPage and backend routes/password_reset.py)
   static const resetPassword = '/reset-password';
+  // OAuth consent for the assistant connector; cold-link only (app.dart)
+  static const assistantAuthorize = '/assistant/authorize';
 /// generates appropriate page route based on settings and passes role/auth context
   
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {

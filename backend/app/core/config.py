@@ -54,11 +54,30 @@ class Settings(BaseSettings):
     # (anchor-mcp-key). Unset or shorter than 32 chars = endpoint disabled.
     anchor_mcp_key: str = ""
 
+    # This API's own public URL. The assistant connector's OAuth issuer and
+    # resource (<this>/mcp) are built from it, so it must be the exact URL
+    # claude.ai connects to. Locally: http://localhost:8000.
+    public_api_base_url: str = "https://anchor-backend-1001439279043.us-central1.run.app"
+
+    # Exact redirect URIs an OAuth client may register for the assistant
+    # connector, comma-separated. Anything else is refused at /register and
+    # /authorize, so a code can only ever be sent back to Claude.
+    mcp_oauth_redirect_uris_raw: str = (
+        "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
+    )
+    # Also allow http://localhost:<any port> redirects (MCP Inspector). Local
+    # dev only; never set on Cloud Run.
+    mcp_oauth_allow_localhost_redirects: bool = False
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
     def allowed_origins(self) -> list[str]:
         return [origin.strip() for origin in self.allowed_origins_raw.split(",") if origin.strip()]
+
+    @property
+    def mcp_oauth_redirect_uris(self) -> list[str]:
+        return [uri.strip() for uri in self.mcp_oauth_redirect_uris_raw.split(",") if uri.strip()]
 
     @property
     def owner_emails(self) -> list[str]:
