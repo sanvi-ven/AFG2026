@@ -36,6 +36,9 @@ class Estimate {
     this.fallCleanup,
     this.secondVisitInvoiceId,
     this.discount,
+    this.createdBy,
+    this.sourceRequestId,
+    this.sentAt,
   });
 
   final String id;
@@ -88,6 +91,19 @@ class Estimate {
   /// it applies to whatever the client picks, so a percent discount scales
   /// with their choice and a flat one is capped at it.
   final EstimateDiscount? discount;
+
+  /// 'assistant' when Claude drafted it (backend
+  /// assistant_estimate_service.py); null for estimates made in the app
+  final String? createdBy;
+
+  /// the quote request a draft answers; marked converted when it's sent
+  final String? sourceRequestId;
+
+  /// when a draft was sent to the client (null for estimates created sent)
+  final DateTime? sentAt;
+
+  bool get isDraft => status == InvoiceStatus.draft;
+  bool get isFromAssistant => createdBy == 'assistant';
 
   /// total before any discount: the line items, or for a fall cleanup the
   /// priced selected options plus additional work
@@ -207,6 +223,9 @@ class Estimate {
       fallCleanup: fallCleanup,
       secondVisitInvoiceId: (map['secondVisitInvoiceId'] as String?)?.trim(),
       discount: discount,
+      createdBy: (map['createdBy'] as String?)?.trim(),
+      sourceRequestId: (map['sourceRequestId'] as String?)?.trim(),
+      sentAt: readOptionalDate(map['sentAt']),
     );
   }
 
@@ -242,6 +261,9 @@ class Estimate {
       'fallCleanup': fallCleanup?.toMap(),
       'secondVisitInvoiceId': secondVisitInvoiceId,
       'discount': discount?.toMap(),
+      'createdBy': createdBy,
+      'sourceRequestId': sourceRequestId,
+      'sentAt': sentAt,
     };
   }
 }

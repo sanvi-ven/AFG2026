@@ -157,6 +157,10 @@ class InvoiceServiceItem {
 
 class InvoiceStatus {
   static const pending = 'pending';
+
+  /// estimates only: drafted by the assistant and not sent yet. Only the
+  /// owner can read a draft (firestore.rules); Send moves it to [pending].
+  static const draft = 'draft';
   static const sent = 'sent';
   // Kept for backwards compatibility with legacy invoice documents.
   static const approved = 'approved';

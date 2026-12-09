@@ -1,0 +1,441 @@
+"""Assistant-drafted estimates and clients (behind the MCP connector).
+
+A draft is a normal `estimates` doc with status 'draft'. firestore.rules lets
+only the owner read one, so the client never sees it until the owner taps
+Send in the app (status → 'pending'). Everything here acts only on drafts
+and never contacts anyone; sending, texting and invoicing stay in the app.
+
+Like anchor_data_service, this goes through the Admin SDK (rules don't
+apply), so it is the access boundary: every write is validated here and
+every read goes through a whitelisting shaper.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Any, Optional
+
+from google.cloud import firestore as gcf
+
+from app.repositories.firestore_repository import FirestoreRepository
+from app.services import anchor_data_service as data
+from app.services.anchor_data_service import AnchorDataError, _clip, _get, _now, _str
+from app.services.estimate_templates import (
+    TEMPLATES,
+    TemplateError,
+    discount_amount,
+    get_template,
+    price_or_error,
+)
+
+DRAFT_STATUS = "draft"
+CREATED_BY_ASSISTANT = "assistant"
+DRAFT_NOTIFICATION_TYPE = "estimateDraft"
+_MAX_SERVICES = 50
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _err(exc: TemplateError) -> AnchorDataError:
+    return AnchorDataError(str(exc))
+
+
+# ---------- catalog & templates ----------
+
+def list_service_catalog() -> list[dict]:
+    rows = data._all("service_catalog")
+    out = [{
+        "id": _str(r.get("id")),
+        "name": _str(r.get("name")),
+        "description": _str(r.get("description")),
+        "flatPrice": r.get("flatPrice"),
+        "unitPrice": r.get("unitPrice"),
+        "unit": r.get("unit"),
+    } for r in rows]
+    out.sort(key=lambda r: r["name"].lower())
+    return out
+
+
+def list_estimate_templates() -> list[dict]:
+    return [t.describe() | {"deposit": t.allows_deposit} for t in TEMPLATES.values()]
+
+
+# ---------- clients ----------
+
+def _phone_digits(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def _likely_duplicates(phone: str, email: str) -> list[dict]:
+    phone_key, email_key = _phone_digits(phone), email.strip().lower()
+    matches = []
+    for doc in data._all("client_signups"):
+        client = data._client_out(doc)
+        same_phone = len(phone_key) >= 7 and _phone_digits(client["phone"]) == phone_key
+        same_email = bool(email_key) and client["email"] == email_key
+        if same_phone or same_email:
+            matches.append(client)
+    return matches
+
+
+def create_client(first_name: str, last_name: str = "", phone: str = "", email: str = "",
+                  address: str = "", from_request_id: Optional[str] = None, force: bool = False) -> dict:
+    request = None
+    if from_request_id:
+        request = _get("requests", from_request_id)
+        if request is None:
+            raise AnchorDataError(f"No request with id {from_request_id!r}.")
+        if not first_name.strip() and not last_name.strip():
+            parts = _str(request.get("name")).split(" ", 1)
+            first_name, last_name = parts[0], parts[1] if len(parts) > 1 else ""
+        phone = phone or _str(request.get("phone"))
+        email = email or _str(request.get("email"))
+        address = address or _str(request.get("address"))
+
+    first_name, last_name = _clip(first_name, 100), _clip(last_name, 100)
+    phone, email, address = _clip(phone, 40), _clip(email, 200).lower(), _clip(address, 300)
+    if not first_name:
+        raise AnchorDataError("first_name is required.")
+    if email and not _EMAIL_RE.match(email):
+        raise AnchorDataError(f"{email!r} doesn't look like an email address.")
+
+    duplicates = _likely_duplicates(phone, email)
+    if duplicates and not force:
+        return {"created": False, "reason": "possible_duplicate", "possibleDuplicates": duplicates,
+                "message": "A client with this phone or email already exists. Use that client, or confirm "
+                           "with the owner it's a different person and call again with force=true."}
+    if email and any(d["email"] == email for d in duplicates):
+        raise AnchorDataError("Another client already uses that email; leave email out or use that client.")
+
+    client_id = str(uuid.uuid4()).replace("-", "")[:20]
+    record = {
+        # ClientProfile.toMap() shape, like ClientProfileService.createDummyClient:
+        # no login yet; the client can claim the account later
+        "id": client_id,
+        "email": email or f"client.{client_id}@no-login.internal",
+        "first_name": first_name,
+        "last_name": last_name,
+        "phone_number": phone,
+        "address": address,
+        # text consent can only come from the person: the requester's own
+        # checkbox on the request form carries over, nothing else does
+        "sms_opt_in": bool(request.get("smsOptIn")) if request else False,
+        "created_at": _now(),
+        "createdBy": CREATED_BY_ASSISTANT,
+    }
+    FirestoreRepository("client_signups").create_with_id(client_id, record)
+    return {"created": True, "client": data._client_out(record)}
+
+
+# ---------- drafts ----------
+
+def _services_in(services: Any) -> list[dict]:
+    if services is None:
+        return []
+    if not isinstance(services, list):
+        raise AnchorDataError("services must be a list of {name, price}.")
+    if len(services) > _MAX_SERVICES:
+        raise AnchorDataError(f"At most {_MAX_SERVICES} line items.")
+    out = []
+    for i, row in enumerate(services, start=1):
+        if not isinstance(row, dict):
+            raise AnchorDataError(f"Line {i} must be an object with name and price.")
+        name = _clip(_str(row.get("name")), 200)
+        if not name:
+            raise AnchorDataError(f"Line {i} needs a name.")
+        try:
+            quantity = price_or_error(row.get("quantity"), f"Line {i} quantity", allow_none=True)
+            unit_price = price_or_error(row.get("unit_price"), f"Line {i} unit_price", allow_none=True)
+            price = row.get("price")
+            if price is None and quantity is not None and unit_price is not None:
+                price = quantity * unit_price
+            price = price_or_error(price, f"Line {i} ({name})")
+        except TemplateError as exc:
+            raise _err(exc) from exc
+        out.append({
+            # InvoiceServiceItem.toMap()
+            "name": name,
+            "price": price,
+            "description": _clip(_str(row.get("description")), 1000),
+            "unitPrice": unit_price,
+            "quantity": quantity,
+            "unit": _clip(_str(row.get("unit")), 30) or None,
+        })
+    return out
+
+
+def _discount_in(discount: Any) -> Optional[dict]:
+    if discount in (None, {}, ""):
+        return None
+    if not isinstance(discount, dict):
+        raise AnchorDataError("discount must be {type: 'flat'|'percent', value: number}, or null.")
+    kind = discount.get("type")
+    if kind not in ("flat", "percent"):
+        raise AnchorDataError("discount.type must be 'flat' or 'percent'.")
+    try:
+        value = price_or_error(discount.get("value"), "discount")
+    except TemplateError as exc:
+        raise _err(exc) from exc
+    if value <= 0:
+        return None
+    if kind == "percent" and value > 100:
+        raise AnchorDataError("A percent discount can't be over 100.")
+    return {"type": kind, "value": value}
+
+
+def _company_name() -> str:
+    return _str((_get("owner_settings", "default") or {}).get("company_name"))
+
+
+def _next_estimate_number() -> str:
+    """EstimateService.consumeNextEstimateNumber: the same counter, so no two
+    estimates ever share a number (unused drafts just leave gaps)"""
+    repo = FirestoreRepository("owner_settings")
+
+    def fmt(n: int) -> str:
+        return f"EST-{n:04d}"
+
+    if repo.db is None:
+        current = int((repo.get_by_id("default") or {}).get("next_estimate_number") or 1)
+        repo.update("default", {"next_estimate_number": current + 1})
+        return fmt(current)
+
+    ref = repo.db.collection("owner_settings").document("default")
+
+    @gcf.transactional
+    def _take(transaction) -> int:
+        snapshot = ref.get(transaction=transaction)
+        current = int((snapshot.to_dict() or {}).get("next_estimate_number") or 1) if snapshot.exists else 1
+        transaction.set(ref, {"next_estimate_number": current + 1}, merge=True)
+        return current
+
+    return fmt(_take(repo.db.transaction()))
+
+
+def _compute(template, services: list[dict], details: Optional[dict], discount: Optional[dict]) -> float:
+    if discount and discount["type"] == "flat" and template.has_subtotal(details):
+        subtotal = template.subtotal(services, details)
+        if discount["value"] > subtotal + 1e-9:
+            raise AnchorDataError(f"The flat discount (${discount['value']:.2f}) is more than the "
+                                  f"subtotal (${subtotal:.2f}).")
+    subtotal = template.subtotal(services, details)
+    return round(subtotal - discount_amount(discount, subtotal), 2)
+
+
+def _deposit_in(template, deposit_percent: Any) -> Optional[float]:
+    if deposit_percent is None:
+        return None
+    if not template.allows_deposit:
+        raise AnchorDataError(f"The {template.name} template doesn't take a deposit.")
+    try:
+        value = price_or_error(deposit_percent, "deposit_percent")
+    except TemplateError as exc:
+        raise _err(exc) from exc
+    if not 0 < value <= 100:
+        raise AnchorDataError("deposit_percent must be between 0 and 100.")
+    return value
+
+
+def _client_or_error(client_id: str) -> dict:
+    client = _get("client_signups", client_id)
+    if client is None:
+        raise AnchorDataError(f"No client with id {client_id!r}. Find one with search_clients or "
+                              "make one with create_client.")
+    if client.get("archived"):
+        raise AnchorDataError("That client is archived; unarchive them in the app first.")
+    return client
+
+
+def _draft_or_error(estimate_id: str) -> dict:
+    doc = _get("estimates", estimate_id)
+    if doc is None:
+        raise AnchorDataError(f"No estimate with id {estimate_id!r}.")
+    if _str(doc.get("status")) != DRAFT_STATUS:
+        raise AnchorDataError("That estimate was already sent to the client, so only the owner can "
+                              "change it now, in the app.")
+    return doc
+
+
+def _notify_owner(doc: dict, client_name: str, created: bool) -> None:
+    total = doc.get("total") or 0
+    verb = "ready to review" if created else "updated"
+    note_id = str(uuid.uuid4())
+    FirestoreRepository("notifications").create_with_id(note_id, {
+        # AppNotification.toMap(); tapping it opens Estimates on this draft
+        "id": note_id,
+        "recipientRole": "owner",
+        "recipientId": data.OWNER_RECIPIENT_ID,
+        "type": DRAFT_NOTIFICATION_TYPE,
+        "title": f"Draft estimate {doc['estimateNumber']} {verb}",
+        "body": f"{client_name} · ${total:,.2f} · drafted by Claude. Review it and tap Send when it's right.",
+        "relatedId": doc["id"],
+        "createdAt": _now(),
+        "isRead": False,
+    })
+
+
+def create_estimate_draft(client_id: str, template: str = "standard", services: Any = None,
+                          fall_cleanup: Any = None, discount: Any = None, notes: str = "",
+                          terms: Optional[str] = None, deposit_percent: Any = None,
+                          source_request_id: Optional[str] = None,
+                          external_id: Optional[str] = None) -> dict:
+    from app.api.v1.routes.integrations import _create_once
+
+    try:
+        tpl = get_template(template)
+        details = tpl.build_details(fall_cleanup)
+    except TemplateError as exc:
+        raise _err(exc) from exc
+    client = _client_or_error(client_id)
+    rows = _services_in(services)
+    if tpl.key == "standard" and not rows:
+        raise AnchorDataError("A standard estimate needs at least one line item.")
+    disc = _discount_in(discount)
+    deposit = _deposit_in(tpl, deposit_percent)
+    total = _compute(tpl, rows, details, disc)
+
+    if source_request_id:
+        request = _get("requests", source_request_id)
+        if request is None:
+            raise AnchorDataError(f"No request with id {source_request_id!r}.")
+        if _str(request.get("status")) == "converted":
+            raise AnchorDataError("That request already has an estimate.")
+
+    if external_id:
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", external_id.strip())[:120]
+        if not safe:
+            raise AnchorDataError("external_id is empty.")
+        doc_id = f"assistant-{safe}"
+        existing = _get("estimates", doc_id)
+        if existing is not None:
+            return {"created": False, "estimate": data.get_estimate(doc_id)}
+    else:
+        doc_id = f"assistant-{uuid.uuid4().hex[:20]}"
+
+    now = _now()
+    record = {
+        # Estimate.toMap() shape (frontend/lib/models/estimate.dart)
+        "id": doc_id,
+        "estimateNumber": _next_estimate_number(),
+        "clientId": client_id.strip(),
+        "services": rows,
+        "total": total,
+        "status": DRAFT_STATUS,
+        "createdAt": now,
+        "updatedAt": now,
+        "convertedToInvoice": False,
+        "convertedInvoiceId": None,
+        "convertedAt": None,
+        "isScheduled": False,
+        "scheduledWorkId": None,
+        "revisionNumber": 1,
+        "changeRequestMessage": None,
+        "changeRequestedAt": None,
+        "resentAt": None,
+        "originalVersion": None,
+        "archived": False,
+        "approvedByOwner": False,
+        "ownerApprovalMethod": None,
+        "ownerApprovalNote": None,
+        "ownerApprovedAt": None,
+        "notes": _clip(notes or ""),
+        "terms": _clip(terms if terms is not None else tpl.default_terms(_company_name())),
+        "depositPercent": deposit,
+        "type": tpl.key,
+        "fallCleanup": details,
+        "secondVisitInvoiceId": None,
+        "discount": disc,
+        "createdBy": CREATED_BY_ASSISTANT,
+        "sourceRequestId": source_request_id.strip() if source_request_id else None,
+    }
+    created = _create_once("estimates", doc_id, record)
+    if created:
+        try:
+            _notify_owner(record, data._client_name(client), created=True)
+        except Exception:  # the draft exists; a missing notification isn't worth failing over
+            pass
+    return {"created": created, "estimate": data.get_estimate(doc_id)}
+
+
+_UNSET: Any = object()
+
+
+def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: Any = _UNSET,
+                          services: Any = _UNSET, fall_cleanup: Any = _UNSET, discount: Any = _UNSET,
+                          notes: Any = _UNSET, terms: Any = _UNSET, deposit_percent: Any = _UNSET,
+                          source_request_id: Any = _UNSET) -> dict:
+    doc = _draft_or_error(estimate_id)
+    changes: dict[str, Any] = {}
+
+    if client_id is not _UNSET:
+        _client_or_error(client_id)
+        changes["clientId"] = client_id.strip()
+
+    try:
+        old_type = _str(doc.get("type")) or "standard"
+        tpl = get_template(template if template is not _UNSET else old_type)
+        switching = tpl.key != old_type
+        if fall_cleanup is not _UNSET or switching:
+            details = tpl.build_details(None if fall_cleanup is _UNSET else fall_cleanup,
+                                        None if switching else doc.get("fallCleanup"))
+        else:
+            details = doc.get("fallCleanup")
+    except TemplateError as exc:
+        raise _err(exc) from exc
+
+    rows = _services_in(services) if services is not _UNSET else (doc.get("services") or [])
+    if tpl.key == "standard" and not rows:
+        raise AnchorDataError("A standard estimate needs at least one line item.")
+    disc = _discount_in(discount) if discount is not _UNSET else doc.get("discount")
+    if deposit_percent is not _UNSET:
+        deposit = _deposit_in(tpl, deposit_percent)
+    else:
+        deposit = doc.get("depositPercent") if tpl.allows_deposit else None
+
+    if terms is not _UNSET:
+        changes["terms"] = _clip(terms or "")
+    elif switching:
+        # like the app's template picker: swap in the new template's default
+        # terms unless the current terms were written by hand
+        company = _company_name()
+        current = _str(doc.get("terms"))
+        if not current or current == get_template(old_type).default_terms(company):
+            changes["terms"] = tpl.default_terms(company)
+    if notes is not _UNSET:
+        changes["notes"] = _clip(notes or "")
+    if source_request_id is not _UNSET:
+        if source_request_id and _get("requests", source_request_id) is None:
+            raise AnchorDataError(f"No request with id {source_request_id!r}.")
+        changes["sourceRequestId"] = source_request_id or None
+
+    changes.update({
+        "type": tpl.key,
+        "fallCleanup": details,
+        "services": rows,
+        "discount": disc,
+        "depositPercent": deposit,
+        "total": _compute(tpl, rows, details, disc),
+        "updatedAt": _now(),
+    })
+    FirestoreRepository("estimates").update(estimate_id.strip(), changes)
+    return data.get_estimate(estimate_id)
+
+
+def delete_estimate_draft(estimate_id: str) -> dict:
+    doc = _draft_or_error(estimate_id)
+    repo = FirestoreRepository("estimates")
+    doc_id = estimate_id.strip()
+    if repo.db is None:
+        FirestoreRepository._memory_store["estimates"].pop(doc_id, None)
+    else:
+        repo.db.collection("estimates").document(doc_id).delete()
+    # its staff notes go with it
+    notes_repo = FirestoreRepository("internal_notes")
+    for note in data._where("internal_notes", "entityId", doc_id):
+        if _str(note.get("entityType")) == "estimate":
+            if notes_repo.db is None:
+                FirestoreRepository._memory_store["internal_notes"].pop(note["id"], None)
+            else:
+                notes_repo.db.collection("internal_notes").document(note["id"]).delete()
+    return {"deleted": True, "estimateNumber": _str(doc.get("estimateNumber"))}

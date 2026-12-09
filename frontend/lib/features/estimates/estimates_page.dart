@@ -22,6 +22,7 @@ import '../../models/checklist_template.dart';
 import '../../models/client_profile.dart';
 import '../../models/common_service.dart';
 import '../../models/estimate.dart';
+import '../../models/estimate_template.dart';
 import '../../models/fall_cleanup.dart';
 import '../../models/internal_note.dart';
 import '../../models/invoice.dart';
@@ -94,6 +95,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
   String? _editingEstimateId;
   String? _archivingEstimateId;
   String? _deletingEstimateId;
+  String? _sendingDraftId;
+  String? _movingBackEstimateId;
   Timer? _clientSearchDebounce;
   StreamSubscription<List<ClientProfile>>? _clientsSub;
   List<ClientProfile> _knownClients = const [];
@@ -733,6 +736,167 @@ class _EstimatesPageState extends State<EstimatesPage> {
     }
   }
 
+  /// owner: open a draft in the editor in review mode, then either save it
+  /// as a draft or send it to the client (the only way a draft reaches them)
+  Future<void> _reviewDraft(Estimate draft) async {
+    final client = ClientProfileService.findIn(_knownClients, draft.clientId);
+    final result = await showDialog<_EditEstimateResult>(
+      context: context,
+      builder: (_) => _EditPendingEstimateDialog(
+        estimate: draft,
+        reviewMode: true,
+        clientName: ClientProfileService.displayNameFor(
+            _knownClients, draft.clientId),
+        clientCanReceiveSms:
+            client != null && client.smsOptIn && client.phoneNumber.trim().isNotEmpty,
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    setState(() => _sendingDraftId = draft.id);
+    try {
+      if (!result.send) {
+        await EstimateService.updateEstimate(
+          estimateId: draft.id,
+          services: result.services,
+          notes: result.notes,
+          terms: result.terms,
+          depositPercent: result.depositPercent,
+          fallCleanup: result.fallCleanup,
+          discount: result.discount,
+          type: result.type,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Draft saved. The client still can\'t see it.')));
+        }
+        return;
+      }
+
+      await EstimateService.sendDraft(
+        draft: draft,
+        type: result.type,
+        services: result.services,
+        notes: result.notes,
+        terms: result.terms,
+        depositPercent: result.depositPercent,
+        fallCleanup: result.fallCleanup,
+        discount: result.discount,
+      );
+      bool? smsResult;
+      if (result.notifySms && client != null) {
+        final fallCleanup = result.fallCleanup;
+        final discount = result.discount;
+        smsResult = await _sendEstimateReadySms(
+          client: client,
+          estimateNumber: draft.estimateNumber,
+          total: fallCleanup == null
+              ? () {
+                  final subtotal = result.services
+                      .fold<double>(0, (sum, item) => sum + item.price);
+                  return subtotal - (discount?.amountFor(subtotal) ?? 0);
+                }()
+              : fallCleanup.hasPackage && !fallCleanup.hasUponRequestSelected
+                  ? () {
+                      final known = fallCleanup.knownTotal(result.services);
+                      return known - (discount?.amountFor(known) ?? 0);
+                    }()
+                  : null,
+        );
+      }
+      if (!mounted) return;
+      final message = switch (smsResult) {
+        null => '${draft.estimateNumber} sent to client.',
+        true => '${draft.estimateNumber} sent to client. Text notification sent.',
+        false =>
+          '${draft.estimateNumber} sent to client. Text notification failed to send.',
+      };
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to save draft: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _sendingDraftId = null);
+    }
+  }
+
+  Future<void> _deleteDraft(Estimate draft) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete draft ${draft.estimateNumber}?'),
+        content: const Text(
+            'The client never saw it. This can\'t be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingEstimateId = draft.id);
+    try {
+      await EstimateService.deleteEstimatePermanently(draft.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Draft ${draft.estimateNumber} deleted.')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to delete draft: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _deletingEstimateId = null);
+    }
+  }
+
+  /// owner: pull a sent estimate the client hasn't answered back into
+  /// drafts, hiding it from the client again
+  Future<void> _moveBackToDraft(Estimate estimate) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Move ${estimate.estimateNumber} back to draft?'),
+        content: const Text(
+            'The client will stop seeing it until you send it again. They may '
+            'already have looked at it, and any text already sent about it '
+            'can\'t be taken back.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Move to draft')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _movingBackEstimateId = estimate.id);
+    try {
+      await EstimateService.moveBackToDraft(estimate.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('${estimate.estimateNumber} is a draft again.')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to move back to draft: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _movingBackEstimateId = null);
+    }
+  }
+
   Future<void> _scheduleWork(Estimate estimate) async {
     final pickedDate = await showDatePicker(
       context: context,
@@ -1192,7 +1356,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
                   'estimates',
                   (widget.role, clientId),
                   () => EstimateService.watchEstimates(
-                      role: widget.role, clientId: clientId)),
+                      role: widget.role,
+                      clientId: clientId,
+                      includeDrafts: widget.role == 'owner')),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -1222,8 +1388,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
                     ]);
                 final hasAnyEstimates = allEstimates.isNotEmpty;
                 var estimates = allEstimates
-                    .where((e) => !e.isArchived && matches(e))
+                    .where((e) => !e.isArchived && !e.isDraft && matches(e))
                     .toList();
+                final drafts = allEstimates
+                    .where((e) => !e.isArchived && e.isDraft && matches(e))
+                    .toList()
+                  ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
                 var archived = allEstimates
                     .where((e) => e.isArchived && matches(e))
                     .toList();
@@ -1311,6 +1481,11 @@ class _EstimatesPageState extends State<EstimatesPage> {
                           onViewInAppointments: () =>
                               _viewInAppointments(estimate),
                           onOwnerApprove: () => _approveByOwner(estimate),
+                          isMovingBackToDraft:
+                              _movingBackEstimateId == estimate.id,
+                          onMoveBackToDraft: widget.role == 'owner'
+                              ? () => _moveBackToDraft(estimate)
+                              : null,
                           isInvoicingSecondVisit:
                               _invoicingSecondVisitId == estimate.id,
                           onInvoiceSecondVisit: () =>
@@ -1338,7 +1513,37 @@ class _EstimatesPageState extends State<EstimatesPage> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    if (estimates.isEmpty && archived.isEmpty)
+                    if (widget.role == 'owner' && drafts.isNotEmpty) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Drafts to review (${drafts.length})',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                      ),
+                      for (final draft in drafts)
+                        KeyedSubtree(
+                          key: _highlight.keyFor(draft.id),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _DraftEstimateCard(
+                              estimate: draft,
+                              clientName: ClientProfileService.displayNameFor(
+                                  _knownClients, draft.clientId),
+                              isHighlighted: _highlight.isHighlighted(draft.id),
+                              isBusy: _sendingDraftId == draft.id ||
+                                  _deletingEstimateId == draft.id,
+                              onReview: () => _reviewDraft(draft),
+                              onDelete: () => _deleteDraft(draft),
+                            ),
+                          ),
+                        ),
+                      const Divider(height: 24),
+                    ],
+                    if (estimates.isEmpty && archived.isEmpty && drafts.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16),
                         child: Text('No estimates match your search.'),
@@ -1444,17 +1649,13 @@ class _OwnerEstimateForm extends StatelessWidget {
             Text('Template', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 6),
             SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: EstimateType.standard,
-                  label: Text('Standard'),
-                  icon: Icon(Icons.request_quote_outlined),
-                ),
-                ButtonSegment(
-                  value: EstimateType.fallCleanup,
-                  label: Text('Fall Cleanup'),
-                  icon: Icon(Icons.eco_outlined),
-                ),
+              segments: [
+                for (final t in EstimateTemplate.all)
+                  ButtonSegment(
+                    value: t.key,
+                    label: Text(t.label),
+                    icon: Icon(t.icon),
+                  ),
               ],
               selected: {template},
               onSelectionChanged: (selection) =>
@@ -1684,10 +1885,16 @@ class _EstimateCard extends StatelessWidget {
     required this.onInvoiceSecondVisit,
     this.onArchive,
     this.onDeletePermanently,
+    this.isMovingBackToDraft = false,
+    this.onMoveBackToDraft,
   });
 
   final Estimate estimate;
   final ClientProfile? client;
+  final bool isMovingBackToDraft;
+
+  /// owner only: pull a pending estimate back into drafts
+  final VoidCallback? onMoveBackToDraft;
   final String role;
   final bool isHighlighted;
   final bool isConverting;
@@ -1788,6 +1995,7 @@ class _EstimateCard extends StatelessWidget {
       InvoiceStatus.denied => 'Denied',
       InvoiceStatus.changesRequested => 'Changes requested',
       InvoiceStatus.pending => 'Pending',
+      InvoiceStatus.draft => 'Draft',
       _ => statusKey.isEmpty
           ? 'Pending'
           : '${statusKey[0].toUpperCase()}${statusKey.substring(1)}',
@@ -2217,6 +2425,16 @@ class _EstimateCard extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (onMoveBackToDraft != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed:
+                              isMovingBackToDraft ? null : onMoveBackToDraft,
+                          icon: const Icon(Icons.undo, size: 18),
+                          label: const Text('Move back to draft'),
+                        ),
+                      ),
                   ] else
                     FilledButton.icon(
                       onPressed: null,
@@ -2603,7 +2821,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
     });
   }
 
-  void _submit() {
+  void _submit({bool send = false}) {
     final fallCleanupForm = _fallCleanupForm;
     final parsed = <InvoiceServiceItem>[];
     for (final row in _rows) {
@@ -2660,7 +2878,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_fallCleanupForm != null) ...[
-                    FallCleanupEditor(controller: _fallCleanupForm),
+                    FallCleanupEditor(controller: _fallCleanupForm!),
                     const SizedBox(height: 12),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -2724,9 +2942,21 @@ class _EditEstimateResult {
     required this.notes,
     required this.terms,
     required this.depositPercent,
+    required this.type,
     this.fallCleanup,
     this.discount,
+    this.send = false,
+    this.notifySms = false,
   });
+
+  /// the template ([EstimateType]); can only change in review mode
+  final String type;
+
+  /// review mode: true = send to the client, false = save as draft
+  final bool send;
+
+  /// review mode: text the client that the estimate is ready
+  final bool notifySms;
 
   final List<InvoiceServiceItem> services;
   final String notes;
@@ -2746,9 +2976,20 @@ class _EditEstimateResult {
 /// _ServiceRowController/_ServiceRowEditor building blocks as the create
 /// form and _ReviseEstimateDialog.
 class _EditPendingEstimateDialog extends StatefulWidget {
-  const _EditPendingEstimateDialog({required this.estimate});
+  const _EditPendingEstimateDialog({
+    required this.estimate,
+    this.reviewMode = false,
+    this.clientName,
+    this.clientCanReceiveSms = false,
+  });
 
   final Estimate estimate;
+
+  /// reviewing a draft before sending: adds the template picker, the "text
+  /// the client" box, and Save draft / Send to client buttons
+  final bool reviewMode;
+  final String? clientName;
+  final bool clientCanReceiveSms;
 
   @override
   State<_EditPendingEstimateDialog> createState() =>
@@ -2766,11 +3007,44 @@ class _EditPendingEstimateDialogState
       text: widget.estimate.depositPercent?.toStringAsFixed(0) ?? '');
   late bool _requireDeposit = widget.estimate.depositPercent != null;
   late final _discount = _DiscountController(widget.estimate.discount);
-  late final FallCleanupFormController? _fallCleanupForm =
+  late String _type = widget.estimate.isFallCleanup
+      ? EstimateType.fallCleanup
+      : EstimateType.standard;
+  late FallCleanupFormController? _fallCleanupForm =
       widget.estimate.isFallCleanup
           ? FallCleanupFormController(widget.estimate.fallCleanup)
           : null;
+  bool _notifySms = false;
   bool _isSaving = false;
+
+  /// review mode: switch templates the way the create form does, swapping
+  /// in Fall Cleanup's policy terms when Terms is empty and clearing them
+  /// again on the way back unless they were edited
+  Future<void> _switchTemplate(String type) async {
+    if (type == _type) return;
+    setState(() {
+      _type = type;
+      if (type == EstimateType.fallCleanup) {
+        _fallCleanupForm = FallCleanupFormController();
+      } else {
+        _fallCleanupForm?.dispose();
+        _fallCleanupForm = null;
+      }
+    });
+    var companyName = '';
+    try {
+      companyName = (await OwnerSettingsService.fetch()).companyName;
+    } catch (_) {}
+    if (!mounted) return;
+    final policyTerms = FallCleanupCatalog.defaultTerms(companyName);
+    final terms = _termsController.text.trim();
+    if (type == EstimateType.fallCleanup && terms.isEmpty) {
+      _termsController.text = policyTerms;
+    } else if (type != EstimateType.fallCleanup &&
+        terms == policyTerms.trim()) {
+      _termsController.clear();
+    }
+  }
 
   @override
   void initState() {
@@ -2809,7 +3083,7 @@ class _EditPendingEstimateDialogState
     });
   }
 
-  void _submit() {
+  void _submit({bool send = false}) {
     final fallCleanupForm = _fallCleanupForm;
     final parsed = <InvoiceServiceItem>[];
     for (final row in _rows) {
@@ -2852,13 +3126,19 @@ class _EditPendingEstimateDialogState
           : null,
       fallCleanup: fallCleanup,
       discount: _discount.discount,
+      type: _type,
+      send: send,
+      notifySms: send && _notifySms,
     ));
   }
 
   @override
   Widget build(BuildContext context) {
+    final review = widget.reviewMode;
     return AlertDialog(
-      title: Text('Edit ${widget.estimate.estimateNumber}'),
+      title: Text(review
+          ? 'Review ${widget.estimate.estimateNumber}'
+          : 'Edit ${widget.estimate.estimateNumber}'),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -2870,8 +3150,31 @@ class _EditPendingEstimateDialogState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (review) ...[
+                    Text(
+                      '${widget.clientName ?? 'Client'} can\'t see this until '
+                      'you send it.'
+                      '${widget.estimate.isFromAssistant ? ' Drafted by Claude: check every line and price.' : ''}',
+                    ),
+                    const SizedBox(height: 12),
+                    SegmentedButton<String>(
+                      segments: [
+                        for (final t in EstimateTemplate.all)
+                          ButtonSegment(
+                            value: t.key,
+                            label: Text(t.label),
+                            icon: Icon(t.icon),
+                          ),
+                      ],
+                      selected: {_type},
+                      onSelectionChanged: _isSaving
+                          ? null
+                          : (selection) => _switchTemplate(selection.first),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (_fallCleanupForm != null) ...[
-                    FallCleanupEditor(controller: _fallCleanupForm),
+                    FallCleanupEditor(controller: _fallCleanupForm!),
                     const SizedBox(height: 12),
                     Text('Additional Work (optional)',
                         style: Theme.of(context).textTheme.titleSmall),
@@ -2939,6 +3242,21 @@ class _EditPendingEstimateDialogState
                     requireDeposit: _requireDeposit && _fallCleanupForm == null,
                     discount: _discount,
                   ),
+                  if (review)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _notifySms && widget.clientCanReceiveSms,
+                      onChanged: widget.clientCanReceiveSms
+                          ? (value) => setState(() => _notifySms = value ?? false)
+                          : null,
+                      title: const Text(
+                          'Text the client that this estimate is ready'),
+                      subtitle: widget.clientCanReceiveSms
+                          ? null
+                          : const Text(
+                              'Not available: no phone on file or they haven\'t agreed to texts.'),
+                    ),
                 ],
               );
             },
@@ -2950,16 +3268,175 @@ class _EditPendingEstimateDialogState
           onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
+        if (review)
+          OutlinedButton(
+            onPressed: _isSaving ? null : () => _submit(),
+            child: const Text('Save draft'),
+          ),
         FilledButton(
-          onPressed: _isSaving ? null : _submit,
+          onPressed: _isSaving ? null : () => _submit(send: review),
           child: _isSaving
               ? const SizedBox(
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('Save'),
+              : Text(review ? 'Send to client' : 'Save'),
         ),
       ],
+    );
+  }
+}
+
+/// owner-only card for a draft in the "Drafts to review" section: what the
+/// draft says, plus Review & Send and Delete. A draft is invisible to the
+/// client until it's sent from the review dialog.
+class _DraftEstimateCard extends StatelessWidget {
+  const _DraftEstimateCard({
+    required this.estimate,
+    required this.clientName,
+    required this.isHighlighted,
+    required this.isBusy,
+    required this.onReview,
+    required this.onDelete,
+  });
+
+  final Estimate estimate;
+  final String clientName;
+  final bool isHighlighted;
+  final bool isBusy;
+  final VoidCallback onReview;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final fallCleanup = estimate.fallCleanup;
+    final money = NumberFormat.simpleCurrency();
+    final String totalText;
+    if (fallCleanup != null && !fallCleanup.hasPackage) {
+      totalText = 'Client picks a package';
+    } else {
+      totalText = money.format(estimate.total) +
+          (fallCleanup?.hasUponRequestSelected == true
+              ? ' + items upon request'
+              : '');
+    }
+    final lines = estimate.isFallCleanup
+        ? [
+            for (final line in fallCleanup!.selectedLines)
+              (line.option.name,
+                  line.price == null ? 'Upon Request' : money.format(line.price)),
+            for (final s in estimate.services) (s.name, s.priceLabel),
+          ]
+        : [for (final s in estimate.services) (s.name, s.priceLabel)];
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: isHighlighted
+            ? Border.all(color: theme.colorScheme.primary, width: 2)
+            : Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(estimate.estimateNumber,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  const Chip(
+                    label: Text('Draft'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  if (estimate.isFromAssistant)
+                    const Chip(
+                      avatar: Icon(Icons.smart_toy_outlined, size: 16),
+                      label: Text('From Claude'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  Chip(
+                    label: Text(EstimateTemplate.of(estimate.type).label),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(clientName, style: theme.textTheme.bodyLarge),
+              const SizedBox(height: 8),
+              if (estimate.isFallCleanup && !fallCleanup!.hasPackage)
+                Text('Menu: the client picks a package when approving.',
+                    style: theme.textTheme.bodySmall),
+              for (final (name, price) in lines.take(8))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                          child: Text(name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      Text(price),
+                    ],
+                  ),
+                ),
+              if (lines.length > 8)
+                Text('+ ${lines.length - 8} more',
+                    style: theme.textTheme.bodySmall),
+              if (estimate.discount != null)
+                Text(
+                    estimate.discountAmount > 0
+                        ? '${estimate.discount!.label}: -${money.format(estimate.discountAmount)}'
+                        : estimate.discount!.offText,
+                    style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Text('Total: $totalText',
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700)),
+              if (estimate.notes.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('Notes: ${estimate.notes}',
+                    maxLines: 3, overflow: TextOverflow.ellipsis),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: isBusy ? null : onDelete,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Delete'),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: isBusy ? null : onReview,
+                      icon: isBusy
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.send_outlined),
+                      label: const Text('Review & Send'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              InternalNotesSection(
+                entityType: InternalNoteEntityType.estimate,
+                entityId: estimate.id,
+                role: 'owner',
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

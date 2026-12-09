@@ -13,7 +13,8 @@ setting is set (32+ chars); a wrong key gets a plain 404. Unset it once the
 OAuth connector is in use.
 
 Every tool is read-only or writes something the owner sees and can undo in
-the app; nothing here texts/emails a client, deletes, or touches money.
+the app; nothing here texts/emails a client or touches money. Draft
+estimates stay invisible to the client until the owner sends them.
 Every call is recorded in the owner-only `assistant_audit_log` collection,
 with the connection (grant) it came through.
 """
@@ -43,6 +44,7 @@ from app.assistant.oauth_provider import SCOPE, SCOPES, AnchorOAuthProvider
 
 from app.core.config import settings
 from app.services import anchor_data_service as data
+from app.services import assistant_estimate_service as drafts
 from app.services.anchor_data_service import AnchorDataError
 
 logger = logging.getLogger(__name__)
@@ -67,11 +69,23 @@ in the business's local time (America/New_York).
 
 What you can change: add internal notes (staff-only, never shown to clients),
 log a new quote request you found elsewhere (e.g. an inquiry email), mark a
-request declined or back to new, and flag something for the owner in their
-in-app notifications. None of these contact the client. You cannot send texts
-or emails to clients, create or send estimates/invoices, mark anything paid,
-reschedule, or delete. When the owner needs to do one of those, say so plainly
-and, if useful, leave them a notification. Never tell anyone a message was sent.
+request declined or back to new, flag something for the owner in their in-app
+notifications, add a client, and draft estimates.
+
+Drafting estimates: a draft is invisible to the client until the owner
+reviews it in the app and taps Send — you can never send one. Workflow: find
+the client (search_clients) or create one (create_client, from_request_id when
+the job came in as a quote request); check list_estimate_templates for the
+template and its option keys; use prices the owner tells you, or their
+standard prices from list_service_catalog when they don't say; then
+create_estimate_draft. Read back the line items and total to the owner. You
+can change or delete a draft with update_estimate_draft/delete_estimate_draft
+until the owner sends it; after that it's theirs to change in the app.
+
+You cannot send texts or emails to clients, send estimates, create invoices,
+mark anything paid, reschedule, or delete anything except your own drafts.
+When the owner needs one of those, say so plainly and, if useful, leave them
+a notification. Never tell anyone a message or estimate was sent.
 """
 
 mcp = FastMCP(
@@ -188,7 +202,8 @@ def get_job(job_id: str) -> dict:
 def list_estimates(status: Optional[str] = None, include_archived: bool = False, limit: int = 50) -> list[dict]:
     """Estimates, newest first.
 
-    status: 'pending' (sent, waiting on the client), 'approved',
+    status: 'draft' (drafted by the assistant, not sent — only the owner
+    sees it), 'pending' (sent, waiting on the client), 'approved',
     'changes_requested' (client asked for changes — owner needs to revise),
     or 'denied'. Omit for all."""
     return data.list_estimates(status, include_archived, limit)
@@ -256,6 +271,107 @@ def create_owner_notification(title: str, body: str) -> dict:
     """Put a flag in the owner's in-app notifications — use for anything that
     needs their decision or action in the app."""
     return data.create_owner_notification(title, body)
+
+
+# ---------- estimate drafts (owner-only until the owner sends them in the app) ----------
+
+@mcp.tool()
+@_audited
+def list_service_catalog() -> list[dict]:
+    """The owner's saved services and their standard prices (flatPrice, or
+    unitPrice per unit). Use these when the owner doesn't give a price."""
+    return drafts.list_service_catalog()
+
+
+@mcp.tool()
+@_audited
+def list_estimate_templates() -> list[dict]:
+    """The estimate templates (e.g. 'standard', 'fall_cleanup'), what each is
+    for, whether it takes a deposit, and the exact option keys and default
+    prices a template like Fall Cleanup uses. Check this before drafting a
+    non-standard estimate."""
+    return drafts.list_estimate_templates()
+
+
+@mcp.tool()
+@_audited
+def create_client(first_name: str, last_name: str = "", phone: str = "", email: str = "",
+                  address: str = "", from_request_id: Optional[str] = None, force: bool = False) -> dict:
+    """Add a client (no app login; they can claim one later). With
+    from_request_id, any detail you leave blank is copied from that quote
+    request, including whether the requester agreed to texts; otherwise text
+    consent is recorded as NOT given. Sends nothing.
+
+    If a client with the same phone or email exists, nothing is created and
+    the matches come back (created: false) — use one of them, or ask the
+    owner and pass force=true if it really is a different person."""
+    return drafts.create_client(first_name, last_name, phone, email, address, from_request_id, force)
+
+
+@mcp.tool()
+@_audited
+def create_estimate_draft(client_id: str, template: str = "standard",
+                          services: Optional[list[dict[str, Any]]] = None,
+                          fall_cleanup: Optional[dict[str, Any]] = None,
+                          discount: Optional[dict[str, Any]] = None, notes: str = "",
+                          terms: Optional[str] = None, deposit_percent: Optional[float] = None,
+                          source_request_id: Optional[str] = None,
+                          external_id: Optional[str] = None) -> dict:
+    """Draft an estimate for the owner to review. The client can't see it and
+    nothing is sent; the owner gets an in-app notification and sends it from
+    the app. It gets its EST number now.
+
+    services: line items [{name, price, description?, quantity?, unit?,
+      unit_price?}] — price may be left out when quantity and unit_price are
+      given. Required for 'standard'; for 'fall_cleanup' these are optional
+      "Additional Work" rows.
+    fall_cleanup: for template 'fall_cleanup' only — see list_estimate_templates.
+    discount: {type: 'flat'|'percent', value}.
+    notes: shown to the client. terms: omit for the template's default.
+    deposit_percent: 0-100, standard only. Omit for no deposit.
+    source_request_id: the quote request this answers; it's marked converted
+      when the owner sends the estimate.
+    external_id: a stable id so a retry doesn't make a second draft."""
+    return drafts.create_estimate_draft(client_id, template, services, fall_cleanup, discount, notes,
+                                        terms, deposit_percent, source_request_id, external_id)
+
+
+@mcp.tool()
+@_audited
+def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, template: Optional[str] = None,
+                          services: Optional[list[dict[str, Any]]] = None,
+                          fall_cleanup: Optional[dict[str, Any]] = None,
+                          discount: Optional[dict[str, Any]] = None, remove_discount: bool = False,
+                          notes: Optional[str] = None, terms: Optional[str] = None,
+                          deposit_percent: Optional[float] = None, remove_deposit: bool = False,
+                          source_request_id: Optional[str] = None) -> dict:
+    """Change a draft that hasn't been sent yet. Only the fields you pass
+    change; services, when given, replaces the whole list. fall_cleanup
+    prices you leave out keep their current values. Switching template
+    resets template options to that template's defaults. Use
+    remove_discount / remove_deposit to clear those; notes="" clears notes."""
+    kwargs: dict[str, Any] = {}
+    for name, value in [("client_id", client_id), ("template", template), ("services", services),
+                        ("fall_cleanup", fall_cleanup), ("notes", notes), ("terms", terms),
+                        ("source_request_id", source_request_id)]:
+        if value is not None:
+            kwargs[name] = value
+    if remove_discount:
+        kwargs["discount"] = None
+    elif discount is not None:
+        kwargs["discount"] = discount
+    if remove_deposit:
+        kwargs["deposit_percent"] = None
+    elif deposit_percent is not None:
+        kwargs["deposit_percent"] = deposit_percent
+    return drafts.update_estimate_draft(estimate_id, **kwargs)
+
+
+@mcp.tool()
+@_audited
+def delete_estimate_draft(estimate_id: str) -> dict:
+    """Delete a draft that hasn't been sent. Sent estimates can't be deleted here."""
+    return drafts.delete_estimate_draft(estimate_id)
 
 
 # ---------- ASGI gate ----------

@@ -54,12 +54,29 @@ class EstimateService {
     });
   }
 
-  /// listen to real-time estimate updates, filtered by role and clientId
+  /// every status a sent (non-draft) estimate can have. A non-owner's query
+  /// must filter on these: firestore.rules only lets the owner read drafts,
+  /// and a list query that could return one is rejected as a whole.
+  static const sentStatuses = <String>[
+    InvoiceStatus.pending,
+    InvoiceStatus.sent,
+    InvoiceStatus.approved,
+    InvoiceStatus.denied,
+    InvoiceStatus.changesRequested,
+    InvoiceStatus.paid,
+  ];
+
+  /// listen to real-time estimate updates, filtered by role and clientId.
+  /// Drafts (owner-only, not sent yet) are left out unless [includeDrafts],
+  /// so stats, reports and job lists never count them.
   static Stream<List<Estimate>> watchEstimates(
-      {required String role, String? clientId}) {
+      {required String role, String? clientId, bool includeDrafts = false}) {
     Query<Map<String, dynamic>> query = _collection;
     if (role == 'client' && clientId != null && clientId.trim().isNotEmpty) {
       query = query.where('clientId', isEqualTo: clientId.trim());
+    }
+    if (role != 'owner') {
+      query = query.where('status', whereIn: sentStatuses);
     }
 
     return query.snapshots().map((snapshot) {
@@ -69,10 +86,60 @@ class EstimateService {
             return Estimate.fromMap({...data, 'id': doc.id});
           })
           .where((e) => role == 'owner' || !e.isArchived)
+          .where((e) => includeDrafts || !e.isDraft)
           .toList();
       estimates.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return estimates;
     });
+  }
+
+  /// owner: send a draft to the client. Saves the reviewed contents first,
+  /// then flips status to pending, which is when the client can first read
+  /// it. Links the source request, if any, the same way converting a request
+  /// in the app does.
+  static Future<void> sendDraft({
+    required Estimate draft,
+    required String type,
+    required List<InvoiceServiceItem> services,
+    required String notes,
+    required String terms,
+    double? depositPercent,
+    FallCleanupDetails? fallCleanup,
+    EstimateDiscount? discount,
+  }) async {
+    final now = DateTime.now();
+    await _collection.doc(draft.id).set(
+      {
+        'type': type,
+        'services': services.map((item) => item.toMap()).toList(),
+        'total': _totalFor(services, fallCleanup, discount),
+        'notes': notes.trim(),
+        'terms': terms.trim(),
+        'depositPercent': depositPercent,
+        'fallCleanup': fallCleanup?.toMap(),
+        'discount': discount?.toMap(),
+        'status': InvoiceStatus.pending,
+        'sentAt': now,
+        'updatedAt': now,
+      },
+      SetOptions(merge: true),
+    );
+    final requestId = draft.sourceRequestId;
+    if (requestId != null && requestId.isNotEmpty) {
+      await _firestore.collection('requests').doc(requestId).set(
+        {'status': 'converted', 'convertedEstimateId': draft.id},
+        SetOptions(merge: true),
+      );
+    }
+  }
+
+  /// owner: take a sent estimate the client hasn't answered back to a draft,
+  /// which hides it from the client again. Callers gate on isPending.
+  static Future<void> moveBackToDraft(String estimateId) async {
+    await _collection.doc(estimateId).set(
+      {'status': InvoiceStatus.draft, 'updatedAt': DateTime.now()},
+      SetOptions(merge: true),
+    );
   }
 
   /// archive an estimate to hide it from active lists
@@ -280,6 +347,7 @@ class EstimateService {
     double? depositPercent,
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
+    String? type,
   }) async {
     final total = _totalFor(services, fallCleanup, discount);
     await _collection.doc(estimateId).set(
@@ -289,7 +357,9 @@ class EstimateService {
         'notes': notes.trim(),
         'terms': terms.trim(),
         'depositPercent': depositPercent,
-        if (fallCleanup != null) 'fallCleanup': fallCleanup.toMap(),
+        // a template switch (drafts only) also clears the old template's fields
+        if (type != null) 'type': type,
+        if (type != null || fallCleanup != null) 'fallCleanup': fallCleanup?.toMap(),
         'discount': discount?.toMap(),
         'updatedAt': DateTime.now(),
       },

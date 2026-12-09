@@ -105,11 +105,19 @@ service cloud.firestore {
     // `fallCleanup` map of per-option prices plus a `selection`. A client
     // approving one may also write their package/disposal/extras choice, but
     // only `fallCleanup.selection`, never the prices, and only valid keys.
+    // A 'draft' (drafted by the assistant, not sent yet) is owner-only until
+    // the owner sends it (status -> 'pending'). Everyone else's list queries
+    // must filter status to the sent values (EstimateService.sentStatuses),
+    // or Firestore rejects the whole query.
     match /estimates/{document=**} {
-      allow read: if isStaff() || isOwnClient(resource.data.clientId);
+      allow read: if isOwner() ||
+        (resource.data.status != 'draft' &&
+         (isStaff() || isOwnClient(resource.data.clientId)));
       allow create, delete: if isStaff();
-      allow update: if isStaff() ||
+      allow update: if isOwner() ||
+        (resource.data.status != 'draft' && isStaff()) ||
         (isOwnClient(resource.data.clientId) &&
+         resource.data.status != 'draft' &&
          request.resource.data.status in ['approved', 'changes_requested'] &&
          (onlyChanged(['status', 'changeRequestMessage', 'changeRequestedAt', 'updatedAt']) ||
           (request.resource.data.status == 'approved' &&

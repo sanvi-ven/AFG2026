@@ -4,7 +4,8 @@ Everything here goes through the Admin SDK, which bypasses firestore.rules,
 so this module IS the access boundary: every function returns a trimmed,
 whitelisted dict (never a raw document), and the writes are limited to
 things the owner can see and undo in the app. Nothing here contacts a
-client (no SMS, no email), deletes anything, or touches money.
+client (no SMS, no email). Draft estimates and assistant-made clients live
+in assistant_estimate_service.py.
 
 Field names mirror the Flutter models in frontend/lib/models/ so documents
 written here render normally in the app.
@@ -225,6 +226,9 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         "changeRequestMessage": _str(doc.get("changeRequestMessage")) or None,
         "isScheduled": bool(doc.get("isScheduled", False)),
         "convertedToInvoice": bool(doc.get("convertedToInvoice", False)),
+        "discount": doc.get("discount") if isinstance(doc.get("discount"), dict) else None,
+        "createdBy": _str(doc.get("createdBy")) or None,
+        "sourceRequestId": doc.get("sourceRequestId"),
         "createdAt": _iso(doc.get("createdAt")),
         "updatedAt": _iso(doc.get("updatedAt")),
         "archived": bool(doc.get("archived", False)),
@@ -386,6 +390,12 @@ def get_estimate(estimate_id: str) -> dict:
         raise AnchorDataError(f"No estimate with id {estimate_id!r}.")
     estimate = _estimate_out(doc | {"id": estimate_id}, _client_names())
     estimate["notes"] = _str(doc.get("notes"))
+    estimate["terms"] = _str(doc.get("terms"))
+    estimate["depositPercent"] = doc.get("depositPercent")
+    fall_cleanup = doc.get("fallCleanup")
+    if isinstance(fall_cleanup, dict):
+        estimate["fallCleanup"] = {k: fall_cleanup.get(k) for k in
+                                   ("packagePrices", "disposalPrices", "extraPrices", "selection")}
     estimate["internalNotes"] = _notes_for("estimate", estimate_id)
     return estimate
 
@@ -415,6 +425,7 @@ def daily_brief(day: Optional[str] = None) -> dict:
     new_requests = [r for r in _all("requests") if (_str(r.get("status")) or "new") == "new"]
 
     estimates = [e for e in _all("estimates") if not e.get("archived")]
+    drafts = [e for e in estimates if _str(e.get("status")) == "draft"]
     changes_requested = [e for e in estimates if _str(e.get("status")) == "changes_requested"]
     awaiting_client = [e for e in estimates if (_str(e.get("status")) or "pending") == "pending"]
     approved_unscheduled = [
@@ -436,6 +447,7 @@ def daily_brief(day: Optional[str] = None) -> dict:
         "jobs": jobs_out,
         "newRequests": [_request_out(r) for r in _newest_first(new_requests)[:cap]],
         "newRequestCount": len(new_requests),
+        "estimateDraftsToReview": [_estimate_out(e, names) for e in _newest_first(drafts)[:cap]],
         "estimatesWithChangesRequested": [_estimate_out(e, names) for e in _newest_first(changes_requested)[:cap]],
         "estimatesAwaitingClient": [_estimate_out(e, names) for e in _newest_first(awaiting_client)[:cap]],
         "estimatesApprovedNotScheduled": [_estimate_out(e, names) for e in _newest_first(approved_unscheduled)[:cap]],

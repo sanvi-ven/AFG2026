@@ -82,6 +82,10 @@ class NotificationType {
   /// email needed since they already have app access; contrast with the
   /// guardian, who gets an email instead since they have no app session).
   static const contractPending = 'contractPending';
+
+  /// Claude drafted an estimate (backend assistant_estimate_service.py);
+  /// relatedId is the estimate id, tapping opens Estimates on it.
+  static const estimateDraft = 'estimateDraft';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has
