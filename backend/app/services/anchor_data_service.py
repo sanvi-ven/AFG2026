@@ -281,6 +281,8 @@ def _request_out(doc: dict) -> dict:
         "preferredContact": _str(doc.get("preferredContact")) or None,
         "smsOptIn": bool(doc.get("smsOptIn", False)),
         "photoCount": len(doc.get("photoUrls") or []),
+        "contact": {k: (_iso(v) if isinstance(v, datetime) else v)
+                    for k, v in (doc.get("contact") or {}).items()} or None,
         "declineReason": _str(doc.get("declineReason")) or None,
         "convertedEstimateId": doc.get("convertedEstimateId"),
         "createdAt": _iso(doc.get("createdAt")),
@@ -453,8 +455,16 @@ def daily_brief(day: Optional[str] = None) -> dict:
     ]
 
     cap = 25
+    try:
+        from app.services.lead_comms_service import lead_inbox
+
+        inbox = lead_inbox()
+        leads = {k: len(inbox[k]) for k in ("awaitingReply", "followUpsDue", "notYetContacted")}
+    except Exception:  # the brief must still work if the lead log can't be read
+        leads = None
     return {
         "date": target.isoformat(),
+        "leadInbox": leads,
         "timezone": str(BUSINESS_TZ),
         "jobs": jobs_out,
         "newRequests": [_request_out(r) for r in _newest_first(new_requests)[:cap]],
@@ -503,7 +513,9 @@ def add_internal_note(entity_type: str, entity_id: str, text: str) -> dict:
 
 def create_request(name: str, description: str, phone: str = "", email: str = "", address: str = "",
                    services: Optional[list[str]] = None, preferred_contact: Optional[str] = None,
-                   external_id: Optional[str] = None) -> dict:
+                   external_id: Optional[str] = None, initial_message: str = "",
+                   initial_channel: str = "email", initial_subject: str = "",
+                   message_id: str = "", received_at: Optional[str] = None) -> dict:
     from app.api.v1.routes.integrations import _create_once  # same atomic create-if-absent
 
     name, phone, email, address = name.strip(), phone.strip(), email.strip(), address.strip()
@@ -543,7 +555,21 @@ def create_request(name: str, description: str, phone: str = "", email: str = ""
         "preferredContact": preferred_contact or ("email" if email and not phone else "call"),
         "source": ASSISTANT_REQUEST_SOURCE,
     }
+    if initial_channel not in {"email", "text", "call"}:
+        raise AnchorDataError("initial_channel must be 'email', 'text' or 'call'.")
     created = _create_once("requests", doc_id, record)
+    if created:
+        from app.services import lead_comms_service as comms
+
+        if initial_message.strip():
+            at = _as_datetime(received_at) if received_at else None
+            comms.log_message(channel=initial_channel, direction="inbound", body=initial_message, request=record,
+                              counterpart=email if initial_channel == "email" else phone, sent_by="lead",
+                              kind="message", source="email" if initial_channel == "email" else "assistant",
+                              external_id=message_id or None, at=at, subject=initial_subject,
+                              message_id_header=message_id)
+        # owner's new-lead alert; the assistant sends the first reply itself
+        comms.intake(doc_id, first_contact=False)
     out = _request_out(record if created else (_get("requests", doc_id) or record))
     return {"created": created, "request": out}
 

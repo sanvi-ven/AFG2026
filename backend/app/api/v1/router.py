@@ -6,6 +6,7 @@ from app.api.v1.routes import (
     comms,
     contracts,
     integrations,
+    lead_webhooks,
     password_reset,
     photos,
 )
@@ -18,4 +19,5 @@ api_router.include_router(comms.router, prefix="/comms", tags=["comms"])
 api_router.include_router(contracts.router, prefix="/contracts", tags=["contracts"])
 api_router.include_router(photos.router, prefix="/photos", tags=["photos"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
+api_router.include_router(lead_webhooks.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(assistant_oauth.router, prefix="/assistant-oauth", tags=["assistant"])

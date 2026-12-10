@@ -179,43 +179,12 @@ async def receive_website_request(request: Request) -> IntegrationResult:
         logger.info("Website integration: saved older request %s without notifications", doc_id)
         return IntegrationResult(ok=True, id=doc_id, created=True)
 
-    owner = _owner_settings()
-    business_name = (owner.get("company_name") or "").strip() or "Your service provider"
-    summary = (f"Services: {', '.join(payload.services)}. " if payload.services else "") + payload.notes
+    # owner's new-lead alerts, then the lead's first reply on their preferred
+    # channel (a text from the Quo line for text/call, an email from info@ for
+    # email); see lead_comms_service.intake
+    from app.services import lead_comms_service
 
-    owner_phone = _to_e164(owner.get("phone", ""))
-    if owner_phone:
-        _try("owner new-lead SMS", lambda: sms_service.send_templated_sms(owner_phone, "owner-new-lead", {
-            "name": record["name"],
-            "preferred_contact": {"call": "Call", "text": "Text"}.get(payload.preferred_contact, "Email"),
-            "phone": record["phone"] or "none",
-            "email": record["email"] or "none",
-            "address": record["address"] or "none",
-            "description": _truncate(summary, 160),
-            "link": settings.frontend_base_url,
-        }))
-    owner_email = (owner.get("email") or "").strip()
-    if owner_email:
-        _try("owner new-lead email", lambda: email_service.send_templated_email(owner_email, "owner-new-lead", {
-            "name": record["name"],
-            "client_email": record["email"] or "no email given",
-            "description": summary,
-        }))
-
-    # The requester's confirmation follows their preferred contact method:
-    # Email → confirmation email only; Text/Call → confirmation text only,
-    # and only with the explicit opt-in from the website form's
-    # unchecked-by-default consent checkbox ("preferred contact: text" alone
-    # is not consent). So someone who chose Text/Call but didn't opt in gets
-    # no automatic confirmation at all. The owner alerts above are unaffected.
-    wants_email = payload.preferred_contact == "email"
-    if record["email"] and wants_email:
-        _try("request confirmation email", lambda: email_service.send_templated_email(
-            record["email"], "request-confirmation", {"name": record["name"]}))
-    requester_phone = _to_e164(record["phone"]) if payload.sms_opt_in and not wants_email else None
-    if requester_phone:
-        _try("request-received SMS", lambda: sms_service.send_templated_sms(
-            requester_phone, "request-received", {"business_name": business_name}))
+    lead_comms_service.intake(doc_id)
 
     logger.info("Website integration: saved request %s", doc_id)
     return IntegrationResult(ok=True, id=doc_id, created=True)

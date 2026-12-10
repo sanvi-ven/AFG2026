@@ -1,4 +1,5 @@
 import html
+from typing import Optional
 
 import resend
 
@@ -116,6 +117,12 @@ _TEMPLATES: dict[str, dict] = {
 }
 
 
+# sent to clients/leads/applicants rather than the owner or a login: these go
+# From CLIENT_FROM_EMAIL (info@) so a reply reaches the real inbox
+CLIENT_TEMPLATES = {"request-confirmation", "appointment-reminder", "invoice-reminder",
+                    "application-received"}
+
+
 class EmailService:
     """sends transactional email via Resend."""
 
@@ -160,4 +167,30 @@ class EmailService:
         safe_params = {key: html.escape(str(params.get(key, ""))) for key in spec["params"]}
         subject = spec["subject"].format(**safe_params)
         html_body = spec["body"].format(**safe_params)
+        if template in CLIENT_TEMPLATES and settings.client_from_email:
+            self.send_client_email(to, html.unescape(subject), html_body)
+            return True
         return self.send_email(to, subject, html_body)
+
+    def send_client_email(self, to: str, subject: str, html_body: str, text_body: str = "",
+                          bcc: str = "", headers: Optional[dict[str, str]] = None) -> str:
+        """an email to a client or lead, From CLIENT_FROM_EMAIL with Reply-To
+        set to it, so replies reach the real inbox. Returns Resend's id.
+        Trusted server-side callers only: subject/body are not templated."""
+        if not settings.resend_api_key:
+            raise RuntimeError("RESEND_API_KEY is not configured")
+        sender = settings.client_from_email or settings.resend_from_email or "onboarding@resend.dev"
+        resend.api_key = settings.resend_api_key
+        params: dict = {"from": sender, "to": [to], "subject": subject, "html": html_body,
+                        "reply_to": [sender]}
+        if text_body:
+            params["text"] = text_body
+        if bcc and bcc.strip().lower() != to.strip().lower():
+            params["bcc"] = [bcc]
+        if headers:
+            params["headers"] = headers
+        try:
+            result = resend.Emails.send(params)
+        except Exception as exc:
+            raise RuntimeError("Failed to send email.") from exc
+        return (result or {}).get("id", "") if isinstance(result, dict) else getattr(result, "id", "")

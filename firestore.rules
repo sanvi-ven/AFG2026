@@ -316,6 +316,14 @@ service cloud.firestore {
     // Created only server-side (backend routes/integrations.py, Admin SDK,
     // which bypasses these rules), so no client gets a create path at all.
     // Owner-only: applicant contact details and answers aren't for crew.
+    // Texts, calls and emails with leads and clients, copied in by the
+    // backend (lead_comms_service.py: Quo webhooks, the info@ Gmail log
+    // script, Anchor's own sends). Owner-read-only; no client ever writes.
+    match /comms_log/{document=**} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     match /applicants/{document=**} {
       allow create: if false;
       allow read, update, delete: if isOwner();
@@ -444,7 +452,12 @@ function validateSignupData() {
 
 function validateRequestData() {
   let data = request.resource.data;
+  // contact (the conversation summary) and the source are the backend's to
+  // set; a public form submission can't pre-fill them to dodge or fake the
+  // first-reply bookkeeping (lead_comms_service.py)
   return data.name is string && data.email is string &&
          data.phone is string && data.address is string &&
-         data.description is string;
+         data.description is string &&
+         !('contact' in data) &&
+         (!('source' in data) || data.source == 'app');
 }

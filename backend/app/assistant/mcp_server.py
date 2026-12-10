@@ -46,6 +46,7 @@ from app.core.config import settings
 from app.services import anchor_data_service as data
 from app.services import assistant_estimate_service as drafts
 from app.services import assistant_ops_service as ops
+from app.services import lead_comms_service as comms
 from app.services.anchor_data_service import AnchorDataError
 
 logger = logging.getLogger(__name__)
@@ -68,10 +69,21 @@ owner's behalf.
 Start with get_daily_brief for "what's going on today". Dates are YYYY-MM-DD
 in the business's local time (America/New_York).
 
-What you can change: add internal notes (staff-only, never shown to clients),
-log a new quote request you found elsewhere (e.g. an inquiry email), mark a
-request declined or back to new, flag something for the owner in their in-app
-notifications, add a client, and draft estimates.
+Leads: every lead (website, app, Meta ads, or an inquiry you find in email)
+is a request, and every text, call and email with them is logged in Anchor.
+Base everything on Anchor's log, not on an inbox. Check-in routine:
+list_lead_inbox, then for each lead get_lead_conversation and decide. Answer
+on the channel they used (text→text, email→email); for a brand-new lead,
+their preferred contact. If the owner already answered since their last
+message, you don't need to. Follow-ups go out on day 2 and day 4 after the
+first reply (kind 'follow_up'), and stop once they reply, the request is
+declined, or an estimate or job exists. An inquiry email that isn't in
+Anchor yet: create_request with the message as initial_message, then reply
+(kind 'first_contact'). Messages you send through send_lead_message are real
+texts and emails to real people.
+
+What else you can change: internal notes (staff-only), request status
+(declined / new), owner notifications, new clients, and drafts.
 
 Drafting estimates and invoices: a draft is invisible to the client until
 the owner reviews it in the app and taps Send (or Create Invoice) — you can
@@ -101,11 +113,11 @@ broken-equipment reports, service records, checklists and job completion
 forms (with photos). Employee birth dates, allergies, home addresses and
 guardian contact details are not available.
 
-You cannot send texts or emails to anyone, send estimates, issue invoices
-(only draft them), mark anything paid, change settings, delete jobs, or
-delete anything except your own drafts. When the owner needs one of those,
-say so plainly and, if useful, leave them a notification. Never tell anyone
-a message or estimate was sent.
+You cannot message existing clients about estimates, invoices or jobs, send
+estimates, issue invoices (only draft them), mark anything paid, change
+settings, delete jobs, or delete anything except your own drafts. When the
+owner needs one of those, say so plainly and, if useful, leave them a
+notification. Never claim something was sent unless a tool sent it.
 """
 
 mcp = FastMCP(
@@ -264,17 +276,23 @@ def add_internal_note(entity_type: str, entity_id: str, text: str) -> dict:
 @_audited
 def create_request(name: str, description: str, phone: str = "", email: str = "", address: str = "",
                    services: Optional[list[str]] = None, preferred_contact: Optional[str] = None,
-                   external_id: Optional[str] = None) -> dict:
-    """Log a new quote request (lead) in Anchor's Requests inbox — e.g. an
-    inquiry that arrived by email. Sends nothing to anyone. Needs a phone or
-    an email. Text-message consent is always recorded as NOT given.
+                   external_id: Optional[str] = None, initial_message: str = "", initial_channel: str = "email",
+                   initial_subject: str = "", message_id: str = "", received_at: Optional[str] = None) -> dict:
+    """Log a new quote request (lead) in Anchor's Requests inbox, e.g. an
+    inquiry that arrived by email or text. Pings the owner like any new lead;
+    sends nothing to the lead (reply with send_lead_message, kind
+    'first_contact'). Needs a phone or an email.
 
-    preferred_contact: 'call', 'text' or 'email'.
-    external_id: a stable id for the source (e.g. the email's message id).
-    Pass it whenever you have one — a repeat call with the same external_id
-    won't create a duplicate (returns created: false)."""
+    preferred_contact: 'call', 'text' or 'email' (for an email inquiry,
+    'email' unless they asked otherwise). Pull the name and services out of
+    the message. external_id: a stable id for the source (the email's
+    Message-ID); a repeat call with it won't duplicate.
+    initial_message: the lead's own message, logged as the start of the
+    conversation (initial_channel 'email'|'text'|'call', initial_subject,
+    message_id = the email's Message-ID header, received_at ISO time)."""
     return data.create_request(name, description, phone, email, address, services, preferred_contact,
-                               external_id)
+                               external_id, initial_message, initial_channel, initial_subject, message_id,
+                               received_at)
 
 
 @mcp.tool()
@@ -614,6 +632,75 @@ def list_job_completion_forms(start: Optional[str] = None, end: Optional[str] = 
     """Completion forms crews submitted (by submit date). get_job shows one
     job's form with photo links."""
     return ops.list_job_completion_forms(start, end)
+
+
+# ---------- lead conversations ----------
+
+@mcp.tool()
+@_audited
+def list_lead_inbox() -> dict:
+    """What needs doing with leads right now, from Anchor's conversation log:
+    awaitingReply (the lead wrote last), followUpsDue (day 2 / day 4 after
+    the first reply, no reply from them yet, no estimate or job, not
+    declined), and notYetContacted (new leads nobody has replied to). Start
+    every lead check-in here, then read each one with get_lead_conversation."""
+    return comms.lead_inbox()
+
+
+@mcp.tool()
+@_audited
+def get_lead_conversation(request_id: str) -> dict:
+    """A lead's request plus every text, call and email with them so far
+    (theirs, the owner's, Anchor's and yours, oldest first), and its state:
+    whether a follow-up is due, why follow-ups stopped, the channel to answer
+    on, and whether they texted STOP. Read it before writing to them."""
+    return comms.conversation(request_id)
+
+
+@mcp.tool()
+@_audited
+def send_lead_message(request_id: str, body: str, kind: str = "reply", channel: Optional[str] = None,
+                      subject: Optional[str] = None) -> dict:
+    """Send a lead a text (from the business's Quo line) or an email (from
+    info@, BCC'd to info@), and log it. Only ever to the request's own phone
+    or email.
+
+    kind: 'first_contact' (first reply to a lead nobody has answered),
+    'follow_up' (only when one is due; Anchor refuses otherwise), or 'reply'
+    (answering something they said). channel: 'text' or 'email'; omit to use
+    the one they last wrote on, else their preferred contact. subject: email
+    only; omit to continue the existing thread.
+
+    Write like the owner: short, friendly, plain, no sign-off on texts, sign
+    emails with the business name. Never quote a price or promise a date the
+    owner hasn't given you."""
+    return comms.send_lead_message(request_id, body, channel, subject, kind)
+
+
+@mcp.tool()
+@_audited
+def log_lead_message(request_id: str, channel: str, direction: str, body: str, at: Optional[str] = None,
+                     subject: str = "", message_id: str = "", sent_by: str = "") -> dict:
+    """Copy a message into a lead's log that Anchor didn't capture itself
+    (Anchor logs Quo texts/calls and info@ emails automatically). Nothing is
+    sent. channel 'text'|'email'|'call'; direction 'inbound' (from the lead)
+    or 'outbound'; at: ISO time it happened; message_id: the email's
+    Message-ID (prevents duplicates); sent_by for outbound: 'owner' or 'claude'."""
+    from app.services.anchor_data_service import _as_datetime, _get
+
+    request = _get("requests", request_id)
+    if request is None:
+        raise data.AnchorDataError(f"No request with id {request_id!r}.")
+    if sent_by and sent_by not in {"owner", "claude"}:
+        raise data.AnchorDataError("sent_by must be 'owner' or 'claude'.")
+    request = request | {"id": request_id.strip()}
+    created, entry = comms.log_message(
+        channel=channel, direction=direction, body=body, request=request,
+        client_id=comms._client_for_request(request), sent_by=sent_by or "",
+        kind="call" if channel == "call" else "message", source="assistant",
+        external_id=message_id or None, at=_as_datetime(at) if at else None, subject=subject,
+        message_id_header=message_id)
+    return {"logged": created, "entry": comms.entry_out(entry)}
 
 # ---------- ASGI gate ----------
 

@@ -20,6 +20,7 @@ class Request {
     this.preferredContact = PreferredContactMethod.email,
     this.services = const [],
     this.source = RequestSource.app,
+    this.contact = const RequestContact(),
   });
 
   final String id;
@@ -63,6 +64,18 @@ class Request {
 
   bool get isFromWebsite => source == RequestSource.website;
 
+  /// a summary of the conversation log (comms_log), kept up to date by the
+  /// backend; empty for requests nobody has written to yet
+  final RequestContact contact;
+
+  /// chip label for where it came from; null for this app's own form
+  String? get sourceLabel => switch (source) {
+        RequestSource.website => 'From website',
+        RequestSource.meta => 'From Meta ad',
+        RequestSource.assistant => 'Logged by Claude',
+        _ => null,
+      };
+
   bool get isNew => status == RequestStatus.newRequest;
   bool get isConverted => status == RequestStatus.converted;
   bool get isDeclined => status == RequestStatus.declined;
@@ -95,6 +108,7 @@ class Request {
       services:
           (map['services'] as List<dynamic>? ?? const <dynamic>[]).whereType<String>().toList(),
       source: (map['source'] as String? ?? RequestSource.app).trim(),
+      contact: RequestContact.fromMap(map['contact']),
     );
   }
 
@@ -125,6 +139,53 @@ class Request {
 class RequestSource {
   static const app = 'app';
   static const website = 'website';
+  static const meta = 'meta';
+  static const assistant = 'assistant';
+}
+
+/// request.contact: written only by the backend (lead_comms_service.py)
+class RequestContact {
+  const RequestContact({
+    this.messageCount = 0,
+    this.firstContactAt,
+    this.lastInboundAt,
+    this.lastOutboundAt,
+    this.lastDirection,
+    this.followUps = 0,
+    this.leadReplied = false,
+    this.optedOutOfTexts = false,
+  });
+
+  final int messageCount;
+  final DateTime? firstContactAt;
+  final DateTime? lastInboundAt;
+  final DateTime? lastOutboundAt;
+  final String? lastDirection;
+  final int followUps;
+  final bool leadReplied;
+  final bool optedOutOfTexts;
+
+  /// the lead wrote last and nobody has answered yet
+  bool get awaitingReply => lastDirection == 'inbound';
+
+  factory RequestContact.fromMap(dynamic value) {
+    if (value is! Map) return const RequestContact();
+    DateTime? date(dynamic v) => v is Timestamp
+        ? v.toDate()
+        : v is String
+            ? DateTime.tryParse(v)
+            : null;
+    return RequestContact(
+      messageCount: (value['messageCount'] as num?)?.toInt() ?? 0,
+      firstContactAt: date(value['firstContactAt']),
+      lastInboundAt: date(value['lastInboundAt']),
+      lastOutboundAt: date(value['lastOutboundAt']),
+      lastDirection: value['lastDirection'] as String?,
+      followUps: (value['followUps'] as num?)?.toInt() ?? 0,
+      leadReplied: value['leadReplied'] as bool? ?? false,
+      optedOutOfTexts: value['optedOutOfTexts'] as bool? ?? false,
+    );
+  }
 }
 
 /// plain string constants for a requester's preferred contact method,

@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/services/address_autocomplete_service.dart';
-import '../../../core/services/comms_service.dart';
+import '../../../core/config/app_config.dart';
+import '../../../core/services/api_client.dart';
 import '../../../core/services/job_photo_upload_service.dart';
-import '../../../core/services/owner_settings_service.dart';
 import '../../../core/services/request_service.dart';
 import '../../../models/legal_document.dart';
 import '../../../models/request.dart';
@@ -131,9 +131,7 @@ class _RequestFormPageState extends State<RequestFormPage> {
         smsOptIn: _smsOptIn,
         preferredContact: _preferredContact,
       );
-      unawaited(_sendIntakeEmails());
-      unawaited(_sendIntakeSms());
-      unawaited(_sendOwnerLeadSms());
+      unawaited(_startIntake());
       if (mounted) setState(() => _submitted = true);
     } catch (error) {
       if (mounted) {
@@ -146,102 +144,16 @@ class _RequestFormPageState extends State<RequestFormPage> {
     }
   }
 
-  Future<void> _sendIntakeEmails() async {
-    final name = _nameController.text.trim();
-    final clientEmail = _emailController.text.trim();
-    final description = _descriptionController.text.trim();
-
-    // the requester's confirmation follows their preferred contact method:
-    // only someone who chose Email gets the confirmation email (Text/Call
-    // get a text instead, if they opted in — see _sendIntakeSms). The
-    // owner's own new-lead email below is unaffected.
-    if (clientEmail.isNotEmpty && _preferredContact == PreferredContactMethod.email) {
-      unawaited(CommsService.sendEmail(
-        to: clientEmail,
-        template: 'request-confirmation',
-        params: {'name': name},
-      ));
-    }
-
+  /// hands the new request to the backend, which alerts the owner and
+  /// sends the requester's first reply on their preferred channel (a text
+  /// from the business line for text/call, an email from info@ for email)
+  /// and logs it (backend lead_comms_service.py). Best effort: the request
+  /// is already saved, and the owner sees it in Requests either way.
+  Future<void> _startIntake() async {
     try {
-      final ownerSettings = await OwnerSettingsService.fetch();
-      final ownerEmail = ownerSettings.email.trim();
-      if (ownerEmail.isNotEmpty) {
-        unawaited(CommsService.sendEmail(
-          to: ownerEmail,
-          template: 'owner-new-lead',
-          params: {'name': name, 'client_email': clientEmail, 'description': description},
-        ));
-      }
-    } catch (_) {
-      // owner settings unavailable — skip the owner notification, in-app request inbox still has it
-    }
-  }
-
-  /// "request received" text to whoever just submitted — pre-auth, so this
-  /// goes through CommsService.sendSmsTemplate (fixed, server-owned content,
-  /// no owner token) rather than sendSms, using the phone/opt-in captured on
-  /// the request form itself since a ClientProfile usually doesn't exist yet
-  /// for a brand-new lead.
-  Future<void> _sendIntakeSms() async {
-    final phone = _phoneController.text.trim();
-    // needs the explicit opt-in, and never for someone who asked to be
-    // contacted by email
-    if (phone.isEmpty || !_smsOptIn || _preferredContact == PreferredContactMethod.email) return;
-
-    try {
-      final ownerSettings = await OwnerSettingsService.fetch();
-      final businessName =
-          ownerSettings.companyName.trim().isEmpty ? 'Your service provider' : ownerSettings.companyName.trim();
-      unawaited(CommsService.sendSmsTemplate(
-        to: phone,
-        template: 'request-received',
-        params: {'business_name': businessName},
-      ));
-    } catch (_) {
-      // best-effort, same reasoning as _sendIntakeEmails above
-    }
-  }
-
-  /// texts the owner's own number (OwnerSettingsService.phone, resolved
-  /// here rather than trusting any caller-supplied value) that a new
-  /// request came in, mirroring the existing owner-new-lead EMAIL but with
-  /// the details an owner actually wants from a phone: who, their
-  /// preferred way to be reached, and a link back into the app to see any
-  /// attached photos. Always attempted regardless of _smsOptIn — that
-  /// checkbox is the *requester's* own consent to be texted, not a gate on
-  /// the owner's own lead-alert preference.
-  Future<void> _sendOwnerLeadSms() async {
-    try {
-      final ownerSettings = await OwnerSettingsService.fetch();
-      final ownerPhone = ownerSettings.phone.trim();
-      if (ownerPhone.isEmpty) return;
-
-      final description = _descriptionController.text.trim();
-      final truncatedDescription =
-          description.length > 160 ? '${description.substring(0, 160)}...' : description;
-
-      unawaited(CommsService.sendSmsTemplate(
-        to: ownerPhone,
-        template: 'owner-new-lead',
-        params: {
-          'name': _nameController.text.trim(),
-          'preferred_contact': PreferredContactMethod.label(_preferredContact),
-          'phone': _phoneController.text.trim(),
-          'email': _emailController.text.trim(),
-          'address': _addressController.text.trim(),
-          'description': truncatedDescription,
-          // root link, not a deep link to this specific request — no
-          // externally-reachable per-request route exists yet (see
-          // app.dart's _resolveInitialHome for the app's only two cold-link
-          // carve-outs, neither of which is this). The owner is expected to
-          // already be signed in and just needs to open Requests.
-          'link': Uri.base.origin,
-        },
-      ));
-    } catch (_) {
-      // best-effort, same reasoning as _sendIntakeEmails above
-    }
+      await ApiClient(baseUrl: AppConfig.apiBaseUrl)
+          .postJson('/api/v1/integrations/app/requests/$_requestId/intake', const {});
+    } catch (_) {}
   }
 
   @override
@@ -343,6 +255,16 @@ class _RequestFormPageState extends State<RequestFormPage> {
                   DropdownMenuItem(value: method, child: Text(PreferredContactMethod.label(method))),
               ],
               onChanged: (value) => setState(() => _preferredContact = value ?? PreferredContactMethod.text),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 4),
+              child: Text(
+                _preferredContact == PreferredContactMethod.email
+                    ? "We'll reply by email."
+                    : "We'll reply from our business phone line by text"
+                        "${_preferredContact == PreferredContactMethod.call ? ' and give you a call' : ''}.",
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
             const SizedBox(height: 12),
             TextFormField(

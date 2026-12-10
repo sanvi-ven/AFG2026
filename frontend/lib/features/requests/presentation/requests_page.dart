@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/comms_log_service.dart';
 import '../../../core/services/request_service.dart';
 import '../../../models/request.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import '../../../shared/widgets/comms_log_dialog.dart';
 
 /// owner-only inbox for triaging incoming work requests before they become estimates
 class RequestsPage extends StatelessWidget {
@@ -118,10 +120,16 @@ class _RequestCard extends StatelessWidget {
                 Expanded(
                   child: Text(request.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                 ),
-                if (request.isFromWebsite) ...[
+                if (request.sourceLabel != null) ...[
                   Chip(
-                    label: const Text('From website'),
-                    avatar: const Icon(Icons.language, size: 16),
+                    label: Text(request.sourceLabel!),
+                    avatar: Icon(
+                        request.source == RequestSource.meta
+                            ? Icons.campaign_outlined
+                            : request.source == RequestSource.assistant
+                                ? Icons.smart_toy_outlined
+                                : Icons.language,
+                        size: 16),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
@@ -138,6 +146,8 @@ class _RequestCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             if (request.address.isNotEmpty) Text(request.address),
+            const SizedBox(height: 6),
+            _ConversationRow(request: request),
             if (request.services.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(
@@ -202,6 +212,47 @@ class _RequestCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// where the conversation stands, plus the full log. Replies happen on Quo
+/// or in the info@ inbox; this only shows what was said.
+class _ConversationRow extends StatelessWidget {
+  const _ConversationRow({required this.request});
+
+  final Request request;
+
+  @override
+  Widget build(BuildContext context) {
+    final contact = request.contact;
+    final status = contact.messageCount == 0
+        ? 'No messages yet'
+        : contact.awaitingReply
+            ? 'They replied, waiting on us'
+            : contact.leadReplied
+                ? 'In conversation'
+                : contact.followUps > 0
+                    ? 'Follow-up ${contact.followUps} sent, no reply yet'
+                    : 'First reply sent, no reply yet';
+    final color = contact.awaitingReply ? Theme.of(context).colorScheme.error : null;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      children: [
+        Text(status, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color)),
+        if (contact.optedOutOfTexts)
+          Text('· texted STOP', style: Theme.of(context).textTheme.bodySmall),
+        TextButton.icon(
+          onPressed: () => showCommsLogDialog(
+            context,
+            title: 'Conversation with ${request.name}',
+            entries: CommsLogService.watchForRequest(request.id),
+          ),
+          icon: const Icon(Icons.forum_outlined, size: 16),
+          label: Text(contact.messageCount == 0 ? 'Conversation' : 'Conversation (${contact.messageCount})'),
+        ),
+      ],
     );
   }
 }

@@ -6,6 +6,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/services/comms_log_service.dart';
+import '../../../shared/widgets/comms_log_dialog.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../core/services/message_service.dart';
 import '../../../core/state/client_session.dart';
@@ -771,7 +773,22 @@ class _OwnerThreadDetailPageState extends State<_OwnerThreadDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.displayName)),
+      appBar: AppBar(
+        title: Text(widget.displayName),
+        actions: [
+          // texts, calls and emails on Quo / info@, logged by the backend;
+          // the in-app thread below is separate
+          TextButton.icon(
+            onPressed: () => showCommsLogDialog(
+              context,
+              title: 'Texts, calls & emails with ${widget.displayName}',
+              entries: CommsLogService.watchForClient(widget.clientId),
+            ),
+            icon: const Icon(Icons.forum_outlined),
+            label: const Text('Texts & emails'),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Expanded(

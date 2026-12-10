@@ -49,6 +49,39 @@ class Settings(BaseSettings):
     # Empty = the integration routes refuse every call (503).
     website_integration_secret: str = ""
 
+    # Client-facing email (lead replies, appointment/invoice reminders, job
+    # application receipts) is sent From this address, with Reply-To set to
+    # it, so replies land in the real inbox. Empty = RESEND_FROM_EMAIL.
+    # Owner alerts and password emails always stay on RESEND_FROM_EMAIL.
+    # e.g. "Ryan at RP Landscaping <info@rplandscaping.org>"
+    client_from_email: str = ""
+    # BCC'd on every lead email Anchor sends, so the conversation is in that
+    # mailbox too (mail sent through Resend never shows in its Sent folder).
+    lead_bcc_email: str = ""
+
+    # Quo (formerly OpenPhone): texts to leads go out from the business's Quo
+    # number, and Quo's webhooks log every text and call. API key from Quo
+    # Workspace Settings > API (Secret Manager: quo-api-key); phone number id
+    # is the PN... id of the business line; webhook secret is the whsec_...
+    # key returned when the webhook was created (scripts/create_quo_webhook.py,
+    # Secret Manager: quo-webhook-secret). Unset = no Quo texts, no logging.
+    quo_api_key: str = ""
+    quo_phone_number_id: str = ""
+    quo_webhook_secret: str = ""
+
+    # Shared secret for the Google Apps Script that copies the info@ mailbox's
+    # lead/client emails into Anchor's log (integrations/gmail-log/). Same
+    # signing scheme as the website integration. Empty = route refuses (503).
+    gmail_log_secret: str = ""
+
+    # Meta (Facebook/Instagram) Lead Ads webhook. App secret signs the
+    # webhook; the verify token is any string also typed into the Meta app's
+    # webhook settings; the page token reads each lead's answers.
+    meta_app_secret: str = ""
+    meta_verify_token: str = ""
+    meta_page_access_token: str = ""
+    meta_graph_version: str = "v24.0"
+
     # Secret path key for the assistant MCP connector (app/assistant/):
     # the connector URL is /mcp/<this>. Lives in Secret Manager
     # (anchor-mcp-key). Unset or shorter than 32 chars = endpoint disabled.
