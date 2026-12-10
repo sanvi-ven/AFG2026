@@ -378,7 +378,10 @@ def get_job(job_id: str) -> dict:
     doc = _get("scheduled_work", job_id)
     if doc is None:
         raise AnchorDataError(f"No job with id {job_id!r}.")
+    from app.services.assistant_ops_service import job_extras
+
     job = _job_out(doc | {"id": job_id}, _client_names(), _team_names())
+    job.update(job_extras(doc | {"id": job_id}))
     job["internalNotes"] = _notes_for("scheduledWork", job_id)
     return job
 

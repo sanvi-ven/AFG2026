@@ -224,6 +224,52 @@ class FallCleanupTemplate:
                 f"estimate and can also be found at {FALL_CLEANUP_POLICY_URL}.")
 
 
+def _trim_number(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def discount_label(discount: dict) -> str:
+    """EstimateDiscount.label"""
+    if discount.get("type") == "percent":
+        return f"Discount ({_trim_number(float(discount.get('value') or 0))}%)"
+    return "Discount"
+
+
+def billable_services(estimate: dict) -> list[dict]:
+    """Estimate.billableServices: what a job or invoice made from this
+    estimate carries. Fall cleanup options become line items (Upon Request
+    ones, with no price, are skipped, as in the app); a discount is a
+    trailing negative line."""
+    services = [s for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    items: list[dict] = []
+    if estimate.get("type") == "fall_cleanup":
+        details = estimate.get("fallCleanup") or {}
+        selection = details.get("selection") or {}
+        picks = []
+        if selection.get("package") in FALL_CLEANUP_PACKAGES:
+            picks.append(("Fall Cleanup: ", selection["package"], (details.get("packagePrices") or {})))
+        if selection.get("disposal") in FALL_CLEANUP_DISPOSALS:
+            picks.append(("Leaf Disposal: ", selection["disposal"], (details.get("disposalPrices") or {})))
+        for extra in FALL_CLEANUP_EXTRAS:
+            if extra in (selection.get("extras") or []):
+                picks.append(("", extra, (details.get("extraPrices") or {})))
+        for prefix, key, prices in picks:
+            if prices.get(key) is not None:
+                items.append({"name": prefix + FALL_CLEANUP_NAMES[key], "price": float(prices[key]),
+                              "description": "", "unitPrice": None, "quantity": None, "unit": None})
+        subtotal = sum(i["price"] for i in items) + services_sum(services)
+    else:
+        subtotal = services_sum(services)
+    items.extend(services)
+    discount = estimate.get("discount")
+    if discount:
+        amount = discount_amount(discount, subtotal)
+        if amount > 0:
+            items.append({"name": discount_label(discount), "price": -amount, "description": "",
+                          "unitPrice": None, "quantity": None, "unit": None})
+    return items
+
+
 TEMPLATES: dict[str, Any] = {
     "standard": StandardLikeTemplate(key="standard", name="Standard"),
     "fall_cleanup": FallCleanupTemplate(),

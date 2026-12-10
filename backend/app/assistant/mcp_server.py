@@ -45,6 +45,7 @@ from app.assistant.oauth_provider import SCOPE, SCOPES, AnchorOAuthProvider
 from app.core.config import settings
 from app.services import anchor_data_service as data
 from app.services import assistant_estimate_service as drafts
+from app.services import assistant_ops_service as ops
 from app.services.anchor_data_service import AnchorDataError
 
 logger = logging.getLogger(__name__)
@@ -84,10 +85,27 @@ create_estimate_draft. Read back the line items and total to the owner. You
 can change or delete a draft with update_estimate_draft/delete_estimate_draft
 until the owner sends it; after that it's theirs to change in the app.
 
-You cannot send texts or emails to clients, send estimates, issue invoices
-(only draft them), mark anything paid, reschedule, or delete anything except your own drafts.
-When the owner needs one of those, say so plainly and, if useful, leave them
-a notification. Never tell anyone a message or estimate was sent.
+Scheduling: you can schedule jobs (create_job: an approved estimate, or a
+quick job from a client + services, optionally repeating), reschedule them,
+assign them to a team or specific employees (list_teams / list_employees),
+and mark them complete. Check list_availability before assigning someone.
+These change the live schedule the crew sees, so confirm the day, time and
+crew with the owner before you write. Unlike the app, they text nobody:
+after a reschedule or assignment, remind the owner that the client or crew
+hasn't been told.
+
+You can also read staff and operations: employees and pay rates, teams,
+availability, time entries and pay, employment contracts and amendments,
+crew points, job applicants, equipment, reservations, baskets, kits,
+broken-equipment reports, service records, checklists and job completion
+forms (with photos). Employee birth dates, allergies, home addresses and
+guardian contact details are not available.
+
+You cannot send texts or emails to anyone, send estimates, issue invoices
+(only draft them), mark anything paid, change settings, delete jobs, or
+delete anything except your own drafts. When the owner needs one of those,
+say so plainly and, if useful, leave them a notification. Never tell anyone
+a message or estimate was sent.
 """
 
 mcp = FastMCP(
@@ -195,7 +213,8 @@ def list_jobs(start: Optional[str] = None, end: Optional[str] = None, status: Op
 @mcp.tool()
 @_audited
 def get_job(job_id: str) -> dict:
-    """One scheduled job by id, including its staff-only internal notes."""
+    """One scheduled job by id: assigned crew, checklist, the crew's completion
+    form (notes, photo links), and staff-only internal notes."""
     return data.get_job(job_id)
 
 
@@ -395,6 +414,206 @@ def delete_estimate_draft(estimate_id: str) -> dict:
     """Delete a draft that hasn't been sent. Sent estimates can't be deleted here."""
     return drafts.delete_estimate_draft(estimate_id)
 
+
+
+# ---------- scheduling ----------
+
+@mcp.tool()
+@_audited
+def create_job(date: str, time: str, estimate_id: Optional[str] = None, client_id: Optional[str] = None,
+               services: Optional[list[dict[str, Any]]] = None, team_id: Optional[str] = None,
+               employee_ids: Optional[list[str]] = None, repeat: Optional[str] = None, occurrences: int = 1,
+               checklist_template_id: Optional[str] = None, note: str = "",
+               external_id: Optional[str] = None) -> dict:
+    """Schedule a job. Either estimate_id (an approved, not-yet-scheduled
+    estimate; the job carries its line items and total) or client_id +
+    services [{name, price, description?}] for a quick job, which files an
+    approved estimate behind it with the next EST number, like Quick Add Job.
+
+    date YYYY-MM-DD, time like 09:00 or 2:30 PM (business local time).
+    Assign with team_id OR employee_ids (not both), or leave unassigned.
+    repeat: 'weekly' | 'biweekly' | 'monthly' with occurrences (≤52) for a
+    recurring series. checklist_template_id: from list_checklist_templates.
+    note: a staff-only internal note on the (first) job. external_id makes a
+    retry safe. Texts nobody."""
+    return ops.create_job(date, time, estimate_id, client_id, services, team_id, employee_ids, repeat,
+                          occurrences, checklist_template_id, note, external_id)
+
+
+@mcp.tool()
+@_audited
+def reschedule_job(job_id: str, date: str, time: Optional[str] = None) -> dict:
+    """Move a job to a new date (and time; omit time to keep its current
+    time). Unlike the app, this does not text the client."""
+    return ops.reschedule_job(job_id, date, time)
+
+
+@mcp.tool()
+@_audited
+def assign_job(job_id: str, team_id: Optional[str] = None, employee_ids: Optional[list[str]] = None,
+               unassign: bool = False) -> dict:
+    """Assign a job to a team, or to specific employees (replaces whoever
+    had it; team and individual assignment are exclusive). unassign=true
+    clears it. Unlike the app, this does not text the crew."""
+    return ops.assign_job(job_id, team_id, employee_ids, unassign)
+
+
+@mcp.tool()
+@_audited
+def complete_job(job_id: str) -> dict:
+    """Mark a scheduled job completed (it can then be invoiced in the app).
+    Unlike the app, this does not text the client a thank-you."""
+    return ops.complete_job(job_id)
+
+
+@mcp.tool()
+@_audited
+def list_checklist_templates() -> list[dict]:
+    """Saved job checklists (e.g. a mowing checklist) to attach with create_job."""
+    return ops.list_checklist_templates()
+
+
+# ---------- staff (read only) ----------
+
+@mcp.tool()
+@_audited
+def list_employees(include_inactive: bool = False) -> list[dict]:
+    """Employees with contact info, team and hourly rate."""
+    return ops.list_employees(include_inactive)
+
+
+@mcp.tool()
+@_audited
+def list_teams() -> list[dict]:
+    """Teams (crews) and their members."""
+    return ops.list_teams()
+
+
+@mcp.tool()
+@_audited
+def list_availability(start: Optional[str] = None, end: Optional[str] = None,
+                      employee_id: Optional[str] = None) -> list[dict]:
+    """When employees said they're available, per day (YYYY-MM-DD; omit for
+    today; at most ~2 months)."""
+    return ops.list_availability(start, end, employee_id)
+
+
+@mcp.tool()
+@_audited
+def list_time_entries(start: Optional[str] = None, end: Optional[str] = None,
+                      employee_id: Optional[str] = None, unpaid_only: bool = False) -> dict:
+    """Clock-ins/outs with hours, rate and pay, plus per-employee totals
+    (hours, pay, unpaid pay). Dates YYYY-MM-DD, at most ~3 months."""
+    return ops.list_time_entries(start, end, employee_id, unpaid_only)
+
+
+@mcp.tool()
+@_audited
+def list_contracts() -> list[dict]:
+    """Every employee's employment contract status (signed, waiting on the
+    employee or a guardian, paper copy uploaded, or none), with amendment counts."""
+    return ops.list_contracts()
+
+
+@mcp.tool()
+@_audited
+def get_contract(employee_id: str) -> dict:
+    """One employee's contract: status, who signed when, the contract text,
+    and every amendment with its before/after text and initials."""
+    return ops.get_contract(employee_id)
+
+
+@mcp.tool()
+@_audited
+def get_crew_points(season_id: Optional[str] = None, employee_id: Optional[str] = None,
+                    recent: int = 40) -> dict:
+    """Crew Points program: standings and payouts, teamwork call-outs waiting
+    on the owner, recent awards/deductions (optionally for one employee), and
+    challenges. Defaults to the current season."""
+    return ops.get_crew_points(season_id, employee_id, recent)
+
+
+@mcp.tool()
+@_audited
+def get_crews(date: Optional[str] = None, season_id: Optional[str] = None) -> dict:
+    """The Crew Points crews set for a day (default today)."""
+    return ops.get_crews(date, season_id)
+
+
+@mcp.tool()
+@_audited
+def list_applicants(status: Optional[str] = None, limit: int = 50) -> list[dict]:
+    """Job applicants, newest first. status: 'new', 'contacted', 'hired', 'declined'."""
+    return ops.list_applicants(status, limit)
+
+
+@mcp.tool()
+@_audited
+def get_applicant(applicant_id: str) -> dict:
+    """One applicant's full application, the owner's notes, and the resume
+    link (on the business website, password-protected)."""
+    return ops.get_applicant(applicant_id)
+
+
+# ---------- operations (read only) ----------
+
+@mcp.tool()
+@_audited
+def list_equipment(type: Optional[str] = None, include_archived: bool = False) -> list[dict]:
+    """Equipment and supplies: status, units, stock and low-stock, service
+    dates. type: 'equipment' or 'supply'."""
+    return ops.list_equipment(type, include_archived)
+
+
+@mcp.tool()
+@_audited
+def get_equipment(equipment_id: str) -> dict:
+    """One item with photos, upcoming reservations, broken reports and service history."""
+    return ops.get_equipment(equipment_id)
+
+
+@mcp.tool()
+@_audited
+def list_equipment_reservations(start: Optional[str] = None, end: Optional[str] = None,
+                                employee_id: Optional[str] = None, include_cancelled: bool = False) -> list[dict]:
+    """Who has which equipment when, with check-out/return state."""
+    return ops.list_equipment_reservations(start, end, employee_id, include_cancelled)
+
+
+@mcp.tool()
+@_audited
+def list_equipment_baskets(start: Optional[str] = None, end: Optional[str] = None) -> list[dict]:
+    """Equipment baskets (a set of equipment + supplies reserved together for a job)."""
+    return ops.list_equipment_baskets(start, end)
+
+
+@mcp.tool()
+@_audited
+def list_equipment_kits() -> list[dict]:
+    """Saved equipment kits (presets like 'Mowing setup')."""
+    return ops.list_equipment_kits()
+
+
+@mcp.tool()
+@_audited
+def list_broken_reports(open_only: bool = True) -> list[dict]:
+    """Broken-equipment reports and repair attempts."""
+    return ops.list_broken_reports(open_only)
+
+
+@mcp.tool()
+@_audited
+def list_service_records(equipment_id: Optional[str] = None, limit: int = 50) -> list[dict]:
+    """Equipment maintenance history, newest first."""
+    return ops.list_service_records(equipment_id, limit)
+
+
+@mcp.tool()
+@_audited
+def list_job_completion_forms(start: Optional[str] = None, end: Optional[str] = None) -> list[dict]:
+    """Completion forms crews submitted (by submit date). get_job shows one
+    job's form with photo links."""
+    return ops.list_job_completion_forms(start, end)
 
 # ---------- ASGI gate ----------
 
