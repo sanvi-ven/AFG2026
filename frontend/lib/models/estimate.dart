@@ -39,6 +39,7 @@ class Estimate {
     this.createdBy,
     this.sourceRequestId,
     this.sentAt,
+    this.origin,
   });
 
   final String id;
@@ -101,6 +102,13 @@ class Estimate {
 
   /// when a draft was sent to the client (null for estimates created sent)
   final DateTime? sentAt;
+
+  /// [EstimateOrigin.directInvoice] when this estimate only exists to back
+  /// an invoice made directly (contract or other work that never had an
+  /// estimate); null for normal estimates
+  final String? origin;
+
+  bool get isDirectInvoice => origin == EstimateOrigin.directInvoice;
 
   bool get isDraft => status == InvoiceStatus.draft;
   bool get isFromAssistant => createdBy == 'assistant';
@@ -226,6 +234,7 @@ class Estimate {
       createdBy: (map['createdBy'] as String?)?.trim(),
       sourceRequestId: (map['sourceRequestId'] as String?)?.trim(),
       sentAt: readOptionalDate(map['sentAt']),
+      origin: (map['origin'] as String?)?.trim(),
     );
   }
 
@@ -264,6 +273,7 @@ class Estimate {
       'createdBy': createdBy,
       'sourceRequestId': sourceRequestId,
       'sentAt': sentAt,
+      'origin': origin,
     };
   }
 }
@@ -373,4 +383,14 @@ class EstimateVersionSnapshot {
       'updatedAt': updatedAt,
     };
   }
+}
+
+/// estimate.origin values; null means a normal estimate
+class EstimateOrigin {
+  EstimateOrigin._();
+
+  /// made by "New Invoice" (or drafted by Claude as an invoice): the
+  /// estimate is created already approved and converted, only so numbering,
+  /// "View Estimate" links and reports keep working
+  static const directInvoice = 'direct_invoice';
 }

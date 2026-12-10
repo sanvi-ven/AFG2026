@@ -16,6 +16,7 @@ class Invoice {
     this.notes = '',
     this.terms = '',
     this.lastReminderSentAt,
+    this.origin,
   });
 
   final String id;
@@ -38,6 +39,12 @@ class Invoice {
   final bool isArchived;
   final String notes;
   final String terms;
+
+  /// 'direct_invoice' when made with "New Invoice" rather than converted
+  /// from a client-approved estimate (see EstimateOrigin)
+  final String? origin;
+
+  bool get isDirect => origin == 'direct_invoice';
   /// when an overdue-invoice reminder notification was last created; null
   /// means none has been sent yet
   final DateTime? lastReminderSentAt;
@@ -84,6 +91,7 @@ class Invoice {
       notes: (map['notes'] as String? ?? '').trim(),
       terms: (map['terms'] as String? ?? '').trim(),
       lastReminderSentAt: readOptionalDate(map['lastReminderSentAt']),
+      origin: (map['origin'] as String?)?.trim(),
     );
   }
 
@@ -102,6 +110,7 @@ class Invoice {
       'notes': notes,
       'terms': terms,
       'lastReminderSentAt': lastReminderSentAt,
+      'origin': origin,
     };
   }
 }

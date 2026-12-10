@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
+import '../../../core/services/estimate_service.dart';
 import '../../../core/services/invoice_pdf_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/state/client_session.dart';
 import '../../../models/client_profile.dart';
+import '../../estimates/estimates_page.dart' show showDirectInvoiceDialog;
 import '../../../models/invoice.dart';
 import '../../../shared/utils/list_highlight_controller.dart';
 import '../../../shared/utils/stream_cache.dart';
@@ -44,7 +46,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
     _searchController.dispose();
     super.dispose();
   }
-  late final ListHighlightController _highlight =
+  late ListHighlightController _highlight =
       ListHighlightController(widget.highlightId);
 
   void _viewEstimate(Invoice invoice) {
@@ -59,6 +61,19 @@ class _InvoicesPageState extends State<InvoicesPage> {
         'highlightId': estimateId
       },
     );
+  }
+
+  Future<void> _newInvoice() async {
+    final invoiceId = await showDirectInvoiceDialog(context);
+    if (invoiceId == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Invoice created and sent to the client.')));
+    setState(() => _highlight = ListHighlightController(invoiceId));
+  }
+
+  void _openEstimateDrafts() {
+    Navigator.pushNamed(context, AppRouter.estimates,
+        arguments: {'role': widget.role, 'authToken': widget.authToken});
   }
 
   Future<void> _markAsPaid(Invoice invoice) async {
@@ -189,6 +204,40 @@ class _InvoicesPageState extends State<InvoicesPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
         children: [
+          if (widget.role == 'owner') ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _newInvoice,
+                icon: const Icon(Icons.add),
+                label: const Text('New Invoice'),
+              ),
+            ),
+            // invoices Claude drafted live as estimate drafts until approved
+            StreamBuilder(
+              stream: _streams.get('invoiceDrafts', widget.role,
+                  () => EstimateService.watchEstimates(role: 'owner', includeDrafts: true)),
+              builder: (context, snapshot) {
+                final count = (snapshot.data ?? const [])
+                    .where((e) => e.isDraft && e.isDirectInvoice && !e.isArchived)
+                    .length;
+                if (count == 0) return const SizedBox.shrink();
+                return Card(
+                  margin: const EdgeInsets.only(top: 12),
+                  child: ListTile(
+                    leading: const Icon(Icons.smart_toy_outlined),
+                    title: Text(count == 1
+                        ? '1 invoice drafted by Claude is waiting for you'
+                        : '$count invoices drafted by Claude are waiting for you'),
+                    subtitle: const Text('Review them under Estimates → Drafts to review.'),
+                    trailing: TextButton(
+                        onPressed: _openEstimateDrafts, child: const Text('Review')),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
           if (widget.role == 'client' &&
               (clientId == null || clientId.trim().isEmpty))
             const Card(
@@ -242,7 +291,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: Text(widget.role == 'owner'
-                              ? 'No invoices yet. Convert approved estimates to invoices from the Estimates page.'
+                              ? 'No invoices yet. Convert an approved estimate from the Estimates page, or use New Invoice.'
                               : 'No invoices available for your client ID yet.'),
                         ),
                       );
@@ -462,12 +511,25 @@ class _InvoiceCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      invoice.invoiceNumber,
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          invoice.invoiceNumber,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        // owner only (onArchive is owner-only): made with
+                        // New Invoice rather than from a client-approved estimate
+                        if (invoice.isDirect && onArchive != null)
+                          const Chip(
+                            label: Text('Direct invoice'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
                     ),
                   ),
                   Container(

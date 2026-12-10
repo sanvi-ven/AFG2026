@@ -228,6 +228,13 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         "convertedToInvoice": bool(doc.get("convertedToInvoice", False)),
         "discount": doc.get("discount") if isinstance(doc.get("discount"), dict) else None,
         "createdBy": _str(doc.get("createdBy")) or None,
+        # 'direct_invoice': an invoice made without a client-approved estimate
+        # (or, while status is 'draft', an invoice draft); invoiceNumber is
+        # the number it has or will have
+        "origin": _str(doc.get("origin")) or None,
+        "invoiceNumber": (re.sub(r"^EST", "INV", _str(doc.get("estimateNumber")), flags=re.I)
+                          if _str(doc.get("origin")) == "direct_invoice" else None),
+        "convertedInvoiceId": doc.get("convertedInvoiceId"),
         "sourceRequestId": doc.get("sourceRequestId"),
         "createdAt": _iso(doc.get("createdAt")),
         "updatedAt": _iso(doc.get("updatedAt")),
@@ -245,6 +252,8 @@ def _invoice_is_overdue(doc: dict) -> bool:
 def _invoice_out(doc: dict, names: dict[str, str]) -> dict:
     client_id = _str(doc.get("clientId"))
     return {
+        "origin": _str(doc.get("origin")) or None,
+        "sourceEstimateId": doc.get("sourceEstimateId"),
         "id": _str(doc.get("id")),
         "invoiceNumber": _str(doc.get("invoiceNumber")),
         "clientId": client_id,

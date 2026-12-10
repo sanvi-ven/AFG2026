@@ -35,6 +35,8 @@ import '../../shared/widgets/sort_control.dart';
 import '../clients/presentation/quick_add_client_dialog.dart';
 import 'presentation/fall_cleanup_widgets.dart';
 
+part 'direct_invoice_dialog.dart';
+
 /// page for viewing and managing estimates with client approval and owner conversion flows
 class EstimatesPage extends StatefulWidget {
   const EstimatesPage({
@@ -769,6 +771,24 @@ class _EstimatesPageState extends State<EstimatesPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Draft saved. The client still can\'t see it.')));
+        }
+        return;
+      }
+
+      if (draft.isDirectInvoice) {
+        await EstimateService.finalizeDirectInvoiceDraft(
+          draft: draft,
+          services: result.services,
+          notes: result.notes,
+          terms: result.terms,
+          discount: result.discount,
+          notifyClient: result.notifySms,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(
+                  '${Invoice.numberFromEstimate(draft.estimateNumber)} created and sent to the client'
+                  '${result.notifySms ? ', with a text' : ''}.')));
         }
         return;
       }
@@ -2018,12 +2038,23 @@ class _EstimateCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      estimate.estimateNumber,
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          estimate.estimateNumber,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (estimate.isDirectInvoice && role == 'owner')
+                          const Chip(
+                            label: Text('Created as invoice'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
                     ),
                   ),
                   Container(
@@ -3121,7 +3152,9 @@ class _EditPendingEstimateDialogState
       services: parsed,
       notes: _notesController.text,
       terms: _termsController.text,
-      depositPercent: _requireDeposit && fallCleanupForm == null
+      depositPercent: _requireDeposit &&
+              fallCleanupForm == null &&
+              !widget.estimate.isDirectInvoice
           ? double.tryParse(_depositPercentController.text.trim())
           : null,
       fallCleanup: fallCleanup,
@@ -3135,10 +3168,14 @@ class _EditPendingEstimateDialogState
   @override
   Widget build(BuildContext context) {
     final review = widget.reviewMode;
+    final asInvoice = widget.estimate.isDirectInvoice;
+    final number = asInvoice
+        ? Invoice.numberFromEstimate(widget.estimate.estimateNumber)
+        : widget.estimate.estimateNumber;
     return AlertDialog(
       title: Text(review
-          ? 'Review ${widget.estimate.estimateNumber}'
-          : 'Edit ${widget.estimate.estimateNumber}'),
+          ? (asInvoice ? 'Review invoice $number' : 'Review $number')
+          : 'Edit $number'),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -3152,11 +3189,18 @@ class _EditPendingEstimateDialogState
                 children: [
                   if (review) ...[
                     Text(
-                      '${widget.clientName ?? 'Client'} can\'t see this until '
-                      'you send it.'
-                      '${widget.estimate.isFromAssistant ? ' Drafted by Claude: check every line and price.' : ''}',
+                      asInvoice
+                          ? 'This becomes invoice $number for '
+                              '${widget.clientName ?? 'the client'} as soon as you create it, '
+                              'with an approved estimate filed behind it automatically.'
+                          : '${widget.clientName ?? 'Client'} can\'t see this until '
+                              'you send it.',
                     ),
+                    if (widget.estimate.isFromAssistant)
+                      const Text('Drafted by Claude: check every line and price.'),
                     const SizedBox(height: 12),
+                  ],
+                  if (review && !asInvoice) ...[
                     SegmentedButton<String>(
                       segments: [
                         for (final t in EstimateTemplate.all)
@@ -3214,7 +3258,7 @@ class _EditPendingEstimateDialogState
                         border: OutlineInputBorder()),
                   ),
                   _DiscountEditor(controller: _discount),
-                  if (_fallCleanupForm == null)
+                  if (_fallCleanupForm == null && !asInvoice)
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
@@ -3250,8 +3294,9 @@ class _EditPendingEstimateDialogState
                       onChanged: widget.clientCanReceiveSms
                           ? (value) => setState(() => _notifySms = value ?? false)
                           : null,
-                      title: const Text(
-                          'Text the client that this estimate is ready'),
+                      title: Text(asInvoice
+                          ? 'Text the client that the invoice is ready'
+                          : 'Text the client that this estimate is ready'),
                       subtitle: widget.clientCanReceiveSms
                           ? null
                           : const Text(
@@ -3280,7 +3325,9 @@ class _EditPendingEstimateDialogState
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(review ? 'Send to client' : 'Save'),
+              : Text(review
+                  ? (asInvoice ? 'Create invoice' : 'Send to client')
+                  : 'Save'),
         ),
       ],
     );
@@ -3349,11 +3396,14 @@ class _DraftEstimateCard extends StatelessWidget {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(estimate.estimateNumber,
+                  Text(
+                      estimate.isDirectInvoice
+                          ? Invoice.numberFromEstimate(estimate.estimateNumber)
+                          : estimate.estimateNumber,
                       style: theme.textTheme.titleMedium
                           ?.copyWith(fontWeight: FontWeight.w700)),
-                  const Chip(
-                    label: Text('Draft'),
+                  Chip(
+                    label: Text(estimate.isDirectInvoice ? 'Invoice draft' : 'Draft'),
                     visualDensity: VisualDensity.compact,
                   ),
                   if (estimate.isFromAssistant)
@@ -3362,10 +3412,11 @@ class _DraftEstimateCard extends StatelessWidget {
                       label: Text('From Claude'),
                       visualDensity: VisualDensity.compact,
                     ),
-                  Chip(
-                    label: Text(EstimateTemplate.of(estimate.type).label),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                  if (!estimate.isDirectInvoice)
+                    Chip(
+                      label: Text(EstimateTemplate.of(estimate.type).label),
+                      visualDensity: VisualDensity.compact,
+                    ),
                 ],
               ),
               const SizedBox(height: 6),
@@ -3422,7 +3473,9 @@ class _DraftEstimateCard extends StatelessWidget {
                               height: 14,
                               child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.send_outlined),
-                      label: const Text('Review & Send'),
+                      label: Text(estimate.isDirectInvoice
+                          ? 'Review & Create Invoice'
+                          : 'Review & Send'),
                     ),
                   ),
                 ],

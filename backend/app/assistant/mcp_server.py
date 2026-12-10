@@ -72,8 +72,10 @@ log a new quote request you found elsewhere (e.g. an inquiry email), mark a
 request declined or back to new, flag something for the owner in their in-app
 notifications, add a client, and draft estimates.
 
-Drafting estimates: a draft is invisible to the client until the owner
-reviews it in the app and taps Send — you can never send one. Workflow: find
+Drafting estimates and invoices: a draft is invisible to the client until
+the owner reviews it in the app and taps Send (or Create Invoice) — you can
+never send one. For work that never had an estimate (contract work, extra
+work done on the spot), use draft_invoice instead of create_estimate_draft. Workflow: find
 the client (search_clients) or create one (create_client, from_request_id when
 the job came in as a quote request); check list_estimate_templates for the
 template and its option keys; use prices the owner tells you, or their
@@ -82,8 +84,8 @@ create_estimate_draft. Read back the line items and total to the owner. You
 can change or delete a draft with update_estimate_draft/delete_estimate_draft
 until the owner sends it; after that it's theirs to change in the app.
 
-You cannot send texts or emails to clients, send estimates, create invoices,
-mark anything paid, reschedule, or delete anything except your own drafts.
+You cannot send texts or emails to clients, send estimates, issue invoices
+(only draft them), mark anything paid, reschedule, or delete anything except your own drafts.
 When the owner needs one of those, say so plainly and, if useful, leave them
 a notification. Never tell anyone a message or estimate was sent.
 """
@@ -334,6 +336,26 @@ def create_estimate_draft(client_id: str, template: str = "standard",
     external_id: a stable id so a retry doesn't make a second draft."""
     return drafts.create_estimate_draft(client_id, template, services, fall_cleanup, discount, notes,
                                         terms, deposit_percent, source_request_id, external_id)
+
+
+@mcp.tool()
+@_audited
+def draft_invoice(client_id: str, services: list[dict[str, Any]],
+                  discount: Optional[dict[str, Any]] = None, notes: str = "", terms: str = "",
+                  source_request_id: Optional[str] = None, external_id: Optional[str] = None) -> dict:
+    """Draft an invoice for work that never had an estimate (contract work,
+    extra work done on the spot). The client can't see it and nothing is
+    sent: the owner reviews it in the app and taps Create Invoice, which
+    makes the real invoice (INV-####) and files an approved estimate behind
+    it so numbering and records stay in order. It takes its number now.
+
+    services: [{name, price, description?, quantity?, unit?, unit_price?}].
+    discount: {type: 'flat'|'percent', value}. notes: shown to the client.
+    It's an estimate draft underneath (origin 'direct_invoice'), so change or
+    delete it with update_estimate_draft / delete_estimate_draft."""
+    return drafts.create_estimate_draft(client_id, "standard", services, None, discount, notes, terms,
+                                        None, source_request_id, external_id,
+                                        origin=drafts.DIRECT_INVOICE_ORIGIN)
 
 
 @mcp.tool()

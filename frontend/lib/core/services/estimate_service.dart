@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import '../../models/invoice.dart';
+import 'invoice_service.dart';
 
 /// manages estimate data in firestore with real-time updates and status tracking
 class EstimateService {
@@ -131,6 +132,129 @@ class EstimateService {
         SetOptions(merge: true),
       );
     }
+  }
+
+  /// owner: "New Invoice" for work that never had an estimate (contract
+  /// work and the like). Takes the next number from the shared counter, so
+  /// the invoice is INV-#### in sequence with everything else, and writes an
+  /// already-approved, already-converted backing estimate (EST-####, origin
+  /// direct_invoice) in the same batch, so "View Estimate", the number
+  /// sequence and reports all keep working. Returns the invoice id.
+  static Future<String> createDirectInvoice({
+    required String clientId,
+    required List<InvoiceServiceItem> services,
+    String notes = '',
+    String terms = '',
+    EstimateDiscount? discount,
+    bool notifyClient = true,
+  }) async {
+    final estimateNumber = await consumeNextEstimateNumber();
+    return _writeDirectInvoice(
+      estimateRef: _collection.doc(),
+      estimateNumber: estimateNumber,
+      clientId: clientId,
+      services: services,
+      notes: notes,
+      terms: terms,
+      discount: discount,
+      notifyClient: notifyClient,
+    );
+  }
+
+  /// owner: turn an invoice draft (drafted by Claude, origin
+  /// direct_invoice) into the real invoice, keeping the number it was given.
+  static Future<String> finalizeDirectInvoiceDraft({
+    required Estimate draft,
+    required List<InvoiceServiceItem> services,
+    String notes = '',
+    String terms = '',
+    EstimateDiscount? discount,
+    bool notifyClient = true,
+  }) {
+    return _writeDirectInvoice(
+      estimateRef: _collection.doc(draft.id),
+      estimateNumber: draft.estimateNumber,
+      clientId: draft.clientId,
+      services: services,
+      notes: notes,
+      terms: terms,
+      discount: discount,
+      notifyClient: notifyClient,
+      existing: draft,
+    );
+  }
+
+  static Future<String> _writeDirectInvoice({
+    required DocumentReference<Map<String, dynamic>> estimateRef,
+    required String estimateNumber,
+    required String clientId,
+    required List<InvoiceServiceItem> services,
+    required String notes,
+    required String terms,
+    required EstimateDiscount? discount,
+    required bool notifyClient,
+    Estimate? existing,
+  }) async {
+    if (services.isEmpty) {
+      throw Exception('Add at least one line item.');
+    }
+    final now = DateTime.now();
+    final invoiceRef = _firestore.collection('invoices').doc();
+    final estimate = Estimate(
+      id: estimateRef.id,
+      estimateNumber: estimateNumber,
+      clientId: clientId.trim(),
+      services: services,
+      total: _totalFor(services, null, discount),
+      status: InvoiceStatus.approved,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      convertedToInvoice: true,
+      convertedInvoiceId: invoiceRef.id,
+      convertedAt: now,
+      approvedByOwner: true,
+      ownerApprovalMethod: EstimateOrigin.directInvoice,
+      ownerApprovedAt: now,
+      notes: notes.trim(),
+      terms: terms.trim(),
+      discount: discount,
+      createdBy: existing?.createdBy,
+      sourceRequestId: existing?.sourceRequestId,
+      sentAt: now,
+      origin: EstimateOrigin.directInvoice,
+    );
+    // billableServices carries the discount as a trailing negative line, so
+    // the invoice totals to exactly the estimate's discounted total
+    final lines = estimate.billableServices;
+    final invoice = Invoice(
+      id: invoiceRef.id,
+      invoiceNumber: Invoice.numberFromEstimate(estimateNumber),
+      clientId: clientId.trim(),
+      services: lines,
+      total: lines.fold<double>(0, (runningTotal, item) => runningTotal + item.price),
+      status: InvoiceStatus.sent,
+      createdAt: now,
+      updatedAt: now,
+      sourceEstimateId: estimateRef.id,
+      notes: notes.trim(),
+      terms: terms.trim(),
+      origin: EstimateOrigin.directInvoice,
+    );
+
+    final batch = _firestore.batch()
+      ..set(estimateRef, estimate.toMap())
+      ..set(invoiceRef, invoice.toMap());
+    final requestId = existing?.sourceRequestId;
+    if (requestId != null && requestId.isNotEmpty) {
+      batch.set(
+        _firestore.collection('requests').doc(requestId),
+        {'status': 'converted', 'convertedEstimateId': estimateRef.id},
+        SetOptions(merge: true),
+      );
+    }
+    await batch.commit();
+    if (notifyClient) InvoiceService.notifyInvoiceReady(invoice);
+    return invoiceRef.id;
   }
 
   /// owner: take a sent estimate the client hasn't answered back to a draft,

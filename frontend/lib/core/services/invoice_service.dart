@@ -138,13 +138,19 @@ class InvoiceService {
     );
 
     await doc.set(invoice.toMap());
+    notifyInvoiceReady(invoice);
+    return doc.id;
+  }
+
+  /// best-effort "new invoice is ready" text to the client (only if they
+  /// opted in); never throws or blocks
+  static void notifyInvoiceReady(Invoice invoice) {
     unawaited(_notifyClient(
       invoice.clientId,
       (businessName) => '$businessName: A new invoice (${invoice.invoiceNumber}) for '
           '\$${invoice.total.toStringAsFixed(2)} is ready. Log in to your account to view it. '
           'Reply STOP to opt out.',
     ));
-    return doc.id;
   }
 
   /// fetch a single invoice by id

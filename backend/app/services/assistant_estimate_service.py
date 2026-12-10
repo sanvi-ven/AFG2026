@@ -32,6 +32,14 @@ from app.services.estimate_templates import (
 DRAFT_STATUS = "draft"
 CREATED_BY_ASSISTANT = "assistant"
 DRAFT_NOTIFICATION_TYPE = "estimateDraft"
+# estimate.origin for an invoice made without a client-approved estimate
+# (EstimateOrigin.directInvoice in the app)
+DIRECT_INVOICE_ORIGIN = "direct_invoice"
+
+
+def invoice_number(estimate_number: str) -> str:
+    """Invoice.numberFromEstimate: EST-0142 -> INV-0142"""
+    return re.sub(r"^EST", "INV", estimate_number.strip(), flags=re.IGNORECASE)
 _MAX_SERVICES = 50
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -260,6 +268,10 @@ def _draft_or_error(estimate_id: str) -> dict:
 def _notify_owner(doc: dict, client_name: str, created: bool) -> None:
     total = doc.get("total") or 0
     verb = "ready to review" if created else "updated"
+    is_invoice = doc.get("origin") == DIRECT_INVOICE_ORIGIN
+    what = (f"Draft invoice {invoice_number(doc['estimateNumber'])}" if is_invoice
+            else f"Draft estimate {doc['estimateNumber']}")
+    action = "Create Invoice" if is_invoice else "Send"
     note_id = str(uuid.uuid4())
     FirestoreRepository("notifications").create_with_id(note_id, {
         # AppNotification.toMap(); tapping it opens Estimates on this draft
@@ -267,8 +279,8 @@ def _notify_owner(doc: dict, client_name: str, created: bool) -> None:
         "recipientRole": "owner",
         "recipientId": data.OWNER_RECIPIENT_ID,
         "type": DRAFT_NOTIFICATION_TYPE,
-        "title": f"Draft estimate {doc['estimateNumber']} {verb}",
-        "body": f"{client_name} · ${total:,.2f} · drafted by Claude. Review it and tap Send when it's right.",
+        "title": f"{what} {verb}",
+        "body": f"{client_name} · ${total:,.2f} · drafted by Claude. Review it and tap {action} when it's right.",
         "relatedId": doc["id"],
         "createdAt": _now(),
         "isRead": False,
@@ -279,9 +291,14 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
                           fall_cleanup: Any = None, discount: Any = None, notes: str = "",
                           terms: Optional[str] = None, deposit_percent: Any = None,
                           source_request_id: Optional[str] = None,
-                          external_id: Optional[str] = None) -> dict:
+                          external_id: Optional[str] = None, origin: Optional[str] = None) -> dict:
     from app.api.v1.routes.integrations import _create_once
 
+    if origin == DIRECT_INVOICE_ORIGIN:
+        if template != "standard":
+            raise AnchorDataError("An invoice draft uses plain line items (the standard template).")
+        if deposit_percent is not None:
+            raise AnchorDataError("An invoice doesn't take a deposit.")
     try:
         tpl = get_template(template)
         details = tpl.build_details(fall_cleanup)
@@ -348,6 +365,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         "discount": disc,
         "createdBy": CREATED_BY_ASSISTANT,
         "sourceRequestId": source_request_id.strip() if source_request_id else None,
+        "origin": origin,
     }
     created = _create_once("estimates", doc_id, record)
     if created:
@@ -367,6 +385,11 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
                           source_request_id: Any = _UNSET) -> dict:
     doc = _draft_or_error(estimate_id)
     changes: dict[str, Any] = {}
+    if doc.get("origin") == DIRECT_INVOICE_ORIGIN:
+        if template is not _UNSET and template != "standard":
+            raise AnchorDataError("An invoice draft can't switch templates.")
+        if deposit_percent not in (_UNSET, None):
+            raise AnchorDataError("An invoice doesn't take a deposit.")
 
     if client_id is not _UNSET:
         _client_or_error(client_id)
