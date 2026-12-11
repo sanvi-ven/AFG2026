@@ -19,6 +19,7 @@ import '../../core/state/client_session.dart';
 import '../../core/state/employee_session.dart';
 import '../../core/state/owner_session.dart';
 import '../../features/assistant/presentation/assistant_connections_dialog.dart';
+import '../../features/assistant/presentation/auto_reply_instructions_dialog.dart';
 import '../../features/notifications/presentation/notifications_page.dart';
 import '../../models/app_notification.dart';
 import '../../models/client_profile.dart';
@@ -2094,6 +2095,17 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                         : () => AssistantConnectionsDialog.show(context),
                     icon: const Icon(Icons.smart_toy_outlined, size: 18),
                     label: const Text('Connected Assistants'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _isSaving || _isPickingLogo
+                        ? null
+                        : () => AutoReplyInstructionsDialog.show(context),
+                    icon: const Icon(Icons.quickreply_outlined, size: 18),
+                    label: const Text('Auto-reply instructions'),
                   ),
                 ),
                 const SizedBox(height: 12),

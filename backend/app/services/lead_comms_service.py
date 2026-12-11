@@ -327,25 +327,51 @@ def _send_text(request: dict, body: str, kind: str, sent_by: str) -> dict:
     return entry
 
 
+def _thread_ids(request_id: str) -> list[str]:
+    """Message-IDs of every email in this lead's conversation, oldest first"""
+    ids: list[str] = []
+    for e in _logs_for(request_id):
+        mid = _str(e.get("messageIdHeader"))
+        if e.get("channel") == "email" and mid and mid not in ids:
+            ids.append(mid)
+    return ids
+
+
 def _send_email(request: dict, body: str, subject: str, kind: str, sent_by: str) -> dict:
+    """always continues the lead's existing thread: In-Reply-To the latest
+    email, References the whole chain, and "Re:" the thread's subject. Our
+    own Message-ID is set here and corrected by the Gmail log script if the
+    mail provider changed it (lead_webhooks.gmail_messages)."""
     from app.services.email_service import EmailService
 
     to = email_key(request.get("email"))
     if not to:
         raise AnchorDataError("This lead has no usable email address.")
     entry_id = f"resend-{uuid.uuid4().hex}"
-    headers = {"X-Anchor-Log-Id": entry_id}
-    last_in = next((e for e in reversed(_logs_for(_str(request.get("id"))))
-                    if e.get("channel") == "email" and e.get("direction") == "inbound" and e.get("messageIdHeader")),
-                   None)
-    if last_in:
-        headers["In-Reply-To"] = last_in["messageIdHeader"]
-        headers["References"] = last_in["messageIdHeader"]
+    domain = (parseaddr(settings.client_from_email)[1] or "anchor.local").split("@")[-1]
+    message_id = f"<{entry_id}@{domain}>"
+    headers = {"X-Anchor-Log-Id": entry_id, "Message-ID": message_id}
+    chain = _thread_ids(_str(request.get("id")))
+    if chain:
+        headers["In-Reply-To"] = chain[-1]
+        headers["References"] = " ".join(chain[-20:])
     EmailService().send_client_email(to, subject, _html(body), body, bcc=settings.lead_bcc_email, headers=headers)
     _, entry = log_message(channel="email", direction="outbound", body=body, request=request,
                            client_id=_client_for_request(request), counterpart=to, sent_by=sent_by, kind=kind,
-                           source="resend", external_id=entry_id, subject=subject)
+                           source="resend", external_id=entry_id, subject=subject, message_id_header=message_id)
     return entry
+
+
+def record_sent_message_id(anchor_log_id: str, message_id: str) -> bool:
+    """the Gmail log saw one of Anchor's own emails: keep its real Message-ID
+    so later replies thread onto it"""
+    if not anchor_log_id or not message_id:
+        return False
+    for e in _where(LOG, "externalId", anchor_log_id):
+        if _str(e.get("messageIdHeader")) != message_id:
+            FirestoreRepository(LOG).update(_str(e.get("id")), {"messageIdHeader": message_id})
+            return True
+    return False
 
 
 def _default_subject(request: dict) -> str:
@@ -666,5 +692,7 @@ def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
     if channel == "text":
         entry = _send_text(request, text, kind, sent_by)
     else:
-        entry = _send_email(request, text, _clip(_str(subject), 200) or _default_subject(request), kind, sent_by)
+        has_thread = bool(_thread_ids(request["id"]))
+        chosen = _default_subject(request) if has_thread else (_clip(_str(subject), 200) or _default_subject(request))
+        entry = _send_email(request, text, chosen, kind, sent_by)
     return {"sent": entry_out(entry), "state": conversation(request["id"])["state"]}

@@ -335,6 +335,11 @@ service cloud.firestore {
       allow read: if isOwner();
       allow write: if false;
     }
+    // The owner's instructions for Claude's lead replies (Owner Settings →
+    // Auto-reply instructions); read by the backend on every reply.
+    match /assistant_config/{id} {
+      allow read, write: if isOwner();
+    }
     match /lead_autoreply_state/{id} {
       allow read, write: if false;
     }

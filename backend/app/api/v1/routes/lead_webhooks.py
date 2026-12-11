@@ -202,8 +202,12 @@ async def gmail_messages(request: Request) -> dict:
     own = _own_addresses()
     results = {"logged": 0, "duplicate": 0, "skipped": 0}
     for m in (payload.get("messages") or [])[:200]:
-        if not isinstance(m, dict) or _str(m.get("anchorLogId")):
-            results["skipped"] += 1  # Anchor sent it and already logged it
+        if not isinstance(m, dict):
+            results["skipped"] += 1
+            continue
+        if _str(m.get("anchorLogId")):  # Anchor sent it and already logged it
+            comms.record_sent_message_id(_str(m.get("anchorLogId")), _str(m.get("messageId")))
+            results["skipped"] += 1
             continue
         sender = parseaddr(_str(m.get("from")))[1].lower()
         recipients = [a.lower() for _, a in getaddresses([_str(m.get("to")), _str(m.get("cc"))]) if a]

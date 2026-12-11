@@ -2,22 +2,25 @@
 
 When a lead texts the Quo line or emails info@, lead_comms_service.log_message
 calls request_reply(). That marks the request as waiting and enqueues a Cloud
-Task that calls /integrations/lead-autoreply/run about 45 seconds later (so a
-lead who sends three texts in a row gets one answer to all three). process()
-then sends Claude the request, the whole conversation and the owner's rules,
-and Claude decides:
+Task that calls /integrations/lead-autoreply/run: 30 seconds after a text (so
+a lead who sends three texts in a row gets one answer to all three), right
+away for an email (the Gmail log already batches every 5 minutes). process()
+then sends Claude the request, the whole conversation, the owner's
+auto-reply instructions and the rules, and Claude decides:
 
   reply           → Anchor sends it right away on the channel they wrote on
   reply_and_flag  → sends a holding reply, and notifies the owner
   flag            → nothing is sent; the owner is notified
   skip            → nothing (the owner already answered, they said thanks...)
 
-Every rule in lead_comms_service.check_lead_message still applies (STOP,
-declined, daily cap, only to the lead's own phone/email). A text reply due
-between 8pm and 8am goes into the send queue for 8am instead.
+Replies go out whatever the hour: the lead just wrote in. Every rule in
+lead_comms_service.check_lead_message still applies (STOP, declined, daily
+cap, only to the lead's own phone/email), and the owner is notified whenever
+one stops a message.
 
-Follow-ups (day 2 / day 4 with no reply) have nothing to react to, so the
-lead outbox timer runs followups_daily() once a day after 9am.
+Follow-ups (day 2 / day 4 with no reply) are the only messages Anchor starts
+itself, so they're the only ones held to business hours: the lead outbox
+timer runs followups_daily() once a day at 4pm, one Claude call per lead.
 
 LEAD_AUTOREPLY_MODE: 'send' (default), 'queue' (every reply goes through
 the send queue's review window instead), or 'off'. Every decision is logged
@@ -30,7 +33,7 @@ import base64
 import json
 import logging
 import uuid
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.config import settings
@@ -55,11 +58,10 @@ STATE = "lead_autoreply_state"
 DECISIONS = "lead_autoreply_log"
 NOTIFICATION_TYPE = "leadNeedsYou"
 MODEL = "claude-opus-5-5"
-DEBOUNCE = timedelta(seconds=40)
-TASK_DELAY = timedelta(seconds=45)
+TEXT_PAUSE = timedelta(seconds=30)  # wait this long after their last text
+EMAIL_DELAY = timedelta(seconds=3)
 LOCK_TIMEOUT = timedelta(minutes=5)
-TEXT_HOURS = (dtime(8, 0), dtime(20, 0))
-FOLLOW_UP_HOUR = 9
+FOLLOW_UP_HOUR, BUSINESS_END_HOUR = 16, 20  # follow-ups: 4pm, never after 8pm
 # $ per million tokens (Opus 5.5), for the cost estimate on each decision
 _PRICE_IN, _PRICE_OUT = 4.00, 20.00
 
@@ -101,10 +103,15 @@ Writing rules:
 - If they've given useful details (property, services, timing, budget),
   put a one-line summary in owner_note.
 
+If the owner has given you instructions about the business (in "owner's
+instructions"), follow them; they override the general guidance above,
+except the rules about prices, dates and never inventing facts, unless the
+instructions themselves state the price or policy.
+
 Fill every field. message: the exact text to send (empty for flag/skip).
-subject: for an email that starts a new thread, a short subject; otherwise
-empty (Anchor continues the existing thread). owner_note: a short note to
-the owner, never sent to the lead (why you chose this, what they need).
+Emails always continue the existing thread; Anchor sets the subject.
+owner_note: a short note to the owner, never sent to the lead (why you
+chose this, what they need).
 """
 
 _SCHEMA = {
@@ -112,10 +119,9 @@ _SCHEMA = {
     "properties": {
         "action": {"type": "string", "enum": ["reply", "reply_and_flag", "flag", "skip"]},
         "message": {"type": "string"},
-        "subject": {"type": "string"},
         "owner_note": {"type": "string"},
     },
-    "required": ["action", "message", "subject", "owner_note"],
+    "required": ["action", "message", "owner_note"],
     "additionalProperties": False,
 }
 
@@ -135,7 +141,7 @@ def _state_repo() -> FirestoreRepository:
     return FirestoreRepository(STATE)
 
 
-def request_reply(request_id: str, inbound_at: Optional[datetime] = None) -> None:
+def request_reply(request_id: str, inbound_at: Optional[datetime] = None, channel: str = "text") -> None:
     """a lead just wrote in: mark them waiting and schedule a decision.
     Never raises; the timer sweep picks up anything this misses."""
     if not configured() or not request_id:
@@ -143,12 +149,15 @@ def request_reply(request_id: str, inbound_at: Optional[datetime] = None) -> Non
     try:
         now = _now()
         repo = _state_repo()
-        record = {"requestId": request_id, "pendingAt": now, "lastInboundAt": inbound_at or now}
+        # the pause runs from when Anchor heard about it (a Quo text arrives
+        # in seconds; its own timestamp can lag the webhook)
+        record = {"requestId": request_id, "pendingAt": now, "lastInboundAt": max(inbound_at or now, now),
+                  "lastChannel": channel}
         if repo.get_by_id(request_id) is None:
             repo.create_with_id(request_id, record)
         else:
             repo.update(request_id, record)
-        _enqueue(request_id, now + TASK_DELAY)
+        _enqueue(request_id, now + (TEXT_PAUSE if channel == "text" else EMAIL_DELAY))
     except Exception:
         logger.exception("lead auto-reply: couldn't schedule")
 
@@ -226,12 +235,20 @@ def _release(request_id: str, claimed: dict, keep_pending: bool = False) -> None
     repo.update(request_id, {"lockedAt": None, **({} if newer else {"pendingAt": None})})
     if newer:
         try:
-            _enqueue(request_id, _now() + TASK_DELAY)
+            _enqueue(request_id, _now() + TEXT_PAUSE)
         except Exception:
             logger.exception("lead auto-reply: couldn't reschedule")
 
 
 # ---------- deciding ----------
+
+def _owner_instructions() -> str:
+    """the owner's own notes for Claude (Owner Settings → Auto-reply
+    instructions): service area, how estimates work, what to say about
+    pricing... Owner-only doc, never shown to clients."""
+    doc = _get("assistant_config", "lead_replies") or {}
+    return _clip(_str(doc.get("instructions")), 8000)
+
 
 def _service_names() -> list[str]:
     names = []
@@ -259,6 +276,7 @@ def _prompt(conversation: dict, task: str, now: datetime) -> str:
         "lead": {k: request.get(k) for k in ("name", "address", "services", "description", "preferredContact",
                                               "source", "createdAt") if request.get(k)},
         "texted STOP": conversation["state"]["optedOutOfTexts"],
+        "owner's instructions": _owner_instructions() or "none",
         "now": now.astimezone(BUSINESS_TZ).strftime("%A %B %-d, %Y, %-I:%M %p"),
     }
     return (f"{json.dumps(details, default=str, indent=1)}\n\nConversation, oldest first:\n\n"
@@ -284,10 +302,10 @@ def _ask_claude(prompt: str) -> tuple[dict, dict]:
     meta = {"model": response.model, "inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens,
             "estimatedCostUsd": round(cost, 5), "stopReason": response.stop_reason}
     if response.stop_reason == "refusal":
-        return {"action": "flag", "message": "", "subject": "",
+        return {"action": "flag", "message": "",
                 "owner_note": "Claude declined to answer this one; please handle it."}, meta
     if response.stop_reason == "max_tokens":
-        return {"action": "flag", "message": "", "subject": "",
+        return {"action": "flag", "message": "",
                 "owner_note": "Claude's answer was cut off; please handle this one."}, meta
     text = next((b.text for b in response.content if b.type == "text"), "")
     decision = json.loads(text)
@@ -322,20 +340,19 @@ def _record(request_id: str, trigger: str, decision: dict, meta: dict, outcome: 
 
 
 def _deliver(request_id: str, conversation: dict, decision: dict, kind: str, now: datetime) -> str:
-    """send (or queue) Claude's message; returns the outcome"""
+    """send (or, in queue mode, queue) Claude's message; returns the outcome.
+    Emails always continue the thread (lead_comms_service sets the subject)."""
     from app.services import lead_outbox_service as outbox
 
     channel = conversation["state"]["defaultChannel"]
-    message, subject = _str(decision.get("message")), _str(decision.get("subject")) or None
+    message = _str(decision.get("message"))
     if not message:
         return "empty"
-    local = now.astimezone(BUSINESS_TZ).time()
-    after_hours = channel == "text" and not (TEXT_HOURS[0] <= local < TEXT_HOURS[1])
-    if mode() == "queue" or after_hours:
-        outbox.queue_message(request_id, message, kind, channel, subject,
+    if mode() == "queue":
+        outbox.queue_message(request_id, message, kind, channel, None,
                              note=_str(decision.get("owner_note")), queued_by="claude", now=now)
-        return "queued for 8am" if after_hours and mode() != "queue" else "queued"
-    comms.send_lead_message(request_id, message, channel, subject, kind, sent_by="claude")
+        return "queued"
+    comms.send_lead_message(request_id, message, channel, None, kind, sent_by="claude")
     return "sent"
 
 
@@ -384,7 +401,7 @@ def decide(request_id: str, trigger: str, now: Optional[datetime] = None) -> str
             outcome = _deliver(request_id, conversation, decision, kind, now)
         except AnchorDataError as exc:
             outcome = "blocked"
-            _notify(f"Reply to {name} not sent", f"Anchor held it back: {exc}\n\n"
+            _notify(f"Safety check stopped a message to {name}", f"Not sent: {exc}\n\nClaude wrote:\n"
                     f"{_clip(_str(decision.get('message')), 300)}", request_id)
             _record(request_id, trigger, decision, meta, outcome, str(exc))
             return outcome
@@ -414,7 +431,7 @@ def process(request_id: str, now: Optional[datetime] = None) -> str:
     waiting = False
     try:
         last_in = _as_datetime(claimed.get("lastInboundAt"))
-        if last_in and now - last_in < DEBOUNCE:
+        if claimed.get("lastChannel", "text") == "text" and last_in and now - last_in < TEXT_PAUSE - timedelta(seconds=2):
             waiting = True  # they're mid-burst; decide once they pause
             return "waiting for more"
         return decide(request_id, "message", now)
@@ -445,7 +462,7 @@ def followups_daily(now: Optional[datetime] = None) -> dict:
         return counts
     now = now or _now()
     local = now.astimezone(BUSINESS_TZ)
-    if local.hour < FOLLOW_UP_HOUR or local.hour >= TEXT_HOURS[1].hour:
+    if local.hour < FOLLOW_UP_HOUR or local.hour >= BUSINESS_END_HOUR:
         return counts
     repo, today = _state_repo(), local.date().isoformat()
     marker = repo.get_by_id("_followups") or {}
@@ -470,4 +487,4 @@ def inbound_logged(entry: dict) -> None:
             and entry.get("requestId") and entry.get("source") in {"quo", "email"}):
         request = _get("requests", entry["requestId"]) or {}
         if (_str(request.get("status")) or "new") == "new":
-            request_reply(entry["requestId"], _as_datetime(entry.get("at")))
+            request_reply(entry["requestId"], _as_datetime(entry.get("at")), entry["channel"])
