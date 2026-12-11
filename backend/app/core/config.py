@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     # Scheduler signs its every-5-minutes "send what's due" call with
     lead_outbox_delay_minutes: int = 30
     lead_outbox_scheduler_email: str = ""
+    # instant replies to leads (lead_autoreply_service.py): the Anthropic API
+    # key, 'send' | 'queue' | 'off', and the Cloud Tasks queue
+    # (projects/<p>/locations/<region>/queues/<name>) that runs each decision
+    anthropic_api_key: str = ""
+    lead_autoreply_mode: str = "send"
+    lead_autoreply_queue: str = ""
 
     # Secret path key for the assistant MCP connector (app/assistant/):
     # the connector URL is /mcp/<this>. Lives in Secret Manager

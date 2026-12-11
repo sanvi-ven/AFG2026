@@ -328,6 +328,17 @@ service cloud.firestore {
     // sent by the backend unless the owner cancels. The owner can only
     // cancel, edit, or move up one that is still queued, so a message the
     // backend has started sending can't change under it.
+    // Claude's auto-reply decisions (lead_autoreply_service.py): what it
+    // decided for each lead message, what it sent, and the token cost.
+    // Owner-read-only; the backend's own working state is never readable.
+    match /lead_autoreply_log/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+    match /lead_autoreply_state/{id} {
+      allow read, write: if false;
+    }
+
     match /lead_outbox/{id} {
       allow read: if isOwner();
       allow update: if isOwner() && resource.data.status == 'queued' &&

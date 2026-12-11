@@ -93,6 +93,10 @@ class NotificationType {
 
   /// a queued lead message was held back or failed to send
   static const leadMessageProblem = 'leadMessageProblem';
+
+  /// Claude's auto-reply flagged a lead for the owner (a price question, a
+  /// complaint...), or couldn't answer (backend lead_autoreply_service.py)
+  static const leadNeedsYou = 'leadNeedsYou';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

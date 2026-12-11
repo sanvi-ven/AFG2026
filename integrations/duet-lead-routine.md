@@ -1,5 +1,8 @@
 # Duet routine: lead check-in
 
+> Superseded (2026-12-11): Anchor now answers leads itself through the Claude API
+> (backend/app/services/lead_autoreply_service.py). Kept for reference.
+
 Paste this as the routine's prompt (Claude Duet, with the Anchor connector
 and the info@ Gmail connector through Composio). Suggested schedule: every
 2 hours from 8am to 7pm, every day. Set the Anchor tools it uses to

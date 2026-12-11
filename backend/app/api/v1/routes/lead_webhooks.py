@@ -6,8 +6,11 @@
   POST /integrations/gmail/messages             Gmail log script: the emails (signed)
   GET  /integrations/meta/webhook               Meta webhook verification handshake
   POST /integrations/meta/webhook               Meta Lead Ads leads (signed by Meta)
-  POST /integrations/lead-outbox/run            send queued lead messages that are due
+  POST /integrations/lead-outbox/run            send queued lead messages that are due, and
+                                                the auto-reply sweep + daily follow-ups
                                                 (Cloud Scheduler, Google-signed OIDC token)
+  POST /integrations/lead-autoreply/run         Claude's reply to one lead who wrote in
+                                                (Cloud Tasks, same OIDC check)
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from fastapi.responses import PlainTextResponse
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.services import lead_comms_service as comms
+from app.services import lead_autoreply_service as autoreply
 from app.services import lead_outbox_service as outbox
 from app.services import quo_service
 from app.services.anchor_data_service import AnchorDataError, _as_datetime, _get, _now, _str
@@ -348,7 +352,7 @@ async def meta_webhook(request: Request) -> dict:
 
 # ---------- lead send queue ----------
 
-def _from_scheduler(request: Request) -> bool:
+def _from_scheduler(request: Request, path: str = "lead-outbox/run") -> bool:
     """a Google-signed OIDC token for this exact URL, from the scheduler's
     service account (Cloud Scheduler adds it; nobody else can mint one)"""
     expected = settings.lead_outbox_scheduler_email.strip().lower()
@@ -358,7 +362,7 @@ def _from_scheduler(request: Request) -> bool:
     from google.auth.transport import requests as google_requests
     from google.oauth2 import id_token
 
-    audience = settings.public_api_base_url.rstrip("/") + "/api/v1/integrations/lead-outbox/run"
+    audience = settings.public_api_base_url.rstrip("/") + "/api/v1/integrations/" + path
     try:
         claims = id_token.verify_oauth2_token(auth[7:].strip(), google_requests.Request(), audience)
     except Exception:
@@ -373,4 +377,23 @@ async def run_lead_outbox(request: Request) -> dict:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Not configured.")
     if not _from_scheduler(request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not allowed.")
-    return {"ok": True, **outbox.run_due()}
+    result: dict = {"ok": True, **outbox.run_due()}
+    for label, job in (("autoReplySweep", autoreply.sweep), ("followUps", autoreply.followups_daily)):
+        try:
+            result[label] = job()
+        except Exception:
+            logger.exception("lead auto-reply %s failed", label)
+    return result
+
+
+@router.post("/lead-autoreply/run")
+@limiter.limit("120/minute")
+async def run_lead_autoreply(request: Request) -> dict:
+    if not settings.lead_outbox_scheduler_email:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Not configured.")
+    if not _from_scheduler(request, "lead-autoreply/run"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not allowed.")
+    request_id = _str((json.loads(await request.body() or b"{}") or {}).get("requestId"))
+    if not request_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="requestId required.")
+    return {"ok": True, "result": autoreply.process(request_id)}

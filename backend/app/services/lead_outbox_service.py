@@ -117,8 +117,9 @@ def _when(dt: datetime) -> str:
 
 
 def queue_message(request_id: str, body: str, kind: str = "reply", channel: Optional[str] = None,
-                  subject: Optional[str] = None, note: str = "", queued_by: str = "claude") -> dict:
-    now = _now()
+                  subject: Optional[str] = None, note: str = "", queued_by: str = "claude",
+                  now: Optional[datetime] = None) -> dict:
+    now = now or _now()
     request, _, channel, text = comms.check_lead_message(request_id, body, channel, kind, now)
     existing = queued_for(request["id"])
     if existing:

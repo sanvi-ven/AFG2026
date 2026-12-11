@@ -223,6 +223,12 @@ def log_message(*, channel: str, direction: str, body: str, request: Optional[di
     repo.create_with_id(entry_id, entry)
     if request_id:
         refresh_summary(request_id)
+    try:  # a lead wrote in: schedule Claude's reply (lead_autoreply_service.py)
+        from app.services import lead_autoreply_service
+
+        lead_autoreply_service.inbound_logged(entry)
+    except Exception:
+        logger.exception("couldn't hand the message to auto-reply")
     return True, entry
 
 
