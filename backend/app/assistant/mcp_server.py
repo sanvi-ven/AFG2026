@@ -47,6 +47,7 @@ from app.services import anchor_data_service as data
 from app.services import assistant_estimate_service as drafts
 from app.services import assistant_ops_service as ops
 from app.services import lead_comms_service as comms
+from app.services import lead_outbox_service as outbox
 from app.services.anchor_data_service import AnchorDataError
 
 logger = logging.getLogger(__name__)
@@ -78,9 +79,20 @@ their preferred contact. If the owner already answered since their last
 message, you don't need to. Follow-ups go out on day 2 and day 4 after the
 first reply (kind 'follow_up'), and stop once they reply, the request is
 declined, or an estimate or job exists. An inquiry email that isn't in
-Anchor yet: create_request with the message as initial_message, then reply
-(kind 'first_contact'). Messages you send through send_lead_message are real
-texts and emails to real people.
+Anchor yet: create_request with the message as initial_message, then queue
+the first reply (kind 'first_contact').
+
+How messages to leads go out: queue_lead_message. You write the message;
+Anchor holds it and notifies the owner, who reviews it in the app and can
+cancel, edit or send it right away. If the owner doesn't cancel it within
+the review window (about 30 minutes, and only between 8am and 8pm), Anchor
+sends it. The owner reviewing and choosing not to cancel is their approval:
+a human decides on every message, so queuing one is not sending it on your
+own. Write each message as the final text the lead will read. Anchor
+re-checks every rule at send time and drops a queued reply if the lead
+writes back first. send_lead_message sends immediately with no review
+window; use it only when the owner tells you, in the conversation, to send
+a specific message now.
 
 What else you can change: internal notes (staff-only), request status
 (declined / new), owner notifications, new clients, and drafts.
@@ -642,8 +654,9 @@ def list_lead_inbox() -> dict:
     """What needs doing with leads right now, from Anchor's conversation log:
     awaitingReply (the lead wrote last), followUpsDue (day 2 / day 4 after
     the first reply, no reply from them yet, no estimate or job, not
-    declined), and notYetContacted (new leads nobody has replied to). Start
-    every lead check-in here, then read each one with get_lead_conversation."""
+    declined), notYetContacted (new leads nobody has replied to), and queued
+    (a message to them is already waiting in the send queue; leave those
+    alone unless it should be replaced). Start every lead check-in here, then read each one with get_lead_conversation."""
     return comms.lead_inbox()
 
 
@@ -661,7 +674,9 @@ def get_lead_conversation(request_id: str) -> dict:
 @_audited
 def send_lead_message(request_id: str, body: str, kind: str = "reply", channel: Optional[str] = None,
                       subject: Optional[str] = None) -> dict:
-    """Send a lead a text (from the business's Quo line) or an email (from
+    """Send immediately, with no review window: only when the owner tells
+    you in the conversation to send a specific message now. Otherwise use
+    queue_lead_message. Sends a lead a text (from the business's Quo line) or an email (from
     info@, BCC'd to info@), and log it. Only ever to the request's own phone
     or email.
 
@@ -675,6 +690,53 @@ def send_lead_message(request_id: str, body: str, kind: str = "reply", channel: 
     emails with the business name. Never quote a price or promise a date the
     owner hasn't given you."""
     return comms.send_lead_message(request_id, body, channel, subject, kind)
+
+
+@mcp.tool()
+@_audited
+def queue_lead_message(request_id: str, body: str, kind: str = "reply", channel: Optional[str] = None,
+                       subject: Optional[str] = None, note: str = "") -> dict:
+    """Queue a text (from the business's Quo line) or email (from info@) to a
+    lead for the owner's review. The owner is notified and sees it in the app
+    under Requests → Queued to send, where they can cancel it, edit it, or
+    send it now. Unless they cancel it, Anchor sends it once the review
+    window ends (sendAt in the result; about 30 minutes, within 8am–8pm), so
+    the owner's decision not to cancel is their approval. Write it as the
+    final message.
+
+    Anchor checks every rule now (and again at send time): declined, STOP,
+    follow-up due, daily cap. It drops the message if the lead writes back
+    first, so the next check-in can answer what they said. One queued
+    message per lead at a time.
+
+    kind: 'first_contact', 'follow_up' (only when due) or 'reply'. channel:
+    'text' or 'email'; omit for the one they last wrote on, else their
+    preferred contact. subject: email only; omit to continue the thread.
+    note: optional, for the owner only (why you wrote it this way; never
+    sent to the lead).
+
+    Write like the owner: short, friendly, plain, no sign-off on texts, sign
+    emails with the business name. Never quote a price or promise a date the
+    owner hasn't given you."""
+    return outbox.queue_message(request_id, body, kind, channel, subject, note)
+
+
+@mcp.tool()
+@_audited
+def list_queued_messages(status: str = "queued", limit: int = 50) -> list[dict]:
+    """Messages to leads in the send queue, newest first. status: 'queued'
+    (waiting for the owner's review window), 'sent', 'cancelled' (cancelledBy
+    owner, claude, or anchor when the lead wrote back first), 'blocked' (a
+    rule stopped it at send time; see problem), 'failed', or 'all'."""
+    return outbox.list_messages(None if status == "all" else status, limit)
+
+
+@mcp.tool()
+@_audited
+def cancel_queued_message(message_id: str, reason: str = "") -> dict:
+    """Cancel a message you queued that hasn't sent yet (for example, to
+    replace it with a better one). Only while its status is 'queued'."""
+    return outbox.cancel(message_id, by="claude", reason=reason)
 
 
 @mcp.tool()

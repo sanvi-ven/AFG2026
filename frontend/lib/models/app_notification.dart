@@ -86,6 +86,13 @@ class NotificationType {
   /// Claude drafted an estimate (backend assistant_estimate_service.py);
   /// relatedId is the estimate id, tapping opens Estimates on it.
   static const estimateDraft = 'estimateDraft';
+
+  /// Claude queued a message to a lead (backend lead_outbox_service.py); it
+  /// sends unless the owner cancels it. relatedId is the request id.
+  static const leadMessageQueued = 'leadMessageQueued';
+
+  /// a queued lead message was held back or failed to send
+  static const leadMessageProblem = 'leadMessageProblem';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

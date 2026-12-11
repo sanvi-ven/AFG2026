@@ -324,6 +324,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // The lead send queue (lead_outbox_service.py): messages Claude wrote,
+    // sent by the backend unless the owner cancels. The owner can only
+    // cancel, edit, or move up one that is still queued, so a message the
+    // backend has started sending can't change under it.
+    match /lead_outbox/{id} {
+      allow read: if isOwner();
+      allow update: if isOwner() && resource.data.status == 'queued' &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'cancelledBy', 'cancelledAt', 'body', 'subject', 'editedByOwner', 'sendAt']) &&
+        request.resource.data.status in ['queued', 'cancelled'] &&
+        request.resource.data.body is string && request.resource.data.body.size() > 0;
+      allow create, delete: if false;
+    }
+
     match /applicants/{document=**} {
       allow create: if false;
       allow read, update, delete: if isOwner();

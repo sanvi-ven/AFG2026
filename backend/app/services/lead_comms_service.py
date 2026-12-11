@@ -556,10 +556,13 @@ def _lead_row(request: dict, state: dict, logs: list[dict]) -> dict:
 
 
 def lead_inbox(now: Optional[datetime] = None) -> dict:
+    from app.services import lead_outbox_service as outbox
+
     now = now or _now()
     estimates = [e for e in _all("estimates") if _str(e.get("status")) != "denied"]
     jobs = _all("scheduled_work")
-    awaiting, follow_ups, uncontacted = [], [], []
+    queued_by_request = outbox.all_queued()
+    awaiting, follow_ups, uncontacted, queued = [], [], [], []
     for request in _all("requests"):
         status = _str(request.get("status")) or "new"
         if status == "declined":
@@ -569,14 +572,17 @@ def lead_inbox(now: Optional[datetime] = None) -> dict:
         if not logs and (status != "new" or now - created > NEW_LEAD_WINDOW):
             continue
         state = lead_state(request, logs, estimates, jobs, now)
-        if state["awaitingReply"]:
+        pending = queued_by_request.get(_str(request.get("id")))
+        if pending:  # already handled until it sends or is cancelled
+            queued.append(_lead_row(request, state, logs) | {"queuedMessage": outbox.out(pending)})
+        elif state["awaitingReply"]:
             awaiting.append(_lead_row(request, state, logs))
         elif state["nextFollowUp"] and state["nextFollowUp"]["due"]:
             follow_ups.append(_lead_row(request, state, logs))
         elif not state["firstContactAt"] and status == "new" and not state["hasEstimateOrJob"]:
             uncontacted.append(_lead_row(request, state, logs))
     return {"awaitingReply": awaiting, "followUpsDue": follow_ups, "notYetContacted": uncontacted,
-            "today": now.astimezone(BUSINESS_TZ).date().isoformat()}
+            "queued": queued, "today": now.astimezone(BUSINESS_TZ).date().isoformat()}
 
 
 def conversation(request_id: str) -> dict:
@@ -589,11 +595,17 @@ def conversation(request_id: str) -> dict:
     logs = _logs_for(request["id"])
     state = lead_state(request, logs, [e for e in _all("estimates") if _str(e.get("status")) != "denied"],
                        _all("scheduled_work"))
-    return {"request": _request_out(request), "state": state, "messages": [entry_out(e) for e in logs]}
+    from app.services import lead_outbox_service as outbox
+
+    pending = outbox.queued_for(request["id"])
+    return {"request": _request_out(request), "state": state, "messages": [entry_out(e) for e in logs],
+            "queuedMessage": outbox.out(pending) if pending else None}
 
 
-def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
-                      subject: Optional[str] = None, kind: str = "reply", sent_by: str = "claude") -> dict:
+def check_lead_message(request_id: str, body: str, channel: Optional[str] = None,
+                       kind: str = "reply", now: Optional[datetime] = None) -> tuple[dict, dict, str, str]:
+    """every rule a message to a lead must pass, without sending anything.
+    Returns (request, state, channel, text); raises AnchorDataError."""
     request = _get("requests", request_id)
     if request is None:
         raise AnchorDataError(f"No request with id {request_id!r}.")
@@ -605,9 +617,10 @@ def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
     text = _str(body)
     if not text:
         raise AnchorDataError("The message is empty.")
+    now = now or _now()
     logs = _logs_for(request["id"])
     state = lead_state(request, logs, [e for e in _all("estimates") if _str(e.get("status")) != "denied"],
-                       _all("scheduled_work"))
+                       _all("scheduled_work"), now)
     if kind == "follow_up":
         if state["stopFollowUps"]:
             raise AnchorDataError(f"No follow-ups: {state['stopFollowUps']}.")
@@ -616,7 +629,6 @@ def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
     if kind == "first_contact" and state["firstContactAt"]:
         raise AnchorDataError("This lead already got a first reply; use kind 'reply'.")
     outbound = [e for e in logs if e.get("direction") == "outbound"]
-    now = _now()
     # a quick second message is only blocked when they haven't written back
     if logs and logs[-1].get("direction") == "outbound" and \
             now - (_as_datetime(logs[-1].get("at")) or now - _MIN_GAP) < _MIN_GAP:
@@ -630,11 +642,23 @@ def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
             raise AnchorDataError("This lead texted STOP; don't text them. Use email if they have one.")
         if not quo_service.configured():
             raise AnchorDataError("Texting isn't set up (Quo not configured); use email.")
+        if not to_e164(request.get("phone")):
+            raise AnchorDataError("This lead has no usable phone number; use email.")
         if len(text) > 1600:
             raise AnchorDataError("A text can be at most 1600 characters.")
-        entry = _send_text(request, text, kind, sent_by)
     elif channel == "email":
-        entry = _send_email(request, text, _clip(_str(subject), 200) or _default_subject(request), kind, sent_by)
+        if not email_key(request.get("email")):
+            raise AnchorDataError("This lead has no email address; use text.")
     else:
         raise AnchorDataError("channel must be 'text' or 'email'.")
+    return request, state, channel, text
+
+
+def send_lead_message(request_id: str, body: str, channel: Optional[str] = None,
+                      subject: Optional[str] = None, kind: str = "reply", sent_by: str = "claude") -> dict:
+    request, _, channel, text = check_lead_message(request_id, body, channel, kind)
+    if channel == "text":
+        entry = _send_text(request, text, kind, sent_by)
+    else:
+        entry = _send_email(request, text, _clip(_str(subject), 200) or _default_subject(request), kind, sent_by)
     return {"sent": entry_out(entry), "state": conversation(request["id"])["state"]}

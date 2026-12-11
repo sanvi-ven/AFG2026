@@ -6,6 +6,8 @@
   POST /integrations/gmail/messages             Gmail log script: the emails (signed)
   GET  /integrations/meta/webhook               Meta webhook verification handshake
   POST /integrations/meta/webhook               Meta Lead Ads leads (signed by Meta)
+  POST /integrations/lead-outbox/run            send queued lead messages that are due
+                                                (Cloud Scheduler, Google-signed OIDC token)
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from fastapi.responses import PlainTextResponse
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.services import lead_comms_service as comms
+from app.services import lead_outbox_service as outbox
 from app.services import quo_service
 from app.services.anchor_data_service import AnchorDataError, _as_datetime, _get, _now, _str
 
@@ -341,3 +344,33 @@ async def meta_webhook(request: Request) -> dict:
                 # replay of an old lead (e.g. Meta's 36h retries): save quietly
                 comms.intake(doc_id, first_contact=_now() - created_at < timedelta(hours=48))
     return {"ok": True, "created": created_ids}
+
+
+# ---------- lead send queue ----------
+
+def _from_scheduler(request: Request) -> bool:
+    """a Google-signed OIDC token for this exact URL, from the scheduler's
+    service account (Cloud Scheduler adds it; nobody else can mint one)"""
+    expected = settings.lead_outbox_scheduler_email.strip().lower()
+    auth = request.headers.get("authorization", "")
+    if not expected or not auth.lower().startswith("bearer "):
+        return False
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    audience = settings.public_api_base_url.rstrip("/") + "/api/v1/integrations/lead-outbox/run"
+    try:
+        claims = id_token.verify_oauth2_token(auth[7:].strip(), google_requests.Request(), audience)
+    except Exception:
+        return False
+    return claims.get("email_verified") is True and _str(claims.get("email")).lower() == expected
+
+
+@router.post("/lead-outbox/run")
+@limiter.limit("30/minute")
+async def run_lead_outbox(request: Request) -> dict:
+    if not settings.lead_outbox_scheduler_email:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Not configured.")
+    if not _from_scheduler(request):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not allowed.")
+    return {"ok": True, **outbox.run_due()}

@@ -64,6 +64,7 @@ class NotificationsPage extends StatelessWidget {
     final route = switch (notification.type) {
       NotificationType.invoiceOverdue => AppRouter.invoices,
       NotificationType.estimateDraft => AppRouter.estimates,
+      NotificationType.leadMessageQueued || NotificationType.leadMessageProblem => AppRouter.requests,
       _ => AppRouter.appointments,
     };
     Navigator.pushNamed(

@@ -7,6 +7,7 @@ import '../../../core/services/request_service.dart';
 import '../../../models/request.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/comms_log_dialog.dart';
+import 'queued_messages_section.dart';
 
 /// owner-only inbox for triaging incoming work requests before they become estimates
 class RequestsPage extends StatelessWidget {
@@ -78,6 +79,7 @@ class RequestsPage extends StatelessWidget {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              const QueuedMessagesSection(),
               for (final request in pending) _RequestCard(request: request, onConvert: _convertToEstimate, onDecline: _decline),
               if (resolved.isNotEmpty) ...[
                 const SizedBox(height: 4),

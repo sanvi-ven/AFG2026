@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     meta_verify_token: str = ""
     meta_page_access_token: str = ""
     meta_graph_version: str = "v24.0"
+    # lead send queue (lead_outbox_service.py): minutes a queued message
+    # waits for the owner to cancel it, and the service account Cloud
+    # Scheduler signs its every-5-minutes "send what's due" call with
+    lead_outbox_delay_minutes: int = 30
+    lead_outbox_scheduler_email: str = ""
 
     # Secret path key for the assistant MCP connector (app/assistant/):
     # the connector URL is /mcp/<this>. Lives in Secret Manager
