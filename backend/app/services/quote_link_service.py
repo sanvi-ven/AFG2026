@@ -20,7 +20,8 @@ total, IP and browser. The estimate gets `status: approved`, the picks, and
 a small `clientApproval` summary for the card.
 
 The link goes out on the channel the conversation is on (text stays text,
-email stays email), from the Quo line or info@, and the approval confirmation
+email stays email), from the Quo line or info@ (never the Twilio number,
+which is for employees only; no Quo = no client texts), and the approval confirmation
 follows the channel the link was sent on. The signed PDF is attached when
 that's email; on text, the confirmation links back to the quote page, which
 has the download.
@@ -227,10 +228,9 @@ def channels(estimate: dict, contact: Optional[dict] = None) -> dict:
     elif _opted_out(logs):
         text_reason = "They replied STOP to texts."
     elif not quo_service.configured():
-        if not (settings.twilio_account_sid and settings.twilio_from_number):
-            text_reason = "Texting isn't set up yet."
-        elif not contact["smsOptIn"]:
-            text_reason = "Quo isn't connected yet, and they haven't opted in to automated texts."
+        # the Twilio number is for employees only (owner's rule, 2026-12-14):
+        # client texts wait for the Quo line
+        text_reason = "Waiting on Quo. Texts to clients only go from the business line."
     email_reason = ""
     if not contact["email"]:
         email_reason = "No email address on file."
@@ -258,22 +258,16 @@ def channels(estimate: dict, contact: Optional[dict] = None) -> dict:
 
 
 def _send_text(contact: dict, estimate: dict, body: str, kind: str = "message", sent_by: str = "anchor") -> str:
+    """from the Quo business line only: the Twilio number is reserved for
+    employees, so with no Quo there is no client text at all"""
+    if not quo_service.configured():
+        raise QuoteLinkError("Waiting on Quo. Texts to clients only go from the business line.")
     to = contact["phone"]
-    request = contact.get("request")
-    if quo_service.configured():
-        message = quo_service.send_text(to, body)
-        comms.log_message(channel="text", direction="outbound", body=body, request=request,
-                          client_id=_str(estimate.get("clientId")) or None, counterpart=to, sent_by=sent_by,
-                          kind=kind, source="quo", external_id=_str(message.get("id")) or None)
-        return "quo"
-    from app.services.sms_service import SmsService
-
-    full = f"{_business()['name']}: {body} Reply STOP to opt out."
-    SmsService().send_sms(to, full)
-    comms.log_message(channel="text", direction="outbound", body=full, request=request,
+    message = quo_service.send_text(to, body)
+    comms.log_message(channel="text", direction="outbound", body=body, request=contact.get("request"),
                       client_id=_str(estimate.get("clientId")) or None, counterpart=to, sent_by=sent_by,
-                      kind=kind, source="twilio")
-    return "twilio"
+                      kind=kind, source="quo", external_id=_str(message.get("id")) or None)
+    return "quo"
 
 
 def _send_email(contact: dict, estimate: dict, subject: str, text: str, html_body: str,
