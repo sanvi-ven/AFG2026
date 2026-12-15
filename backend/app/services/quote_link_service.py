@@ -41,6 +41,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from PIL import Image
+
 from app.core.config import settings
 from app.repositories.firestore_repository import FirestoreRepository
 from app.services import estimate_templates as templates
@@ -141,8 +143,39 @@ def _logo(owner: Optional[dict] = None) -> str:
         return url
     raw = _str(owner.get("logo_base64"))
     if raw and len(raw) < 700_000:
-        return raw if raw.startswith("data:") else f"data:image/png;base64,{raw}"
+        return _small_logo(raw)
     return ""
+
+
+_logo_cache: dict[str, str] = {}
+
+
+def _small_logo(raw: str) -> str:
+    """the logo the page shows at most 120x48: a 2x copy (240x96 box),
+    palette PNG, ~10KB instead of the ~250KB original. Cached per logo."""
+    key = hashlib.sha256(raw.encode()).hexdigest()
+    if key in _logo_cache:
+        return _logo_cache[key]
+    data = raw.split(",", 1)[1] if raw.startswith("data:") else raw
+    try:
+        image = Image.open(io.BytesIO(base64.b64decode(data)))
+        image.load()
+        image = image.convert("RGBA")
+        bbox = image.getchannel("A").getbbox()  # drop empty margins
+        if bbox:
+            image = image.crop(bbox)
+        image.thumbnail((240, 96), Image.LANCZOS)
+        small = image.quantize(colors=32, method=Image.FASTOCTREE, dither=Image.NONE)
+        out = io.BytesIO()
+        small.save(out, format="PNG", optimize=True)
+        result = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        logger.warning("couldn't shrink the logo; leaving it off the quote page")
+        result = ""
+    if len(_logo_cache) > 8:
+        _logo_cache.clear()
+    _logo_cache[key] = result
+    return result
 
 
 def _real_email(value: Any) -> str:
@@ -597,7 +630,6 @@ def _signature(png_b64: Optional[str]) -> Optional[str]:
         raise QuoteLinkError("The signature didn't come through. Try signing again.")
     if len(data) > MAX_SIGNATURE_BYTES:
         raise QuoteLinkError("The signature is too large. Try signing again.")
-    from PIL import Image
 
     try:
         with Image.open(io.BytesIO(data)) as img:

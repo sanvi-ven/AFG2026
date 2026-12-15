@@ -80,14 +80,24 @@ class CommsService {
     }
   }
 
-  static Future<bool> sendSms({required String to, required String body}) async {
+  /// [audience] is who the text is for: 'client' (the default) goes from
+  /// the Quo business line, and is held (returns false) while Quo isn't
+  /// connected or after they texted STOP; only 'employee' and 'owner' texts
+  /// use the Twilio number, which is reserved for them (owner's rule,
+  /// 2026-12-14). The backend enforces this too.
+  static Future<bool> sendSms({
+    required String to,
+    required String body,
+    String audience = 'client',
+  }) async {
     final normalizedTo = _toE164(to);
     if (normalizedTo == null) return false;
     try {
       final token = await _ownerAuthToken();
       final client = ApiClient(baseUrl: AppConfig.apiBaseUrl, authToken: token);
-      await client.postJson('/api/v1/comms/sms', {'to': normalizedTo, 'body': body});
-      return true;
+      final result = await client.postJson(
+          '/api/v1/comms/sms', {'to': normalizedTo, 'body': body, 'audience': audience});
+      return result['sent'] == true;
     } catch (_) {
       return false;
     }
@@ -106,12 +116,12 @@ class CommsService {
     if (normalizedTo == null) return false;
     try {
       final client = ApiClient(baseUrl: AppConfig.apiBaseUrl);
-      await client.postJson('/api/v1/comms/sms', {
+      final result = await client.postJson('/api/v1/comms/sms', {
         'to': normalizedTo,
         'template': template,
         'params': params,
       });
-      return true;
+      return result['sent'] == true;
     } catch (_) {
       return false;
     }

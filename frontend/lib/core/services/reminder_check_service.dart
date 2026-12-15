@@ -140,6 +140,7 @@ class ReminderCheckService {
         if (employee.phoneNumber.trim().isNotEmpty && employee.smsOptIn) {
           unawaited(CommsService.sendSms(
             to: employee.phoneNumber.trim(),
+            audience: 'employee',
             body: '$businessName: Reminder — you have a job (Est #${job.estimateNumber}) scheduled for '
                 '${DateFormat('MM/dd/yyyy').format(job.scheduledDate)} at '
                 '${DateFormat('h:mm a').format(job.scheduledDate)}. Reply STOP to opt out.',
@@ -324,6 +325,7 @@ class ReminderCheckService {
                 ownerSettings.companyName.trim().isEmpty ? 'Your employer' : ownerSettings.companyName.trim();
             unawaited(CommsService.sendSms(
               to: phone,
+              audience: 'employee',
               body: '$businessName: Your employment contract is still waiting on your signature. '
                   'Log in to your account to review and sign it. Reply STOP to opt out.',
             ));

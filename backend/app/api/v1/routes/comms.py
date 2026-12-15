@@ -6,7 +6,7 @@ from app.core.auth_checks import require_owner
 from app.core.rate_limit import limiter
 from app.schemas.comms import EmailSendRequest, SendResult, SmsSendRequest
 from app.services.email_service import EmailService
-from app.services.sms_service import SmsService
+from app.services.sms_service import TEMPLATE_AUDIENCE as SMS_TEMPLATE_AUDIENCE, SmsService
 
 router = APIRouter()
 """outbound email/sms dispatch. Two email templates (request-confirmation,
@@ -54,6 +54,19 @@ def send_email(
     return SendResult(sent=True)
 
 
+def _client_text(to: str, body: str) -> SendResult:
+    from app.services import lead_comms_service
+
+    try:
+        lead_comms_service.send_client_text(to, body, sent_by="anchor")
+    except lead_comms_service.ClientTextHeld as exc:
+        return SendResult(sent=False, held=True, reason=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Failed to send SMS.") from exc
+    return SendResult(sent=True)
+
+
 @router.post("/sms", response_model=SendResult)
 @limiter.limit(_SMS_LIMIT)
 def send_sms(
@@ -61,11 +74,16 @@ def send_sms(
     payload: SmsSendRequest,
     authorization: Optional[str] = Header(default=None),
 ) -> SendResult:
+    """client texts go from the Quo line (held until it's connected);
+    employee and owner texts from the Twilio number"""
     if payload.template is not None:
         # the one pre-auth path — content is fixed server-side (see
         # sms_service.py), so a caller can only select a template and fill
-        # in named params, never compose free-text message content.
+        # in named params, never compose free-text message content. The
+        # template decides the audience, never the caller.
         try:
+            if SMS_TEMPLATE_AUDIENCE.get(payload.template, "client") == "client":
+                return _client_text(payload.to, sms_service.render(payload.template, payload.params))
             sms_service.send_templated_sms(payload.to, payload.template, payload.params)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -74,8 +92,10 @@ def send_sms(
         return SendResult(sent=True)
 
     _require_owner(authorization)
+    if payload.audience == "client":
+        return _client_text(payload.to, payload.body)
     try:
-        sms_service.send_sms(payload.to, payload.body)
+        sms_service.send_sms(payload.to, payload.body, audience=payload.audience)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     return SendResult(sent=True)

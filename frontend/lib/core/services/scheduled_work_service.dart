@@ -53,7 +53,7 @@ class ScheduledWorkService {
       final businessName =
           ownerSettings.companyName.trim().isEmpty ? 'Your employer' : ownerSettings.companyName.trim();
 
-      await CommsService.sendSms(to: phone, body: buildBody(businessName));
+      await CommsService.sendSms(to: phone, body: buildBody(businessName), audience: 'employee');
     } catch (_) {
       // best-effort, same reasoning as _notifyClient above
     }

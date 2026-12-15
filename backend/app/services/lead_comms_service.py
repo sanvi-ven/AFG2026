@@ -327,6 +327,35 @@ def _send_text(request: dict, body: str, kind: str, sent_by: str) -> dict:
     return entry
 
 
+class ClientTextHeld(RuntimeError):
+    """a text to a client wasn't sent (no Quo yet, or they replied STOP)"""
+
+
+def send_client_text(to: str, body: str, kind: str = "message", sent_by: str = "anchor") -> dict:
+    """a text to a client or lead, from the Quo business line only. Raises
+    ClientTextHeld while Quo isn't connected (never falls back to Twilio,
+    which is for employees) or when they've texted STOP. Logged to their
+    conversation when Anchor knows the number."""
+    to = to_e164(to) or ""
+    if not to:
+        raise ClientTextHeld("No usable phone number.")
+    if not quo_service.configured():
+        raise ClientTextHeld("Waiting on Quo.")
+    request, client_id = match(phone=to)
+    logs = _logs_for(_str(request.get("id"))) if request else []
+    if client_id:
+        logs += _where(LOG, "clientId", client_id)
+    if _opted_out(logs):
+        raise ClientTextHeld("They replied STOP.")
+    message = quo_service.send_text(to, body)
+    if request or client_id:
+        _, entry = log_message(channel="text", direction="outbound", body=body, request=request,
+                               client_id=client_id, counterpart=to, sent_by=sent_by, kind=kind,
+                               source="quo", external_id=_str(message.get("id")) or None)
+        return entry
+    return {"to": to, "externalId": _str(message.get("id"))}
+
+
 def _thread_ids(request_id: str) -> list[str]:
     """Message-IDs of every email in this lead's conversation, oldest first"""
     ids: list[str] = []
@@ -470,16 +499,9 @@ def send_first_contact(request: dict) -> Optional[dict]:
         if channel == "text":
             if quo_service.configured():
                 return _send_text(request, _first_text(request), "first_contact", "anchor")
-            # no Quo yet: the old Twilio confirmation, only with the form's opt-in
-            if request.get("smsOptIn") and (to := to_e164(request.get("phone"))):
-                from app.services.sms_service import SmsService
-
-                SmsService().send_templated_sms(to, "request-received", {"business_name": business_name()})
-                _, entry = log_message(channel="text", direction="outbound", request=request,
-                                       body=f"{business_name()}: Thanks for your request! We received it and will "
-                                            "follow up soon. Reply STOP to opt out.",
-                                       counterpart=to, sent_by="anchor", kind="first_contact", source="twilio")
-                return entry
+            # no Quo yet: hold. The Twilio number is for employees only
+            # (owner's rule, 2026-12-14); the owner still gets the new-lead alert.
+            logger.info("First text for %s held: waiting on Quo", request.get("id"))
             return None
         subject, body = _first_email(request)
         return _send_email(request, body, subject, "first_contact", "anchor")

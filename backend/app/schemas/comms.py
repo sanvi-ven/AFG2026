@@ -39,6 +39,10 @@ class SmsSendRequest(BaseModel):
     body: Optional[str] = Field(default=None, min_length=1, max_length=1600)
     template: Optional[SmsTemplateName] = None
     params: dict[str, str] = Field(default_factory=dict, max_length=10)
+    # who it's for: a client text goes from the Quo line (or is held until
+    # Quo is connected); only employee/owner texts use the Twilio number.
+    # Defaults to client so a forgotten label can never reach Twilio.
+    audience: Literal["client", "employee", "owner"] = "client"
 
     @model_validator(mode="after")
     def _require_exactly_one_content_source(self) -> "SmsSendRequest":
@@ -48,5 +52,8 @@ class SmsSendRequest(BaseModel):
 
 
 class SendResult(BaseModel):
-    """generic delivery confirmation"""
+    """generic delivery confirmation. held = deliberately not sent (a
+    client text while Quo isn't connected, or after they texted STOP)"""
     sent: bool
+    held: bool = False
+    reason: str = ""

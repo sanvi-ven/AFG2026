@@ -37,10 +37,30 @@ _TEMPLATES: dict[str, dict] = {
 }
 
 
-class SmsService:
-    """sends sms via Twilio"""
+# Who a Twilio text may go to. The Twilio number is reserved for employees
+# (and the owner's own alerts) from 2026-12-14, by the owner's rule: every
+# text to a client or lead goes from the Quo business line instead
+# (lead_comms_service.send_client_text), or is held until Quo is connected.
+TWILIO_AUDIENCES = {"employee", "owner"}
 
-    def send_sms(self, to: str, body: str) -> bool:
+# template -> who it goes to
+TEMPLATE_AUDIENCE = {
+    "request-received": "client",
+    "owner-new-lead": "owner",
+    "owner-new-applicant": "owner",
+}
+
+
+class ClientTextOnTwilio(RuntimeError):
+    """a client/lead text reached the Twilio sender; refused"""
+
+
+class SmsService:
+    """sends sms via Twilio, to employees and the owner only"""
+
+    def send_sms(self, to: str, body: str, *, audience: str) -> bool:
+        if audience not in TWILIO_AUDIENCES:
+            raise ClientTextOnTwilio("Texts to clients only go from the Quo line.")
         if not (settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_from_number):
             raise RuntimeError("Twilio settings are not configured")
 
@@ -65,4 +85,11 @@ class SmsService:
 
         safe_params = {key: str(params.get(key, "")) for key in spec["params"]}
         body = spec["body"].format(**safe_params)
-        return self.send_sms(to, body)
+        return self.send_sms(to, body, audience=TEMPLATE_AUDIENCE.get(template, "client"))
+
+    @staticmethod
+    def render(template: str, params: dict[str, str]) -> str:
+        spec = _TEMPLATES.get(template)
+        if spec is None:
+            raise ValueError(f"Unknown SMS template: {template}")
+        return spec["body"].format(**{key: str(params.get(key, "")) for key in spec["params"]})
