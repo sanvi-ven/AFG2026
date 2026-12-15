@@ -293,6 +293,7 @@ class EstimateClientApproval {
     required this.at,
     this.signed = false,
     this.agreedToPolicy = false,
+    this.signMethod = 'typed',
   });
 
   /// the typed name they signed with
@@ -302,6 +303,9 @@ class EstimateClientApproval {
   /// they also drew a signature
   final bool signed;
   final bool agreedToPolicy;
+
+  /// 'typed' (typed their name) or 'drawn' (drew a signature)
+  final String signMethod;
 
   static EstimateClientApproval? fromMapOrNull(dynamic map) {
     if (map is! Map) return null;
@@ -313,6 +317,7 @@ class EstimateClientApproval {
           : (at is String ? DateTime.tryParse(at) : null) ?? DateTime.now(),
       signed: map['signed'] == true,
       agreedToPolicy: map['agreedToPolicy'] == true,
+      signMethod: map['signMethod'] == 'drawn' ? 'drawn' : 'typed',
     );
   }
 
@@ -322,6 +327,7 @@ class EstimateClientApproval {
         'at': at,
         'signed': signed,
         'agreedToPolicy': agreedToPolicy,
+        'signMethod': signMethod,
       };
 }
 

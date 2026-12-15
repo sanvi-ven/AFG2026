@@ -1,8 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 import 'api_client.dart';
@@ -199,19 +196,5 @@ class EstimateLinkService {
   static Future<void> revoke(String estimateId) async {
     final client = await _client();
     await client.postJson('/api/v1/estimate-links/$estimateId/revoke', {});
-  }
-
-  /// the signed copy of an estimate approved online
-  static Future<Uint8List> signedPdf(String estimateId) async {
-    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
-    final response = await http.get(
-      Uri.parse(
-          '${AppConfig.apiBaseUrl}/api/v1/estimate-links/$estimateId/signed-pdf'),
-      headers: {if (token != null) 'Authorization': 'Bearer $token'},
-    );
-    if (response.statusCode != 200) {
-      throw Exception('Could not load the signed copy (${response.statusCode}).');
-    }
-    return response.bodyBytes;
   }
 }

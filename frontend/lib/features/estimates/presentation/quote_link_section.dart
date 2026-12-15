@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/services/estimate_link_service.dart';
-import '../../../core/services/pdf_download_service.dart';
+import '../../../core/services/estimate_pdf_service.dart';
 import '../../../models/estimate.dart';
 
 final _when = DateFormat('MMM d, h:mm a');
@@ -218,10 +218,10 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
     setState(() => _downloading = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final bytes = await EstimateLinkService.signedPdf(widget.estimate.id);
-      await downloadPdfBytes(
-          bytes: bytes,
-          fileName: '${widget.estimate.estimateNumber}-approved.pdf');
+      // the normal estimate PDF, which carries the signature and approval
+      // details for an estimate approved online
+      await EstimatePdfService.generateAndDownloadEstimatePdf(
+          estimate: widget.estimate);
     } catch (error) {
       messenger.showSnackBar(SnackBar(content: Text('$error')));
     } finally {
@@ -234,7 +234,7 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
     final approval = widget.estimate.clientApproval!;
     final details = [
       _when.format(approval.at),
-      if (approval.signed) 'signed',
+      approval.signMethod == 'drawn' ? 'drew their signature' : 'typed their name',
       if (approval.agreedToPolicy) 'agreed to the policy',
     ].join(' · ');
     return Container(
@@ -262,7 +262,7 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.draw_outlined, size: 18),
-                label: const Text('Download signed copy'),
+                label: const Text('Download signed PDF'),
               ),
             ),
         ],

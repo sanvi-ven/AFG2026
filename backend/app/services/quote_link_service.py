@@ -583,7 +583,7 @@ def public_view(token: str, preview: bool = False) -> dict:
     if state == "approved":
         approval = _repo(APPROVALS).get_by_id(_str(estimate.get("id"))) or {}
         summary = _summary(estimate)
-        return view | {"approval": {"name": _str(approval.get("typedName")), "at": _iso(approval.get("approvedAt")),
+        return view | {"approval": {"name": _str(approval.get("signerName") or approval.get("typedName")), "at": _iso(approval.get("approvedAt")),
                                     "lines": summary["lines"], "total": summary["total"],
                                     "subtotal": summary["subtotal"], "discountAmount": summary["discountAmount"],
                                     "discountLabel": summary["discountLabel"], "totalNote": summary["totalNote"],
@@ -696,12 +696,25 @@ def _commit_approval(link: dict, estimate: dict, estimate_changes: dict, approva
     return run(db.transaction())
 
 
+SIGN_METHODS = {"typed", "drawn"}
+
+
 def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed_to_policy: bool,
-            picks: Any, shown_total: Optional[float], ip: str = "", user_agent: str = "") -> dict:
+            picks: Any, shown_total: Optional[float], ip: str = "", user_agent: str = "",
+            sign_method: str = "typed") -> dict:
+    """the client signs one way: types their name (the page also sends that
+    name drawn in a handwriting font, as the signature image) or draws a
+    signature (their name is then the client's name on the quote)"""
     link, estimate = _require_active(token)
+    method = sign_method if sign_method in SIGN_METHODS else "typed"
     name = " ".join(_str(typed_name).split())
-    if len(name) < 2 or len(name) > 100:
+    if method == "typed" and (len(name) < 2 or len(name) > 100):
         raise QuoteLinkError("Type your full name to sign.")
+    if method == "drawn":
+        if not signature_png:
+            raise QuoteLinkError("Draw your signature to sign.")
+        if not (2 <= len(name) <= 100):
+            name = _contact(estimate)["name"]
     template = templates.get_template(estimate.get("type"))
     details = templates.details_of(estimate)
     policy = _policy(template)
@@ -724,13 +737,14 @@ def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed
     summary = _summary(priced)
     estimate_changes = {
         "status": "approved", "total": total, "updatedAt": now,
-        "clientApproval": {"method": "link", "name": name, "at": now, "signed": bool(signature),
+        "clientApproval": {"method": "link", "name": name, "at": now, "signed": True, "signMethod": method,
                            "agreedToPolicy": bool(policy and agreed_to_policy)},
         **({field: new_details} if field else {}),
     }
     approval = {
         "estimateId": link["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
-        "clientId": _str(estimate.get("clientId")), "typedName": name, "signaturePng": signature,
+        "clientId": _str(estimate.get("clientId")), "signerName": name, "signMethod": method,
+        "typedName": name if method == "typed" else "", "signaturePng": signature,
         "agreedToPolicy": bool(policy and agreed_to_policy),
         "policyId": policy["id"] if policy else None, "policyTitle": policy["title"] if policy else None,
         "policyUpdatedAt": policy["updatedAt"] if policy else None, "picks": selection,
@@ -758,7 +772,7 @@ def _confirm(link: dict, estimate: dict, contact: dict, approval: dict) -> None:
     channel = _str(link.get("sentVia")) or channels(estimate, contact)["default"] or ""
     try:
         if channel == "email" and contact["email"] and settings.resend_api_key:
-            pdf = build_pdf(estimate, approval)
+            pdf = build_pdf(estimate, approval, link)
             text = (f"Hi {first},\n\nThanks for approving your quote ({number}). Your signed copy is attached. "
                     f"We'll be in touch to get you on the schedule.\n\n{business}")
             _send_email(contact, estimate, f"Approved: your quote from {business} ({number})", text,
@@ -796,28 +810,151 @@ def request_changes(token: str, message: str, name: str = "") -> dict:
 
 # ---------- signed copy ----------
 
-def build_pdf(estimate: dict, approval: dict) -> bytes:
+def _pdf_date(value: Any) -> str:
+    dt = _local(_as_datetime(value))
+    return f"{dt:%b} {dt.day}, {dt.year}" if dt else ""
+
+
+def _item_rows(services: list) -> list[dict]:
+    """PdfLayoutHelpers.buildItemsTable rows, as EstimatePdfService builds them"""
+    rows = []
+    for item in services:
+        if not isinstance(item, dict):
+            continue
+        lines = [_str(item.get("name"))]
+        if _str(item.get("description")):
+            lines.append(_str(item.get("description")))
+        unit_price, quantity = item.get("unitPrice"), item.get("quantity")
+        if unit_price is not None and quantity is not None:
+            lines.append(f"{float(quantity)} {_str(item.get('unit')) or 'unit'} x {quote_pdf.money(float(unit_price))}")
+        rows.append({"text": "\n".join(lines), "amount": quote_pdf.money(float(item.get("price") or 0))})
+    return rows
+
+
+def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
+    """EstimateFallCleanupPdf.body's content"""
+    selection = details.get("selection") or {}
+    picked_extras = set(selection.get("extras") or [])
+
+    def price(value: Any, zero_included: bool = False) -> str:
+        if value is None:
+            return "Upon Request"
+        if zero_included and float(value) == 0:
+            return "Included"
+        return quote_pdf.money(float(value))
+
+    def card(title: str, catalog: dict, prices_key: str, picked: Any, zero_included: bool = False) -> dict:
+        prices = details.get(prices_key) or {}
+        return {"title": title, "hint": "Choose one", "options": [
+            {"name": templates.FALL_CLEANUP_NAMES[k], "description": templates.FALL_CLEANUP_DESCRIPTIONS[k],
+             "price": price(prices.get(k), zero_included), "selected": k == picked} for k in catalog]}
+
+    extra_prices = details.get("extraPrices") or {}
+    breakdown, upon_request = [], False
+    for category, catalog, prices_key, keys in (
+            ("Package", templates.FALL_CLEANUP_PACKAGES, "packagePrices", [selection.get("package")]),
+            ("Disposal", templates.FALL_CLEANUP_DISPOSALS, "disposalPrices", [selection.get("disposal")]),
+            ("Extra", templates.FALL_CLEANUP_EXTRAS, "extraPrices",
+             [k for k in templates.FALL_CLEANUP_EXTRAS if k in picked_extras])):
+        for key in keys:
+            if key not in catalog:
+                continue
+            value = (details.get(prices_key) or {}).get(key)
+            upon_request = upon_request or value is None
+            breakdown.append([f"{category}: {templates.FALL_CLEANUP_NAMES[key]}",
+                              price(value, category == "Disposal")])
+    services = [x for x in (estimate.get("services") or []) if isinstance(x, dict)]
+    if services:
+        breakdown.append(["Additional work", quote_pdf.money(sum(float(x.get("price") or 0) for x in services))])
+    summary = _summary(estimate)
+    if summary["discountAmount"]:
+        breakdown.append([summary["discountLabel"], f"-{quote_pdf.money(summary['discountAmount'])}"])
+    two_visit = selection.get("package") == "both"
+    return {
+        "cards": [card("Cleanup Package", templates.FALL_CLEANUP_PACKAGES, "packagePrices", selection.get("package")),
+                  card("Leaf Removal & Disposal", templates.FALL_CLEANUP_DISPOSALS, "disposalPrices",
+                       selection.get("disposal"), zero_included=True)],
+        "extras": [{"name": templates.FALL_CLEANUP_NAMES[k], "description": templates.FALL_CLEANUP_DESCRIPTIONS[k],
+                    "price": price(extra_prices.get(k)), "checked": k in picked_extras}
+                   for k in templates.FALL_CLEANUP_EXTRAS],
+        "breakdown": breakdown,
+        "totalText": f"Total: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
+        "visitText": f"Billed 50% after each visit ({quote_pdf.money(total / 2)} per visit)"
+        if two_visit and not upon_request else "",
+    }
+
+
+def approval_pdf_fields(approval: dict, estimate: dict, link: Optional[dict] = None) -> dict:
+    """the Client Approval section; the app's estimate_pdf_service.dart builds the same lines"""
+    at = _local(_as_datetime(approval.get("approvedAt")))
+    method = _str(approval.get("signMethod")) or ("drawn" if not approval.get("typedName") else "typed")
+    via = _str((link or {}).get("sentVia"))
+    business = _business()["name"]
+    record = (f"Approved electronically on {business}'s online quote page"
+              + (f", from a link sent by {via}" if via in {"text", "email"} else "") + ".")
+    if approval.get("ip"):
+        record += f" IP address {approval['ip']}."
+    record += " This section is the record of that approval."
+    policy = _str(approval.get("policyTitle"))
+    return {
+        "name": _str(approval.get("signerName") or approval.get("typedName")),
+        "date": f"{at:%B} {at.day}, {at.year}" if at else "",
+        "time": (f"{at:%I:%M %p}".lstrip("0") + f" {at:%Z}") if at else "",
+        "methodText": "Typed their name" if method == "typed" else "Drew their signature",
+        "policyText": f"{policy} (attached)" if policy and approval.get("agreedToPolicy") else "",
+        "recordText": record,
+        "signaturePng": approval.get("signaturePng"),
+    }
+
+
+def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> bytes:
+    """the normal estimate PDF (as the app's Download PDF makes it) with the
+    Client Approval section added"""
     owner = _owner()
     contact = _contact(estimate)
-    summary = _summary(estimate)
+    client = contact["client"] or {}
     template = templates.get_template(estimate.get("type"))
+    details = templates.details_of(estimate)
+    fall_cleanup = template.key == "fall_cleanup" and details is not None
+    summary = _summary(estimate)
+    total = float(approval.get("total", summary["total"]))
+
+    email = _real_email(client.get("email"))
+    if client:
+        bill_to = [_client_name(client)]
+        if fall_cleanup:
+            bill_to += [email] if email else []
+            bill_to += [f"Service address: {contact['address']}"] if contact["address"] else []
+        else:
+            phone = _str(client.get("phone_number") or client.get("phone"))
+            bill_to += [x for x in [contact["address"], phone, email] if x]
+    else:
+        bill_to = [contact["name"]] + ([contact["address"]] if contact["address"] else [])
+
+    created = _as_datetime(estimate.get("createdAt"))
     policy = None
     if approval.get("policyId"):
         doc = _repo("legal_documents").get_by_id(approval["policyId"]) or {}
         policy = {"title": approval.get("policyTitle") or _str(doc.get("title")), "content": _str(doc.get("content"))}
-    logo = _str(owner.get("logo_base64"))
+    deposit = estimate.get("depositPercent")
+    status = _str(estimate.get("status")) or "pending"
     return quote_pdf.build({
-        "business": _business(), "logoBase64": logo, "number": _str(estimate.get("estimateNumber")),
-        "client": {"name": contact["name"], "address": contact["address"]},
-        "lines": approval.get("lines") or summary["lines"], "subtotal": summary["subtotal"],
-        "discountLabel": summary["discountLabel"], "discountAmount": summary["discountAmount"],
-        "total": approval.get("total", summary["total"]), "uponRequest": summary["uponRequest"],
-        "totalNote": summary["totalNote"], "depositText": _deposit_text(estimate, summary["total"]),
+        "business": _business(), "logoBase64": _str(owner.get("logo_base64")),
+        "kind": "fall_cleanup" if fall_cleanup else "standard",
+        "title": "FALL CLEANUP ESTIMATE" if fall_cleanup else "ESTIMATE",
+        "stamp": "APPROVED" if status == "approved" else None,
+        "number": _str(estimate.get("estimateNumber")),
+        "issued": _pdf_date(created), "validUntil": _pdf_date(created + timedelta(days=30)) if created else "",
+        "status": status[:1].upper() + status[1:],
+        "billTo": bill_to,
+        "items": _item_rows(estimate.get("services") or []),
+        "subtotal": summary["subtotal"], "discountLabel": summary["discountLabel"],
+        "discountAmount": summary["discountAmount"], "total": total,
+        "depositText": (f"Deposit due to begin work ({float(deposit):.0f}%): {quote_pdf.money(total * float(deposit) / 100)}"
+                        if deposit else ""),
+        "fallCleanup": _fall_cleanup_pdf(estimate, details, total) if fall_cleanup else None,
         "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
-        "templateName": template.name,
-        "approval": {"name": approval.get("typedName"), "at": _local(_as_datetime(approval.get("approvedAt"))),
-                     "signaturePng": approval.get("signaturePng"),
-                     "agreedToPolicy": approval.get("agreedToPolicy"), "ip": approval.get("ip")},
+        "approval": approval_pdf_fields(approval, estimate, link),
         "policy": policy,
     })
 
@@ -838,7 +975,8 @@ def _signed_pdf(estimate: dict) -> tuple[bytes, str]:
     if not approval:
         raise QuoteLinkError("This estimate wasn't approved online.", 404)
     number = _str(estimate.get("estimateNumber")) or "quote"
-    return build_pdf(estimate, approval), f"{number}-approved.pdf"
+    link = _repo(LINKS).get_by_id(_str(estimate.get("id")))
+    return build_pdf(estimate, approval, link), f"{number}-approved.pdf"
 
 
 # ---------- nudge to schedule ----------

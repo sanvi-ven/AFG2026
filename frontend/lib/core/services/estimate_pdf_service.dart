@@ -1,7 +1,10 @@
 /// made with help of chatgpt 4.0, prompt: help me create a Flutter service that generates branded estimate PDFs using the pdf package
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -116,6 +119,10 @@ class EstimatePdfService {
             'attached. Check Owner Settings > Manage Legal Documents.');
       }
     }
+
+    final approval = estimate.clientApproval == null
+        ? null
+        : await _approvalFields(estimate, ownerSettings);
 
     final pdf = pw.Document();
     pdf.addPage(
@@ -232,6 +239,10 @@ class EstimatePdfService {
                     color: PdfLayoutHelpers.accentColor)),
             pw.Text(estimate.terms.trim()),
           ],
+          if (approval != null) ...[
+            pw.SizedBox(height: 18),
+            _approvalBlock(approval),
+          ],
         ],
       ),
     );
@@ -252,10 +263,200 @@ class EstimatePdfService {
     return pdf.save();
   }
 
+  /// the Client Approval section of an estimate the client approved through
+  /// their online quote link. The owner reads the full record (signature, IP)
+  /// from estimate_approvals; anyone else gets the summary on the estimate.
+  /// Mirrors approval_pdf_fields() in backend quote_link_service.py, so the
+  /// copy the client was sent and this download match.
+  static Future<_ApprovalFields> _approvalFields(
+      Estimate estimate, OwnerSettings ownerSettings) async {
+    final summary = estimate.clientApproval!;
+    Map<String, dynamic>? record;
+    String? sentVia;
+    try {
+      final firestore = FirebaseFirestore.instance;
+      record = (await firestore
+              .collection('estimate_approvals')
+              .doc(estimate.id)
+              .get())
+          .data();
+      sentVia = (await firestore
+              .collection('estimate_links')
+              .doc(estimate.id)
+              .get())
+          .data()?['sentVia'] as String?;
+    } catch (_) {
+      record = null; // not the owner: the summary is enough
+    }
+
+    final at = summary.at;
+    final method = (record?['signMethod'] as String?) ?? summary.signMethod;
+    final business = ownerSettings.companyName.trim().isEmpty
+        ? 'the business'
+        : ownerSettings.companyName.trim();
+    final ip = (record?['ip'] as String? ?? '').trim();
+    final policy = (record?['policyTitle'] as String? ?? '').trim();
+    final agreed = summary.agreedToPolicy;
+    var recordText = "Approved electronically on $business's online quote page"
+        '${sentVia == 'text' || sentVia == 'email' ? ', from a link sent by $sentVia' : ''}.';
+    if (ip.isNotEmpty) recordText += ' IP address $ip.';
+    recordText += ' This section is the record of that approval.';
+
+    Uint8List? signature;
+    final png = (record?['signaturePng'] as String? ?? '').trim();
+    if (png.isNotEmpty) {
+      try {
+        signature = base64Decode(png.split(',').last);
+      } catch (_) {}
+    }
+    return _ApprovalFields(
+      name: ((record?['signerName'] ?? record?['typedName']) as String?)
+                  ?.trim()
+                  .isNotEmpty ==
+              true
+          ? ((record?['signerName'] ?? record?['typedName']) as String).trim()
+          : summary.name,
+      date: DateFormat('MMMM d, yyyy').format(at),
+      time: '${DateFormat('h:mm a').format(at)} ${_zone(at)}',
+      method: method == 'drawn' ? 'Drew their signature' : 'Typed their name',
+      agreedTo: agreed
+          ? '${policy.isEmpty ? 'the policy' : policy} (attached)'
+          : '',
+      recordText: recordText,
+      signature: signature,
+    );
+  }
+
+  /// the business is on Eastern time; the browser's own zone name is long
+  /// ("Eastern Standard Time") on web
+  static String _zone(DateTime at) => switch (at.timeZoneOffset.inHours) {
+        -5 => 'EST',
+        -4 => 'EDT',
+        _ => at.timeZoneName,
+      };
+
+  static pw.Widget _approvalBlock(_ApprovalFields approval) {
+    const grey = PdfColors.grey700;
+    final rows = <List<String>>[
+      ['Signed by', approval.name],
+      ['Date', approval.date],
+      ['Time', approval.time],
+      ['Method', approval.method],
+      if (approval.agreedTo.isNotEmpty) ['Agreed to', approval.agreedTo],
+    ];
+    return pw.Container(
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text('Client Approval',
+              style: pw.TextStyle(
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfLayoutHelpers.accentColor)),
+          pw.SizedBox(height: 6),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.grey300, width: 0.8),
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.SizedBox(
+                      width: 220,
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Container(
+                            height: 62,
+                            alignment: pw.Alignment.bottomLeft,
+                            child: approval.signature != null
+                                ? pw.Image(pw.MemoryImage(approval.signature!),
+                                    fit: pw.BoxFit.contain)
+                                : pw.Text(approval.name,
+                                    style: pw.TextStyle(
+                                        fontSize: 22,
+                                        fontStyle: pw.FontStyle.italic)),
+                          ),
+                          pw.SizedBox(height: 2),
+                          pw.Container(height: 0.7, color: PdfColors.black),
+                          pw.SizedBox(height: 3),
+                          pw.Text('Client signature',
+                              style:
+                                  const pw.TextStyle(fontSize: 8, color: grey)),
+                        ],
+                      ),
+                    ),
+                    pw.SizedBox(width: 20),
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          for (final row in rows)
+                            pw.Padding(
+                              padding: const pw.EdgeInsets.only(bottom: 2),
+                              child: pw.Row(
+                                crossAxisAlignment:
+                                    pw.CrossAxisAlignment.start,
+                                children: [
+                                  pw.SizedBox(
+                                    width: 62,
+                                    child: pw.Text(row[0],
+                                        style: pw.TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: pw.FontWeight.bold,
+                                            color: grey)),
+                                  ),
+                                  pw.Expanded(
+                                      child: pw.Text(row[1],
+                                          style:
+                                              const pw.TextStyle(fontSize: 10))),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                pw.SizedBox(height: 8),
+                pw.Text(approval.recordText,
+                    style: const pw.TextStyle(fontSize: 8, color: grey)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// capitalize first letter of status string
   static String _capitalizeStatus(String status) {
     final s = status.trim();
     if (s.isEmpty) return 'Pending';
     return '${s[0].toUpperCase()}${s.substring(1)}';
   }
+}
+
+class _ApprovalFields {
+  const _ApprovalFields({
+    required this.name,
+    required this.date,
+    required this.time,
+    required this.method,
+    required this.agreedTo,
+    required this.recordText,
+    this.signature,
+  });
+
+  final String name;
+  final String date;
+  final String time;
+  final String method;
+  final String agreedTo;
+  final String recordText;
+  final Uint8List? signature;
 }

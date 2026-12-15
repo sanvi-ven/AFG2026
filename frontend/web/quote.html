@@ -18,6 +18,7 @@
 <script src="/quote-config.js"></script>
 <style>
   :root {
+    --script: "Snell Roundhand", "Apple Chancery", "Segoe Script", "Brush Script MT", "Dancing Script", cursive;
     --ink: #1f2933; --muted: #66707a; --line: #e3e7eb; --bg: #f6f7f5; --card: #fff;
     --accent: #2e7d32; --accent-dark: #1b5e20; --accent-soft: #e8f3e9; --warn: #b54708; --warn-soft: #fff4e5;
     --radius: 14px;
@@ -74,6 +75,14 @@
   .pad-wrap { position: relative; border: 1.5px dashed #b8c0c7; border-radius: 12px; background: #fff; }
   canvas#pad { display: block; width: 100%; height: 150px; touch-action: none; border-radius: 12px; }
   .pad-hint { position: absolute; inset: 0; display: grid; place-items: center; color: #9aa3ab; pointer-events: none; }
+  .seg { display: flex; gap: 6px; background: #eef1ee; border-radius: 12px; padding: 4px; margin: 12px 0 10px; }
+  .seg button { flex: 1; font: inherit; font-weight: 600; border: none; background: transparent; padding: 10px 8px;
+    border-radius: 9px; cursor: pointer; color: var(--muted); }
+  .seg button[aria-selected=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .script-preview { min-height: 64px; display: flex; align-items: flex-end; padding: 6px 4px 4px; margin-top: 8px;
+    border-bottom: 1.5px solid #1f2933; font-size: 2.1rem; line-height: 1.1; color: #1f2933; overflow: hidden;
+    white-space: nowrap; font-family: var(--script); }
+  .script-preview:empty::before { content: "Your signature"; color: #b8c0c7; }
   .pad-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   button.link { background: none; border: none; color: var(--accent-dark); font: inherit; font-weight: 600;
     padding: 6px 0; cursor: pointer; text-decoration: underline; }
@@ -256,12 +265,15 @@
         '<div class="policy" id="policy" hidden>' + policyHtml(d.policy.content) + "</div>" +
         '<label class="check"><input type="checkbox" id="agree"><span>I\'ve read and agree to the ' + esc(d.policy.title) + ".</span></label>";
     }
-    h += '<label class="field" for="name">Your full name</label><input type="text" id="name" autocomplete="name" maxlength="100" placeholder="Type your name to sign">' +
-      '<label class="field">Signature <span class="muted small" style="font-weight:400">(optional)</span></label>' +
-      '<div class="pad-wrap"><canvas id="pad" aria-label="Draw your signature"></canvas><div class="pad-hint" id="pad-hint">Sign here with your finger</div></div>' +
-      '<div class="pad-actions"><button type="button" class="link" id="pad-clear">Clear</button></div>' +
-      '<p class="muted small">By tapping Approve, you agree to this quote' + (d.policy ? " and the " + esc(d.policy.title) : "") +
-      ", and that typing your name counts as your signature.</p>" +
+    h += '<label class="field">Sign</label>' +
+      '<div class="seg" role="tablist" aria-label="How to sign">' +
+      '<button type="button" role="tab" id="mode-typed" aria-selected="true">Type my name</button>' +
+      '<button type="button" role="tab" id="mode-drawn" aria-selected="false">Draw it</button></div>' +
+      '<div id="panel-typed"><input type="text" id="name" autocomplete="name" maxlength="100" placeholder="Your full name" aria-label="Your full name">' +
+      '<div class="script-preview" id="script-preview" aria-hidden="true"></div></div>' +
+      '<div id="panel-drawn" hidden><div class="pad-wrap"><canvas id="pad" aria-label="Draw your signature"></canvas><div class="pad-hint" id="pad-hint">Sign here with your finger</div></div>' +
+      '<div class="pad-actions"><button type="button" class="link" id="pad-clear">Clear</button></div></div>' +
+      '<p class="muted small" id="fineprint"></p>' +
       '<button type="button" class="btn" id="approve">Approve</button><div class="err" id="approve-err" role="alert"></div>' +
       '<p style="margin-top:14px;text-align:center"><button type="button" class="link" id="changes-toggle">Need something changed? Ask for changes instead</button></p>' +
       '<div id="changes" hidden><label class="field" for="changes-text">What would you like changed?</label>' +
@@ -302,8 +314,13 @@
     document.getElementById("bar-amount").textContent = money(t.total);
     document.getElementById("bar-label").textContent = t.uponRequest ? "Total (+ priced on request)" : "Your total";
     var name = (document.getElementById("name").value || "").trim();
+    document.getElementById("script-preview").textContent = name;
+    var signed = signMode === "typed" ? name.length >= 2 : sigDrawn;
     var agree = !d.policy || document.getElementById("agree").checked;
-    document.getElementById("approve").disabled = busy || d.preview || miss.length > 0 || name.length < 2 || !agree;
+    document.getElementById("fineprint").textContent = "By tapping Approve, you agree to this quote" +
+      (d.policy ? " and the " + d.policy.title : "") + ", and that your " +
+      (signMode === "typed" ? "typed name" : "drawn signature") + " counts as your signature.";
+    document.getElementById("approve").disabled = busy || d.preview || miss.length > 0 || !signed || !agree;
   }
 
   function wire() {
@@ -335,13 +352,30 @@
     var agree = document.getElementById("agree");
     if (agree) agree.onchange = update;
     document.getElementById("name").oninput = update;
+    ["typed", "drawn"].forEach(function (m) {
+      document.getElementById("mode-" + m).onclick = function () { setMode(m); };
+    });
     document.getElementById("approve").onclick = approve;
     document.getElementById("changes-toggle").onclick = function () {
       var c = document.getElementById("changes"); c.hidden = !c.hidden;
       if (!c.hidden) document.getElementById("changes-text").focus();
     };
     document.getElementById("changes-send").onclick = sendChanges;
-    setupPad();
+    padReady = false; sigDrawn = false;
+    signMode = "typed";
+  }
+
+  // one way to sign: type your name, or draw it
+  var signMode = "typed", padReady = false;
+  function setMode(m) {
+    signMode = m;
+    ["typed", "drawn"].forEach(function (x) {
+      document.getElementById("mode-" + x).setAttribute("aria-selected", String(x === m));
+      document.getElementById("panel-" + x).hidden = x !== m;
+    });
+    if (m === "drawn" && !padReady) { setupPad(); padReady = true; }  // sized once it's visible
+    if (m === "typed") document.getElementById("name").focus();
+    update();
   }
 
   // ---------- signature pad ----------
@@ -363,13 +397,30 @@
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
       last = p; sigDrawn = true;
     };
-    pad.onpointerup = pad.onpointercancel = function () { drawing = false; };
+    pad.onpointerup = pad.onpointercancel = function () { drawing = false; update(); };
     document.getElementById("pad-clear").onclick = function () {
       ctx.clearRect(0, 0, pad.width, pad.height); sigDrawn = false;
       document.getElementById("pad-hint").hidden = false;
+      update();
     };
   }
+  // the typed name, written out in the same handwriting font the page shows
+  function typedSignaturePng(name) {
+    var w = 600, h = 180, out = document.createElement("canvas");
+    out.width = w; out.height = h;
+    var c = out.getContext("2d"), font = getComputedStyle(document.getElementById("script-preview")).fontFamily;
+    var size = 96;
+    c.font = size + "px " + font;
+    while (size > 28 && c.measureText(name).width > w - 40) { size -= 4; c.font = size + "px " + font; }
+    c.fillStyle = "#1f2933"; c.textBaseline = "alphabetic";
+    c.fillText(name, 20, h - 40);
+    return out.toDataURL("image/png");
+  }
   function signaturePng() {
+    if (signMode === "typed") {
+      var n = document.getElementById("name").value.trim();
+      return n ? typedSignaturePng(n) : null;
+    }
     if (!sigDrawn) return null;
     var w = 600, h = Math.round(600 * pad.height / pad.width);
     var out = document.createElement("canvas"); out.width = w; out.height = h;
@@ -393,7 +444,8 @@
     err.textContent = ""; busy = true; btn.disabled = true; btn.textContent = "Approving...";
     var t = totals();
     post("/approve", {
-      typed_name: document.getElementById("name").value.trim(),
+      sign_method: signMode,
+      typed_name: signMode === "typed" ? document.getElementById("name").value.trim() : "",
       signature_png: signaturePng(),
       agreed_to_policy: !data.policy || document.getElementById("agree").checked,
       picks: picks, shown_total: t.total
