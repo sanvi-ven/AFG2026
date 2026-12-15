@@ -21,6 +21,7 @@
     { "source": "/sms-consent", "destination": "/legal/sms-consent.html", "permanent": false }
   ],
   "rewrites": [
+    { "source": "/q/:token", "destination": "/quote.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

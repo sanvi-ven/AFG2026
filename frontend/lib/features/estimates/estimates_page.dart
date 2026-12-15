@@ -34,6 +34,7 @@ import '../../shared/widgets/list_search_field.dart';
 import '../../shared/widgets/sort_control.dart';
 import '../clients/presentation/quick_add_client_dialog.dart';
 import 'presentation/fall_cleanup_widgets.dart';
+import 'presentation/quote_link_section.dart';
 
 part 'direct_invoice_dialog.dart';
 
@@ -46,6 +47,7 @@ class EstimatesPage extends StatefulWidget {
     this.initialClientId,
     this.initialNotes,
     this.convertRequestId,
+    this.scheduleEstimateId,
     super.key,
   });
 
@@ -61,6 +63,11 @@ class EstimatesPage extends StatefulWidget {
   /// when set, the created estimate is linked back to this Request via
   /// RequestService.markConverted once submitted
   final String? convertRequestId;
+
+  /// open the scheduling flow for this estimate once it loads, if it's
+  /// approved and not scheduled yet (from a "client approved online"
+  /// notification)
+  final String? scheduleEstimateId;
 
   @override
   State<EstimatesPage> createState() => _EstimatesPageState();
@@ -112,6 +119,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   late final ListHighlightController _highlight =
       ListHighlightController(widget.highlightId);
   bool _appliedInitialClient = false;
+  bool _openedInitialSchedule = false;
 
   @override
   void initState() {
@@ -917,6 +925,30 @@ class _EstimatesPageState extends State<EstimatesPage> {
     }
   }
 
+  /// from a "client approved online" notification: start scheduling once
+  void _maybeOpenInitialSchedule(List<Estimate> estimates) {
+    final targetId = widget.scheduleEstimateId;
+    if (_openedInitialSchedule || targetId == null || widget.role != 'owner') {
+      return;
+    }
+    Estimate? target;
+    for (final estimate in estimates) {
+      if (estimate.id == targetId) target = estimate;
+    }
+    if (target == null) return;
+    _openedInitialSchedule = true;
+    final estimate = target;
+    if (!estimate.isApproved || estimate.isScheduled) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final message = ScaffoldMessenger.of(context);
+      message.showSnackBar(SnackBar(
+          content: Text(
+              'Pick a day for ${estimate.estimateNumber}, which the client approved online.')));
+      _scheduleWork(estimate);
+    });
+  }
+
   Future<void> _scheduleWork(Estimate estimate) async {
     final pickedDate = await showDatePicker(
       context: context,
@@ -1395,6 +1427,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 }
 
                 final allEstimates = snapshot.data ?? const <Estimate>[];
+                _maybeOpenInitialSchedule(allEstimates);
                 bool matches(Estimate e) => matchesListSearch(_listQuery, [
                       e.estimateNumber,
                       e.status,
@@ -2151,6 +2184,11 @@ class _EstimateCard extends StatelessWidget {
                   ),
                 ),
               ],
+              if (estimate.clientApproval != null) ...[
+                const SizedBox(height: 8),
+                ClientApprovalBanner(
+                    estimate: estimate, isOwner: role == 'owner'),
+              ],
               const SizedBox(height: 10),
               if (estimate.isFallCleanup)
                 FallCleanupSummary(
@@ -2337,6 +2375,12 @@ class _EstimateCard extends StatelessWidget {
                 ),
               ],
               if (role == 'owner') ...[
+                if ((estimate.isPending || estimate.isChangesRequested) &&
+                    !estimate.convertedToInvoice &&
+                    !estimate.isArchived) ...[
+                  const SizedBox(height: 12),
+                  QuoteLinkSection(estimate: estimate),
+                ],
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed:

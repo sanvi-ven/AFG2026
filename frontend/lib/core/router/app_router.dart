@@ -174,6 +174,7 @@ class AppRouter {
             initialClientId: args['initialClientId'] as String?,
             initialNotes: args['initialNotes'] as String?,
             convertRequestId: args['convertRequestId'] as String?,
+            scheduleEstimateId: args['scheduleEstimateId'] as String?,
           ),
           settings: settings,
         );

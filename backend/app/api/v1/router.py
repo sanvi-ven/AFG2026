@@ -9,6 +9,7 @@ from app.api.v1.routes import (
     lead_webhooks,
     password_reset,
     photos,
+    quote_links,
 )
 
 '''aggregates all v1 api route routers with prefixes and tags'''
@@ -21,3 +22,4 @@ api_router.include_router(photos.router, prefix="/photos", tags=["photos"])
 api_router.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(lead_webhooks.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(assistant_oauth.router, prefix="/assistant-oauth", tags=["assistant"])
+api_router.include_router(quote_links.router, tags=["quotes"])

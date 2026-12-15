@@ -344,6 +344,26 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Online quote links (backend quote_link_service.py, Admin SDK). The
+    // owner reads them for the estimate card, and the app may only turn an
+    // active link off when the estimate is edited (status -> 'outdated').
+    // The token is stored only as a hash; making, sending and approving
+    // all go through the backend.
+    match /estimate_links/{id} {
+      allow read: if isOwner();
+      allow update: if isOwner()
+        && resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'outdatedAt'])
+        && request.resource.data.status == 'outdated';
+      allow create, delete: if false;
+    }
+    // The client's signed approval (typed name, drawn signature, IP):
+    // owner-read only, written only by the backend.
+    match /estimate_approvals/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     match /lead_outbox/{id} {
       allow read: if isOwner();
       allow update: if isOwner() && resource.data.status == 'queued' &&

@@ -173,7 +173,8 @@ class EmailService:
         return self.send_email(to, subject, html_body)
 
     def send_client_email(self, to: str, subject: str, html_body: str, text_body: str = "",
-                          bcc: str = "", headers: Optional[dict[str, str]] = None) -> str:
+                          bcc: str = "", headers: Optional[dict[str, str]] = None,
+                          attachments: Optional[list[dict]] = None) -> str:
         """an email to a client or lead, From CLIENT_FROM_EMAIL with Reply-To
         set to it, so replies reach the real inbox. Returns Resend's id.
         Trusted server-side callers only: subject/body are not templated."""
@@ -189,6 +190,8 @@ class EmailService:
             params["bcc"] = [bcc]
         if headers:
             params["headers"] = headers
+        if attachments:  # [{"filename": ..., "content": base64 string}]
+            params["attachments"] = attachments
         try:
             result = resend.Emails.send(params)
         except Exception as exc:

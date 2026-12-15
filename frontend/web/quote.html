@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Your quote</title>
+<!--
+  The client's online quote page (/q/<token>, rewritten here by vercel.json).
+  Deliberately plain HTML/JS, not the Flutter app: it opens instantly from a
+  text on a phone. Data comes from the backend's /api/v1/quote/<token>
+  routes (backend/app/services/quote_link_service.py). The total is
+  computed here as the client taps (mirroring estimate_templates.py), and
+  the server recomputes and checks it on approval.
+  API base: quote-config.js (written by build.sh), else ?api=, else prod.
+-->
+<script src="/quote-config.js"></script>
+<style>
+  :root {
+    --ink: #1f2933; --muted: #66707a; --line: #e3e7eb; --bg: #f6f7f5; --card: #fff;
+    --accent: #2e7d32; --accent-dark: #1b5e20; --accent-soft: #e8f3e9; --warn: #b54708; --warn-soft: #fff4e5;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-text-size-adjust: 100%; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 16px 140px; }
+  h1 { font-size: 1.45rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.875rem; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .brand img { max-height: 48px; max-width: 120px; object-fit: contain; }
+  .brand .name { font-weight: 700; font-size: 1.05rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px; margin: 14px 0; }
+  .banner { border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  .banner.info { background: #eef4fb; color: #1e4e8c; }
+  .banner.ok { background: var(--accent-soft); color: var(--accent-dark); }
+  .option { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left;
+    background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    margin: 8px 0; cursor: pointer; font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
+  .option[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .option:focus-visible { outline: 3px solid #9ccc9f; outline-offset: 2px; }
+  .mark { flex: 0 0 22px; height: 22px; margin-top: 1px; border: 2px solid #aab2ba; display: grid;
+    place-items: center; background: #fff; }
+  .mark.one { border-radius: 50%; }
+  .mark.many { border-radius: 6px; }
+  .option[aria-checked="true"] .mark { border-color: var(--accent); background: var(--accent); }
+  .option[aria-checked="true"] .mark::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+  .option[aria-checked="true"] .mark.many::after { width: 10px; height: 6px; border-radius: 0; background: none;
+    border: solid #fff; border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg) translate(1px, -1px); }
+  .opt-body { flex: 1; min-width: 0; }
+  .opt-top { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
+  .price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .opt-desc { color: var(--muted); font-size: 0.9rem; margin-top: 3px; }
+  .opt-note { color: var(--accent-dark); font-size: 0.85rem; margin-top: 4px; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+  .row .price { font-weight: 500; }
+  .row.total { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; font-weight: 700; font-size: 1.1rem; }
+  .row.discount { color: var(--accent); }
+  .pre { white-space: pre-wrap; }
+  label.field { display: block; font-weight: 600; margin: 14px 0 6px; }
+  input[type=text], textarea { width: 100%; font: inherit; padding: 12px; border: 1.5px solid #c9d0d6;
+    border-radius: 10px; background: #fff; color: inherit; }
+  input[type=text]:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  textarea { min-height: 110px; resize: vertical; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; }
+  .check input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); flex: 0 0 auto; }
+  .pad-wrap { position: relative; border: 1.5px dashed #b8c0c7; border-radius: 12px; background: #fff; }
+  canvas#pad { display: block; width: 100%; height: 150px; touch-action: none; border-radius: 12px; }
+  .pad-hint { position: absolute; inset: 0; display: grid; place-items: center; color: #9aa3ab; pointer-events: none; }
+  .pad-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+  button.link { background: none; border: none; color: var(--accent-dark); font: inherit; font-weight: 600;
+    padding: 6px 0; cursor: pointer; text-decoration: underline; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+    font: inherit; font-weight: 700; padding: 14px 18px; border-radius: 12px; border: none; cursor: pointer;
+    background: var(--accent); color: #fff; text-decoration: none; }
+  .btn:disabled { background: #a9b5ab; cursor: not-allowed; }
+  .btn.secondary { background: #fff; color: var(--accent-dark); border: 1.5px solid var(--accent); }
+  .policy { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; background: #fbfcfb; font-size: 0.9rem; margin-top: 8px; }
+  .policy h3 { font-size: 0.95rem; margin: 12px 0 4px; }
+  .policy ul { margin: 4px 0; padding-left: 20px; }
+  .policy p { margin: 6px 0; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.97);
+    border-top: 1px solid var(--line); padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    backdrop-filter: blur(6px); }
+  .bar-in { max-width: 640px; margin: 0 auto; display: flex; align-items: center; gap: 14px; }
+  .bar-total { flex: 1; }
+  .bar-total .label { font-size: 0.8rem; color: var(--muted); }
+  .bar-total .amount { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .bar .btn { width: auto; padding: 12px 18px; }
+  .err { color: #b42318; font-weight: 600; margin-top: 10px; }
+  .center { text-align: center; padding-top: 40px; }
+  .big-check { width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: #fff;
+    display: grid; place-items: center; margin: 0 auto 14px; font-size: 34px; }
+  .skeleton { height: 18px; background: #e7eae7; border-radius: 6px; margin: 12px 0; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: 0.5; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite">
+  <div class="skeleton" style="width:55%"></div>
+  <div class="skeleton" style="width:80%"></div>
+  <div class="skeleton" style="width:70%"></div>
+</main>
+<div class="bar" id="bar" hidden>
+  <div class="bar-in">
+    <div class="bar-total"><div class="label" id="bar-label">Your total</div><div class="amount" id="bar-amount">$0.00</div></div>
+    <button class="btn" id="bar-go" type="button">Review &amp; approve</button>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var params = new URLSearchParams(location.search);
+  var API = (params.get("api") || window.ANCHOR_API_BASE || "https://anchor-backend-1001439279043.us-central1.run.app")
+    .replace(/\/+$/, "") + "/api/v1/quote/";
+  var token = (location.pathname.match(/\/q\/([A-Za-z0-9_-]{10,100})/) || [])[1] || params.get("t") || "";
+  var preview = params.get("preview") === "1";
+  var app = document.getElementById("app");
+  var bar = document.getElementById("bar");
+  var data = null, picks = {}, sigDrawn = false, busy = false;
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function money(n) {
+    if (n == null) return "Price on request";
+    var neg = n < 0; n = Math.abs(n);
+    return (neg ? "-" : "") + "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function cents(x) { return Math.floor(Math.abs(x * 100) + 0.5) * (x < 0 ? -1 : 1); }
+  function fmtDate(iso) {
+    if (!iso) return "";
+    return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  }
+  function contactLine(b) {
+    var bits = [];
+    if (b.phone) bits.push('call or text <a href="tel:' + esc(b.phone.replace(/[^0-9+]/g, "")) + '">' + esc(b.phone) + "</a>");
+    if (b.email) bits.push('email <a href="mailto:' + esc(b.email) + '">' + esc(b.email) + "</a>");
+    return bits.length ? "Questions? " + bits.join(" or ") + "." : "";
+  }
+  function brand(b) {
+    return '<div class="brand">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="">' : "") +
+      '<div><div class="name">' + esc(b.name) + "</div>" +
+      (b.phone ? '<div class="muted small">' + esc(b.phone) + "</div>" : "") + "</div></div>";
+  }
+  // legal_documents markup: # title, ## heading, - bullet, **bold**
+  function policyHtml(text) {
+    var out = [], list = false;
+    String(text).replace(/\r\n/g, "\n").split("\n").forEach(function (raw) {
+      var line = raw.trim();
+      var inline = function (s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>"); };
+      if (!line.startsWith("- ") && list) { out.push("</ul>"); list = false; }
+      if (!line || line.startsWith("# ")) return;
+      if (line.startsWith("## ")) out.push("<h3>" + inline(line.slice(3)) + "</h3>");
+      else if (line.startsWith("- ")) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + inline(line.slice(2)) + "</li>"); }
+      else out.push("<p>" + inline(line) + "</p>");
+    });
+    if (list) out.push("</ul>");
+    return out.join("");
+  }
+
+  // ---------- totals (mirror estimate_templates.py) ----------
+  function selectedOptions() {
+    var chosen = [];
+    (data.groups || []).forEach(function (g) {
+      var p = picks[g.key];
+      var keys = g.mode === "many" ? (p || []) : (p ? [p] : []);
+      g.options.forEach(function (o) { if (keys.indexOf(o.key) >= 0) chosen.push(o); });
+    });
+    return chosen;
+  }
+  function totals() {
+    var sub = 0, uponRequest = false;
+    selectedOptions().forEach(function (o) { if (o.price == null) uponRequest = true; else sub += o.price; });
+    (data.lines || []).forEach(function (l) { sub += Number(l.price) || 0; });
+    var off = 0, d = data.discount;
+    if (d && sub > 0 && d.value > 0) {
+      var raw = d.type === "percent" ? sub * d.value / 100 : d.value;
+      off = Math.min(cents(raw), cents(sub)) / 100;
+    }
+    return { subtotal: sub, discount: off, total: cents(sub - off) / 100, uponRequest: uponRequest };
+  }
+  function missing() {
+    return (data.groups || []).filter(function (g) { return g.required && !picks[g.key]; });
+  }
+
+  // ---------- render ----------
+  function renderMessage(d, title, body) {
+    bar.hidden = true;
+    app.innerHTML = brand(d.business || {}) + '<div class="card center" style="padding-top:24px"><h1>' + esc(title) +
+      "</h1><p class=\"muted\">" + body + "</p><p>" + contactLine(d.business || {}) + "</p></div>";
+  }
+
+  function render() {
+    var d = data;
+    if (d.state === "approved") return renderApproved();
+    if (d.state !== "active") {
+      var msg = esc(d.message || "This link isn't available.");
+      if (d.state === "expired" || d.state === "outdated") msg += " Ask " + esc(d.business.name) + " to send you a new one.";
+      return renderMessage(d, d.state === "invalid" ? "Link not found" : "This link isn't active", msg);
+    }
+    document.title = "Quote " + d.number + " from " + d.business.name;
+    var h = brand(d.business);
+    if (d.preview) h += '<div class="banner info"><strong>Preview.</strong> This is what your client sees. Approving and requesting changes are turned off here.</div>';
+    h += "<h1>Your quote from " + esc(d.business.name) + "</h1>";
+    h += '<p class="muted small">' + esc(d.number) + (d.revision > 1 ? " (revised)" : "") +
+      (d.date ? " &middot; " + esc(fmtDate(d.date)) : "") + (d.client.address ? " &middot; " + esc(d.client.address) : "") + "</p>";
+    h += "<p>Hi " + esc(d.client.firstName) + ", " + ((d.groups || []).length
+      ? "pick what you'd like below. Your total updates as you go, then sign at the bottom to approve."
+      : "here's your quote. Look it over, then sign at the bottom to approve.") + "</p>";
+    if (d.changeRequest && d.changeRequest.message) {
+      h += '<div class="banner warn"><strong>You asked for changes:</strong> ' + esc(d.changeRequest.message) +
+        "<br><span class=\"small\">" + esc(d.business.name) + " will send an updated quote. You can still approve this one as it is.</span></div>";
+    }
+    (d.groups || []).forEach(function (g) {
+      h += '<section class="card" aria-label="' + esc(g.title) + '"><h2>' + esc(g.title) + "</h2>";
+      g.options.forEach(function (o) {
+        h += '<button type="button" class="option" role="' + (g.mode === "many" ? "checkbox" : "radio") +
+          '" aria-checked="false" data-group="' + esc(g.key) + '" data-key="' + esc(o.key) + '">' +
+          '<span class="mark ' + (g.mode === "many" ? "many" : "one") + '"></span><span class="opt-body">' +
+          '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + money(o.price) + "</span></span>" +
+          (o.description ? '<span class="opt-desc" style="display:block">' + esc(o.description) + "</span>" : "") +
+          (o.note ? '<span class="opt-note" style="display:block">' + esc(o.note) + "</span>" : "") + "</span></button>";
+      });
+      h += "</section>";
+    });
+    if ((d.lines || []).length) {
+      h += '<section class="card"><h2>' + esc(d.linesTitle) + "</h2>";
+      d.lines.forEach(function (l) {
+        h += '<div class="row"><div><div>' + esc(l.name) + "</div>" +
+          (l.quantity != null ? '<div class="muted small">' + esc(l.quantity) + " " + esc(l.unit || "unit(s)") + " &times; " + money(l.unitPrice) + "</div>" : "") +
+          (l.description ? '<div class="muted small">' + esc(l.description) + "</div>" : "") +
+          '</div><div class="price">' + money(l.price) + "</div></div>";
+      });
+      h += "</section>";
+    }
+    h += '<section class="card" id="summary"></section>';
+    if (d.notes) h += '<section class="card"><h2>Notes</h2><p class="pre">' + esc(d.notes) + "</p></section>";
+    if (d.terms) h += '<section class="card"><h2>Terms</h2><p class="pre small">' + esc(d.terms) + "</p></section>";
+
+    h += '<section class="card" id="sign"><h2>Approve your quote</h2>';
+    if (d.policy) {
+      h += '<p class="small">Please read the ' + esc(d.policy.title) + ' before approving.</p>' +
+        '<button type="button" class="link" id="policy-toggle" aria-expanded="false">Read the ' + esc(d.policy.title) + "</button>" +
+        '<div class="policy" id="policy" hidden>' + policyHtml(d.policy.content) + "</div>" +
+        '<label class="check"><input type="checkbox" id="agree"><span>I\'ve read and agree to the ' + esc(d.policy.title) + ".</span></label>";
+    }
+    h += '<label class="field" for="name">Your full name</label><input type="text" id="name" autocomplete="name" maxlength="100" placeholder="Type your name to sign">' +
+      '<label class="field">Signature <span class="muted small" style="font-weight:400">(optional)</span></label>' +
+      '<div class="pad-wrap"><canvas id="pad" aria-label="Draw your signature"></canvas><div class="pad-hint" id="pad-hint">Sign here with your finger</div></div>' +
+      '<div class="pad-actions"><button type="button" class="link" id="pad-clear">Clear</button></div>' +
+      '<p class="muted small">By tapping Approve, you agree to this quote' + (d.policy ? " and the " + esc(d.policy.title) : "") +
+      ", and that typing your name counts as your signature.</p>" +
+      '<button type="button" class="btn" id="approve">Approve</button><div class="err" id="approve-err" role="alert"></div>' +
+      '<p style="margin-top:14px;text-align:center"><button type="button" class="link" id="changes-toggle">Need something changed? Ask for changes instead</button></p>' +
+      '<div id="changes" hidden><label class="field" for="changes-text">What would you like changed?</label>' +
+      '<textarea id="changes-text" maxlength="2000"></textarea><div style="height:10px"></div>' +
+      '<button type="button" class="btn secondary" id="changes-send">Send request</button><div class="err" id="changes-err" role="alert"></div></div>' +
+      "</section>";
+    h += '<p class="muted small center" style="padding-top:8px">' + contactLine(d.business) +
+      (d.expiresAt ? "<br>This link works until " + esc(fmtDate(d.expiresAt)) + "." : "") + "</p>";
+    app.innerHTML = h;
+    bar.hidden = false;
+    wire();
+    update();
+  }
+
+  function update() {
+    document.querySelectorAll(".option").forEach(function (el) {
+      var p = picks[el.dataset.group];
+      var on = Array.isArray(p) ? p.indexOf(el.dataset.key) >= 0 : p === el.dataset.key;
+      el.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    var t = totals(), d = data, s = "";
+    selectedOptions().forEach(function (o) { s += '<div class="row"><span>' + esc(o.name) + '</span><span class="price">' + money(o.price) + "</span></div>"; });
+    (d.lines || []).forEach(function (l) { s += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    if (t.discount > 0) {
+      s += '<div class="row"><span>Subtotal</span><span class="price">' + money(t.subtotal) + "</span></div>" +
+        '<div class="row discount"><span>' + esc(d.discount.label) + '</span><span class="price">' + money(-t.discount) + "</span></div>";
+    } else if (d.discount && t.subtotal <= 0) {
+      s += '<div class="row discount"><span>' + esc(d.discount.label) + "</span><span>" +
+        (d.discount.type === "percent" ? esc(d.discount.value) + "% off" : money(d.discount.value) + " off") + "</span></div>";
+    }
+    s += '<div class="row total"><span>Total</span><span class="price">' + money(t.total) + "</span></div>";
+    if (t.uponRequest) s += '<p class="muted small">Plus the items priced on request, which ' + esc(d.business.name) + " will confirm with you.</p>";
+    if (picks.package === "both") s += '<p class="muted small">Billed 50% after each visit.</p>';
+    if (d.depositPercent) s += '<p class="muted small">A ' + esc(d.depositPercent) + "% deposit (" + money(cents(t.total * d.depositPercent / 100) / 100) + ") is due to begin work.</p>";
+    var miss = missing();
+    if (miss.length) s += '<p class="small" style="color:var(--warn)">Still to choose: ' + miss.map(function (g) { return esc(g.title.replace(/\?$/, "")); }).join(", ") + ".</p>";
+    document.getElementById("summary").innerHTML = "<h2>Summary</h2>" + (s || '<p class="muted">Nothing picked yet.</p>');
+    document.getElementById("bar-amount").textContent = money(t.total);
+    document.getElementById("bar-label").textContent = t.uponRequest ? "Total (+ priced on request)" : "Your total";
+    var name = (document.getElementById("name").value || "").trim();
+    var agree = !d.policy || document.getElementById("agree").checked;
+    document.getElementById("approve").disabled = busy || d.preview || miss.length > 0 || name.length < 2 || !agree;
+  }
+
+  function wire() {
+    document.querySelectorAll(".option").forEach(function (el) {
+      el.addEventListener("click", function () {
+        var g = el.dataset.group, k = el.dataset.key;
+        var group = data.groups.filter(function (x) { return x.key === g; })[0];
+        if (group.mode === "many") {
+          var arr = (picks[g] || []).slice(), i = arr.indexOf(k);
+          if (i >= 0) arr.splice(i, 1); else arr.push(k);
+          picks[g] = arr;
+        } else {
+          picks[g] = k;
+        }
+        update();
+      });
+    });
+    document.getElementById("bar-go").onclick = function () {
+      var miss = missing();
+      var target = miss.length ? document.querySelector('[data-group="' + miss[0].key + '"]') : document.getElementById("sign");
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    var toggle = document.getElementById("policy-toggle");
+    if (toggle) toggle.onclick = function () {
+      var p = document.getElementById("policy"); p.hidden = !p.hidden;
+      toggle.setAttribute("aria-expanded", String(!p.hidden));
+      toggle.textContent = (p.hidden ? "Read the " : "Hide the ") + data.policy.title;
+    };
+    var agree = document.getElementById("agree");
+    if (agree) agree.onchange = update;
+    document.getElementById("name").oninput = update;
+    document.getElementById("approve").onclick = approve;
+    document.getElementById("changes-toggle").onclick = function () {
+      var c = document.getElementById("changes"); c.hidden = !c.hidden;
+      if (!c.hidden) document.getElementById("changes-text").focus();
+    };
+    document.getElementById("changes-send").onclick = sendChanges;
+    setupPad();
+  }
+
+  // ---------- signature pad ----------
+  var pad, ctx, drawing = false, last = null;
+  function setupPad() {
+    pad = document.getElementById("pad");
+    var ratio = Math.max(window.devicePixelRatio || 1, 1);
+    pad.width = pad.offsetWidth * ratio; pad.height = pad.offsetHeight * ratio;
+    ctx = pad.getContext("2d");
+    ctx.scale(ratio, ratio);
+    ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#1f2933";
+    sigDrawn = false;
+    function pos(e) { var r = pad.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    pad.onpointerdown = function (e) { drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId);
+      document.getElementById("pad-hint").hidden = true; };
+    pad.onpointermove = function (e) {
+      if (!drawing) return;
+      var p = pos(e);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      last = p; sigDrawn = true;
+    };
+    pad.onpointerup = pad.onpointercancel = function () { drawing = false; };
+    document.getElementById("pad-clear").onclick = function () {
+      ctx.clearRect(0, 0, pad.width, pad.height); sigDrawn = false;
+      document.getElementById("pad-hint").hidden = false;
+    };
+  }
+  function signaturePng() {
+    if (!sigDrawn) return null;
+    var w = 600, h = Math.round(600 * pad.height / pad.width);
+    var out = document.createElement("canvas"); out.width = w; out.height = h;
+    out.getContext("2d").drawImage(pad, 0, 0, w, h);
+    return out.toDataURL("image/png");
+  }
+
+  // ---------- actions ----------
+  function post(path, body) {
+    return fetch(API + encodeURIComponent(token) + path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { var e = new Error(typeof j.detail === "string" ? j.detail : "Something went wrong. Please try again."); e.status = r.status; throw e; }
+        return j;
+      });
+    });
+  }
+  function approve() {
+    var btn = document.getElementById("approve"), err = document.getElementById("approve-err");
+    err.textContent = ""; busy = true; btn.disabled = true; btn.textContent = "Approving...";
+    var t = totals();
+    post("/approve", {
+      typed_name: document.getElementById("name").value.trim(),
+      signature_png: signaturePng(),
+      agreed_to_policy: !data.policy || document.getElementById("agree").checked,
+      picks: picks, shown_total: t.total
+    }).then(function () { return load(); }).catch(function (e) {
+      busy = false; btn.textContent = "Approve"; err.textContent = e.message; update();
+      if (e.status === 410) load();
+    });
+  }
+  function sendChanges() {
+    var text = document.getElementById("changes-text").value.trim(), err = document.getElementById("changes-err");
+    var btn = document.getElementById("changes-send");
+    err.textContent = "";
+    if (data.preview) { err.textContent = "This is a preview, so nothing was sent."; return; }
+    if (text.length < 3) { err.textContent = "Tell us what you'd like changed."; return; }
+    btn.disabled = true; btn.textContent = "Sending...";
+    post("/changes", { message: text, name: document.getElementById("name").value.trim() }).then(function () {
+      renderMessage(data, "Request sent", esc(data.business.name) + " got your note and will send you an updated quote.");
+    }).catch(function (e) { btn.disabled = false; btn.textContent = "Send request"; err.textContent = e.message; });
+  }
+
+  function renderApproved() {
+    var d = data, a = d.approval || {};
+    bar.hidden = true;
+    document.title = "Quote " + d.number + " approved";
+    var h = brand(d.business) + '<div class="card center" style="padding-top:24px"><div class="big-check">&#10003;</div>' +
+      "<h1>Approved</h1><p class=\"muted\">Thanks, " + esc(d.client.firstName) + "! " + esc(d.business.name) +
+      " will be in touch to get you on the schedule.</p></div>";
+    h += '<section class="card"><h2>' + esc(d.number) + "</h2>";
+    (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    if (a.discountAmount > 0) h += '<div class="row"><span>Subtotal</span><span class="price">' + money(a.subtotal) + "</span></div>" +
+      '<div class="row discount"><span>' + esc(a.discountLabel) + '</span><span class="price">' + money(-a.discountAmount) + "</span></div>";
+    h += '<div class="row total"><span>Total</span><span class="price">' + money(a.total) + "</span></div>";
+    if (a.totalNote) h += '<p class="muted small">' + esc(a.totalNote) + "</p>";
+    if (a.depositText) h += '<p class="muted small">' + esc(a.depositText) + "</p>";
+    h += '<p class="muted small">Signed by ' + esc(a.name) + (a.at ? " on " + esc(fmtDate(a.at)) : "") + ".</p>" +
+      '<a class="btn secondary" href="' + esc(API + encodeURIComponent(token) + "/pdf") + '">Download your signed copy (PDF)</a></section>' +
+      '<p class="muted small center">' + contactLine(d.business) + "</p>";
+    app.innerHTML = h;
+    window.scrollTo(0, 0);
+  }
+
+  function load() {
+    if (!token) { data = { business: {} }; return renderMessage(data, "Link not found", "This link isn't complete. Check the message you got and try again."); }
+    return fetch(API + encodeURIComponent(token) + (preview ? "?preview=true" : ""))
+      .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+      .then(function (d) {
+        data = d; busy = false;
+        if (d.state === "active") {
+          picks = {};
+          Object.keys(d.picks || {}).forEach(function (k) { picks[k] = d.picks[k]; });
+        }
+        render();
+      })
+      .catch(function () {
+        data = { business: {} };
+        renderMessage(data, "Couldn't load your quote", "Check your connection and try again in a moment.");
+      });
+  }
+  load();
+})();
+</script>
+</body>
+</html>

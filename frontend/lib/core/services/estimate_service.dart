@@ -7,6 +7,7 @@ import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import '../../models/invoice.dart';
 import 'invoice_service.dart';
+import 'estimate_link_service.dart';
 
 /// manages estimate data in firestore with real-time updates and status tracking
 class EstimateService {
@@ -264,6 +265,8 @@ class EstimateService {
       {'status': InvoiceStatus.draft, 'updatedAt': DateTime.now()},
       SetOptions(merge: true),
     );
+    // the client's quote link shows the old version: turn it off
+    await EstimateLinkService.markOutdated(estimateId);
   }
 
   /// archive an estimate to hide it from active lists
@@ -438,6 +441,8 @@ class EstimateService {
 
       /// update estimate status to pending, approved, rejected, etc
     );
+    // the client's quote link shows the old version: turn it off
+    await EstimateLinkService.markOutdated(estimate.id);
   }
 
   /// owner action: edit notes/terms without triggering a revision or
@@ -456,6 +461,8 @@ class EstimateService {
       },
       SetOptions(merge: true),
     );
+    // the client's quote link shows the old version: turn it off
+    await EstimateLinkService.markOutdated(estimateId);
   }
 
   /// owner action: edit a still-pending estimate's services/notes/terms/deposit
@@ -489,6 +496,8 @@ class EstimateService {
       },
       SetOptions(merge: true),
     );
+    // the client's quote link shows the old version: turn it off
+    await EstimateLinkService.markOutdated(estimateId);
   }
 
   /// owner action: approve a pending estimate on the client's behalf after

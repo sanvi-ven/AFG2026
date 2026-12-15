@@ -1,0 +1,840 @@
+"""Online quotes: a no-login link where a client picks their options, sees
+the total change as they go, signs, and approves (or asks for changes).
+
+One link per estimate, in `estimate_links/{estimateId}`:
+  tokenHash   SHA-256 of the random token in the URL (lookups are by hash)
+  url         the full link, so the owner can copy it again later
+  status      active | approved | revoked | outdated
+  expiresAt   30 days after it was made
+  fingerprint the estimate's priced content when the link was made
+plus view counts, when/how it was sent, and the approval/change times.
+
+A link stops working when the estimate is approved, revised or edited (the
+fingerprint no longer matches; the app also marks it `outdated` right away),
+turned off, or 30 days pass, whichever comes first. "New link" replaces the
+token, so an old link dies the moment a new one is made.
+
+The approval itself is `estimate_approvals/{estimateId}` (owner-only): the
+typed name, the drawn signature (PNG), the policy agreement, the picks and
+total, IP and browser. The estimate gets `status: approved`, the picks, and
+a small `clientApproval` summary for the card.
+
+The link goes out on the channel the conversation is on (text stays text,
+email stays email), from the Quo line or info@, and the approval confirmation
+follows the channel the link was sent on. The signed PDF is attached when
+that's email; on text, the confirmation links back to the quote page, which
+has the download.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import html
+import io
+import json
+import logging
+import secrets
+import uuid
+from datetime import datetime, timedelta
+from typing import Any, Optional
+
+from app.core.config import settings
+from app.repositories.firestore_repository import FirestoreRepository
+from app.services import estimate_templates as templates
+from app.services import lead_comms_service as comms
+from app.services import quo_service
+from app.services import quote_pdf
+from app.services.anchor_data_service import (
+    BUSINESS_TZ,
+    OWNER_RECIPIENT_ID,
+    AnchorDataError,
+    _as_datetime,
+    _client_address,
+    _client_name,
+    _clip,
+    _iso,
+    _now,
+    _str,
+)
+
+logger = logging.getLogger(__name__)
+
+LINKS = "estimate_links"
+APPROVALS = "estimate_approvals"
+LINKABLE = {"pending", "changes_requested"}
+NO_LOGIN_EMAIL_SUFFIX = "@no-login.internal"
+MAX_SIGNATURE_BYTES = 150_000
+SCHEDULE_REMINDER_AFTER = timedelta(hours=20)
+
+NOTIFY_VIEWED = "quoteViewed"
+NOTIFY_APPROVED = "quoteApproved"
+NOTIFY_CHANGES = "quoteChangesRequested"
+NOTIFY_SCHEDULE = "quoteScheduleReminder"
+
+_STATE_MESSAGES = {
+    "expired": "This quote link has expired.",
+    "outdated": "This quote has been updated since this link was sent.",
+    "closed": "This quote is no longer open.",
+    "invalid": "This link isn't valid.",
+}
+
+
+class QuoteLinkError(ValueError):
+    """caller-facing; `status` is the HTTP status the route should use"""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+# ---------- small helpers ----------
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _repo(name: str) -> FirestoreRepository:
+    return FirestoreRepository(name)
+
+
+def _ttl() -> timedelta:
+    return timedelta(days=max(1, settings.quote_link_ttl_days))
+
+
+def fingerprint(estimate: dict) -> str:
+    """everything a client agrees to except their own picks: a change to any
+    of it means the link they have shows something that no longer exists"""
+    details = templates.details_of(estimate)
+    if isinstance(details, dict):
+        details = {k: v for k, v in details.items() if k != "selection"}
+    content = {
+        "type": estimate.get("type") or "standard",
+        "clientId": estimate.get("clientId"),
+        "services": estimate.get("services") or [],
+        "details": details,
+        "discount": estimate.get("discount"),
+        "notes": _str(estimate.get("notes")),
+        "terms": _str(estimate.get("terms")),
+        "depositPercent": estimate.get("depositPercent"),
+        "revisionNumber": estimate.get("revisionNumber") or 1,
+    }
+    return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _owner() -> dict:
+    return _repo("owner_settings").get_by_id("default") or {}
+
+
+def _business() -> dict:
+    owner = _owner()
+    return {"name": _str(owner.get("company_name")) or "Your quote", "address": _str(owner.get("address")),
+            "phone": _str(owner.get("phone")), "email": _str(owner.get("email"))}
+
+
+def _logo(owner: Optional[dict] = None) -> str:
+    owner = owner if owner is not None else _owner()
+    url = _str(owner.get("logo_url"))
+    if url.startswith("https://"):
+        return url
+    raw = _str(owner.get("logo_base64"))
+    if raw and len(raw) < 700_000:
+        return raw if raw.startswith("data:") else f"data:image/png;base64,{raw}"
+    return ""
+
+
+def _real_email(value: Any) -> str:
+    email = comms.email_key(value)
+    return "" if not email or email.endswith(NO_LOGIN_EMAIL_SUFFIX) else email
+
+
+def _first_name(name: str) -> str:
+    parts = _str(name).split()
+    return parts[0].capitalize() if parts else "there"
+
+
+def _local(dt: Optional[datetime]) -> Optional[datetime]:
+    return dt.astimezone(BUSINESS_TZ) if dt else None
+
+
+def _notify(kind: str, title: str, body: str, estimate_id: str) -> None:
+    note_id = str(uuid.uuid4())
+    try:
+        _repo("notifications").create_with_id(note_id, {
+            "id": note_id, "recipientRole": "owner", "recipientId": OWNER_RECIPIENT_ID, "type": kind,
+            "title": _clip(title, 120), "body": _clip(body, 1000), "relatedId": estimate_id,
+            "createdAt": _now(), "isRead": False,
+        })
+    except Exception:
+        logger.exception("quote link notification failed")
+
+
+def _template_label(estimate: dict) -> str:
+    return "fall cleanup " if (estimate.get("type") or "") == "fall_cleanup" else ""
+
+
+# ---------- who the client is, and how to reach them ----------
+
+def _contact(estimate: dict) -> dict:
+    """the client's name and reachable phone/email, filling gaps from the
+    quote request this estimate answers"""
+    client = _repo("client_signups").get_by_id(_str(estimate.get("clientId"))) or {}
+    request = None
+    if _str(estimate.get("sourceRequestId")):
+        request = _repo("requests").get_by_id(_str(estimate.get("sourceRequestId")))
+        if request is not None:
+            request = request | {"id": _str(estimate.get("sourceRequestId"))}
+    name = _client_name(client) if client else _str((request or {}).get("name"))
+    phone = comms.to_e164(client.get("phone_number") or client.get("phone")) or \
+        comms.to_e164((request or {}).get("phone"))
+    email = _real_email(client.get("email")) or _real_email((request or {}).get("email"))
+    return {
+        "client": client, "request": request, "name": name or "there", "phone": phone, "email": email,
+        "address": _client_address(client) or _str((request or {}).get("address")),
+        "smsOptIn": bool(client.get("sms_opt_in", client.get("smsOptIn", False)))
+        or bool((request or {}).get("smsOptIn")),
+    }
+
+
+def _conversation(contact: dict, estimate: dict) -> list[dict]:
+    """every logged text/email with this client, oldest first"""
+    rows: dict[str, dict] = {}
+    request = contact.get("request")
+    if request:
+        for e in comms._logs_for(_str(request.get("id"))):
+            rows[_str(e.get("id"))] = e
+    client_id = _str(estimate.get("clientId"))
+    if client_id:
+        for e in _repo(comms.LOG).list("clientId", client_id):
+            rows[_str(e.get("id"))] = e
+    epoch = datetime.min.replace(tzinfo=BUSINESS_TZ)
+    return sorted(rows.values(), key=lambda e: _as_datetime(e.get("at")) or epoch)
+
+
+def _opted_out(logs: list[dict]) -> bool:
+    return comms._opted_out(logs)
+
+
+def channels(estimate: dict, contact: Optional[dict] = None) -> dict:
+    """what can be sent, and the default: the channel the conversation is
+    already on (text stays text, email stays email), else their preference"""
+    contact = contact or _contact(estimate)
+    logs = _conversation(contact, estimate)
+    text_reason = ""
+    if not contact["phone"]:
+        text_reason = "No mobile number on file."
+    elif _opted_out(logs):
+        text_reason = "They replied STOP to texts."
+    elif not quo_service.configured():
+        if not (settings.twilio_account_sid and settings.twilio_from_number):
+            text_reason = "Texting isn't set up yet."
+        elif not contact["smsOptIn"]:
+            text_reason = "Quo isn't connected yet, and they haven't opted in to automated texts."
+    email_reason = ""
+    if not contact["email"]:
+        email_reason = "No email address on file."
+    elif not settings.resend_api_key:
+        email_reason = "Email isn't set up yet."
+
+    last = next((e for e in reversed(logs) if e.get("channel") in {"text", "email"}), None)
+    if last:
+        preferred, why = last["channel"], f"your conversation with them is over {last['channel']}"
+    else:
+        pref = _str((contact.get("request") or {}).get("preferredContact"))
+        if pref == "email":
+            preferred, why = "email", "they prefer email"
+        elif pref in {"text", "call"}:
+            preferred, why = "text", "they prefer texts"
+        else:
+            preferred, why = ("text", "no conversation yet") if contact["phone"] else ("email", "no conversation yet")
+    available = {"text": not text_reason, "email": not email_reason}
+    default = preferred if available[preferred] else next((c for c in ("text", "email") if available[c]), None)
+    return {
+        "text": {"available": available["text"], "reason": text_reason, "to": contact["phone"] or ""},
+        "email": {"available": available["email"], "reason": email_reason, "to": contact["email"] or ""},
+        "default": default, "conversationChannel": preferred, "why": why,
+    }
+
+
+def _send_text(contact: dict, estimate: dict, body: str, kind: str = "message", sent_by: str = "anchor") -> str:
+    to = contact["phone"]
+    request = contact.get("request")
+    if quo_service.configured():
+        message = quo_service.send_text(to, body)
+        comms.log_message(channel="text", direction="outbound", body=body, request=request,
+                          client_id=_str(estimate.get("clientId")) or None, counterpart=to, sent_by=sent_by,
+                          kind=kind, source="quo", external_id=_str(message.get("id")) or None)
+        return "quo"
+    from app.services.sms_service import SmsService
+
+    full = f"{_business()['name']}: {body} Reply STOP to opt out."
+    SmsService().send_sms(to, full)
+    comms.log_message(channel="text", direction="outbound", body=full, request=request,
+                      client_id=_str(estimate.get("clientId")) or None, counterpart=to, sent_by=sent_by,
+                      kind=kind, source="twilio")
+    return "twilio"
+
+
+def _send_email(contact: dict, estimate: dict, subject: str, text: str, html_body: str,
+                attachments: Optional[list[dict]] = None, kind: str = "message", sent_by: str = "anchor") -> None:
+    """continues the client's email thread when there is one (same rules as
+    lead emails: In-Reply-To the latest, References the chain, "Re:" subject)"""
+    from email.utils import parseaddr
+
+    from app.services.email_service import EmailService
+
+    to = contact["email"]
+    request = contact.get("request")
+    entry_id = f"resend-{uuid.uuid4().hex}"
+    domain = (parseaddr(settings.client_from_email)[1] or "anchor.local").split("@")[-1]
+    message_id = f"<{entry_id}@{domain}>"
+    headers = {"X-Anchor-Log-Id": entry_id, "Message-ID": message_id}
+    chain = [_str(e.get("messageIdHeader")) for e in _conversation(contact, estimate)
+             if e.get("channel") == "email" and _str(e.get("messageIdHeader"))]
+    chain = list(dict.fromkeys(chain))
+    if chain:
+        headers["In-Reply-To"] = chain[-1]
+        headers["References"] = " ".join(chain[-20:])
+        last_subject = next((_str(e.get("subject")) for e in reversed(_conversation(contact, estimate))
+                             if e.get("channel") == "email" and _str(e.get("subject"))), "")
+        if last_subject:
+            subject = last_subject if last_subject.lower().startswith("re:") else f"Re: {last_subject}"
+    EmailService().send_client_email(to, subject, html_body, text, bcc=settings.lead_bcc_email, headers=headers,
+                                     attachments=attachments)
+    comms.log_message(channel="email", direction="outbound", body=text, request=request,
+                      client_id=_str(estimate.get("clientId")) or None, counterpart=to, sent_by=sent_by,
+                      kind=kind, source="resend", external_id=entry_id, subject=subject, message_id_header=message_id)
+
+
+def _email_html(text: str, button_label: str, url: str) -> str:
+    paragraphs = [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+    body = "".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
+    if not url:
+        return body
+    safe = html.escape(url, quote=True)
+    return (body + f'<p style="margin:24px 0"><a href="{safe}" style="background:#2e7d32;color:#ffffff;'
+            f'padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block">'
+            f'{html.escape(button_label)}</a></p><p style="color:#6c757d;font-size:13px">Or open: '
+            f'<a href="{safe}">{safe}</a></p>')
+
+
+# ---------- the link ----------
+
+def _estimate(estimate_id: str) -> dict:
+    estimate = _repo("estimates").get_by_id(estimate_id)
+    if estimate is None:
+        raise QuoteLinkError("Estimate not found.", 404)
+    return estimate | {"id": estimate_id}
+
+
+def _check_linkable(estimate: dict) -> None:
+    if estimate.get("archived"):
+        raise QuoteLinkError("This estimate is archived.")
+    if estimate.get("convertedToInvoice"):
+        raise QuoteLinkError("This estimate is already invoiced.")
+    if _str(estimate.get("status")) not in LINKABLE:
+        raise QuoteLinkError("Only a sent estimate that's waiting on the client can get a quote link.")
+
+
+def link_state(link: Optional[dict], estimate: Optional[dict], now: Optional[datetime] = None) -> str:
+    """active | approved | expired | outdated | closed | revoked | none"""
+    now = now or _now()
+    if link is None:
+        return "none"
+    status = _str(link.get("status"))
+    if status == "approved":
+        return "approved"
+    if status == "revoked":
+        return "revoked"
+    if estimate is None or estimate.get("archived") or estimate.get("convertedToInvoice") \
+            or _str(estimate.get("status")) not in LINKABLE:
+        return "closed"
+    expires = _as_datetime(link.get("expiresAt"))
+    if expires and now >= expires:
+        return "expired"
+    if status == "outdated" or link.get("fingerprint") != fingerprint(estimate):
+        return "outdated"
+    return "active"
+
+
+def create_link(estimate_id: str) -> dict:
+    """a fresh link; any older link for this estimate stops working"""
+    estimate = _estimate(estimate_id)
+    _check_linkable(estimate)
+    token = secrets.token_urlsafe(16)
+    now = _now()
+    url = f"{settings.frontend_base_url.rstrip('/')}/q/{token}"
+    link = {
+        "estimateId": estimate_id, "estimateNumber": _str(estimate.get("estimateNumber")),
+        "clientId": _str(estimate.get("clientId")), "tokenHash": _hash(token), "url": url, "status": "active",
+        "createdAt": now, "expiresAt": now + _ttl(), "fingerprint": fingerprint(estimate),
+        "views": 0, "firstViewedAt": None, "lastViewedAt": None,
+        "sentAt": None, "sentVia": None, "sentTo": None,
+        "approvedAt": None, "changesRequestedAt": None, "scheduleReminderAt": None,
+    }
+    _repo(LINKS).create_with_id(estimate_id, link)
+    return link_out(link | {"id": estimate_id}, estimate)
+
+
+def link_out(link: Optional[dict], estimate: Optional[dict]) -> dict:
+    state = link_state(link, estimate)
+    if link is None:
+        return {"state": state}
+    return {
+        "state": state, "url": _str(link.get("url")), "createdAt": _iso(link.get("createdAt")),
+        "expiresAt": _iso(link.get("expiresAt")), "views": int(link.get("views") or 0),
+        "lastViewedAt": _iso(link.get("lastViewedAt")), "sentAt": _iso(link.get("sentAt")),
+        "sentVia": link.get("sentVia"), "approvedAt": _iso(link.get("approvedAt")),
+    }
+
+
+def owner_status(estimate_id: str) -> dict:
+    """for the app's Send dialog: the link, how it can be sent, and the
+    suggested wording"""
+    estimate = _estimate(estimate_id)
+    link = _repo(LINKS).get_by_id(estimate_id)
+    contact = _contact(estimate)
+    business = _business()["name"]
+    picks = "Pick your options, see your total, and approve it here" \
+        if templates.get_template(estimate.get("type")).public_groups(templates.details_of(estimate)) \
+        else "You can review and approve it here"
+    return {
+        "link": link_out(link, estimate),
+        "channels": channels(estimate, contact),
+        "clientName": contact["name"],
+        "message": f"Hi {_first_name(contact['name'])}, here's your {_template_label(estimate)}quote from "
+                   f"{business}. {picks}: {{link}}",
+        "subject": f"Your quote from {business} ({_str(estimate.get('estimateNumber'))})",
+    }
+
+
+def send_link(estimate_id: str, channel: str, message: str, subject: str = "", new_link: bool = False) -> dict:
+    estimate = _estimate(estimate_id)
+    _check_linkable(estimate)
+    contact = _contact(estimate)
+    options = channels(estimate, contact)
+    if channel not in {"text", "email"}:
+        raise QuoteLinkError("Send by text or email.")
+    if not options[channel]["available"]:
+        raise QuoteLinkError(options[channel]["reason"] or f"Can't send by {channel}.")
+    link = _repo(LINKS).get_by_id(estimate_id)
+    if new_link or link_state(link, estimate) != "active":
+        create_link(estimate_id)
+        link = _repo(LINKS).get_by_id(estimate_id)
+    url = _str(link.get("url"))
+    message = _str(message) or owner_status(estimate_id)["message"]
+    if "{link}" not in message:
+        message = message.rstrip() + " {link}"
+    if len(message) > 1200:
+        raise QuoteLinkError("That message is too long.")
+    try:
+        if channel == "text":
+            via = _send_text(contact, estimate, message.replace("{link}", url), sent_by="owner")
+        else:
+            text = message.replace("{link}", url)
+            html_body = _email_html(message.replace("{link}", "").strip().rstrip(":").rstrip() + ".",
+                                    "View your quote", url)
+            subject = _str(subject) or owner_status(estimate_id)["subject"]
+            _send_email(contact, estimate, subject, text, html_body, sent_by="owner")
+            via = "email"
+    except (quo_service.QuoError, RuntimeError) as exc:
+        raise QuoteLinkError(f"Couldn't send: {exc}", 502) from exc
+    _repo(LINKS).update(estimate_id, {"sentAt": _now(), "sentVia": channel, "sentTo": options[channel]["to"],
+                                      "sentWith": via})
+    return {"sent": True, "channel": channel, "link": link_out(_repo(LINKS).get_by_id(estimate_id), estimate)}
+
+
+def revoke(estimate_id: str) -> dict:
+    link = _repo(LINKS).get_by_id(estimate_id)
+    if link is not None and _str(link.get("status")) != "approved":
+        _repo(LINKS).update(estimate_id, {"status": "revoked", "revokedAt": _now()})
+    return {"revoked": True}
+
+
+# ---------- the client's page ----------
+
+def _find(token: str) -> tuple[Optional[dict], Optional[dict]]:
+    if not token or len(token) > 100:
+        return None, None
+    link = _repo(LINKS).get_one_by_field("tokenHash", _hash(token))
+    if link is None:
+        return None, None
+    estimate_id = _str(link.get("estimateId"))
+    link = link | {"id": estimate_id}
+    estimate = _repo("estimates").get_by_id(estimate_id)
+    return link, (estimate | {"id": estimate_id}) if estimate else None
+
+
+def _policy(template) -> Optional[dict]:
+    if not template.policy_document_id:
+        return None
+    doc = _repo("legal_documents").get_by_id(template.policy_document_id)
+    if not doc or not _str(doc.get("content")):
+        return None
+    return {"id": template.policy_document_id, "title": _str(doc.get("title")) or "Policy",
+            "content": _str(doc.get("content")), "updatedAt": _iso(doc.get("updatedAt"))}
+
+
+def _line_out(s: dict) -> dict:
+    out = {"name": _str(s.get("name")), "description": _str(s.get("description")), "price": s.get("price")}
+    if s.get("quantity") is not None and s.get("unitPrice") is not None:
+        out |= {"quantity": s.get("quantity"), "unit": _str(s.get("unit")), "unitPrice": s.get("unitPrice")}
+    return out
+
+
+def _lines_with_descriptions(estimate: dict) -> list[dict]:
+    """billable lines (picked options + line items + discount), with each
+    option's client-facing description; Upon Request picks included with no
+    price, since the client still agreed to them"""
+    template = templates.get_template(estimate.get("type"))
+    details = templates.details_of(estimate)
+    lines: list[dict] = []
+    if details is not None:
+        picks = template.public_picks(details)
+        for group in template.public_groups(details):
+            chosen = picks.get(group["key"])
+            chosen = chosen if isinstance(chosen, list) else [chosen] if chosen else []
+            for option in group["options"]:
+                if option["key"] in chosen:
+                    lines.append({"name": option["name"], "description": option["description"],
+                                  "price": option["price"], "group": group["title"]})
+    lines += [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    return lines
+
+
+def _summary(estimate: dict) -> dict:
+    template = templates.get_template(estimate.get("type"))
+    details = templates.details_of(estimate)
+    services = [s for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    subtotal = template.subtotal(services, details)
+    discount = estimate.get("discount") or None
+    amount = templates.discount_amount(discount, subtotal)
+    lines = _lines_with_descriptions(estimate)
+    picks = template.public_picks(details) if details is not None else {}
+    return {
+        "lines": lines, "subtotal": round(subtotal, 2), "discountAmount": amount,
+        "discountLabel": templates.discount_label(discount) if discount else "",
+        "total": templates.estimate_total(estimate), "uponRequest": any(l.get("price") is None for l in lines),
+        "totalNote": "Billed 50% after each visit." if picks.get("package") == "both" else "",
+    }
+
+
+def _deposit_text(estimate: dict, total: float) -> str:
+    pct = estimate.get("depositPercent")
+    if not pct:
+        return ""
+    return f"A {pct:g}% deposit (${total * float(pct) / 100:,.2f}) is due to begin work."
+
+
+def public_view(token: str, preview: bool = False) -> dict:
+    link, estimate = _find(token)
+    state = link_state(link, estimate) if link else "invalid"
+    if state in {"revoked", "none"}:
+        state = "invalid"
+    business = _business()
+    base = {"state": state, "business": business | {"logo": _logo()}, "preview": bool(preview)}
+    if state == "invalid":
+        return base | {"message": _STATE_MESSAGES["invalid"]}
+    if state == "closed" and _str((estimate or {}).get("status")) == "approved":
+        return base | {"state": "closed", "message": "This quote has already been approved."}
+    if state in {"expired", "outdated", "closed"}:
+        return base | {"message": _STATE_MESSAGES[state], "number": _str((estimate or {}).get("estimateNumber"))}
+
+    contact = _contact(estimate)
+    template = templates.get_template(estimate.get("type"))
+    details = templates.details_of(estimate)
+    view = base | {
+        "number": _str(estimate.get("estimateNumber")),
+        "revision": int(estimate.get("revisionNumber") or 1),
+        "date": _iso(estimate.get("sentAt") or estimate.get("createdAt")),
+        "template": template.key, "templateName": template.name,
+        "client": {"name": contact["name"], "firstName": _first_name(contact["name"]), "address": contact["address"]},
+        "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
+        "depositPercent": estimate.get("depositPercent"), "expiresAt": _iso(link.get("expiresAt")),
+    }
+    if state == "approved":
+        approval = _repo(APPROVALS).get_by_id(_str(estimate.get("id"))) or {}
+        summary = _summary(estimate)
+        return view | {"approval": {"name": _str(approval.get("typedName")), "at": _iso(approval.get("approvedAt")),
+                                    "lines": summary["lines"], "total": summary["total"],
+                                    "subtotal": summary["subtotal"], "discountAmount": summary["discountAmount"],
+                                    "discountLabel": summary["discountLabel"], "totalNote": summary["totalNote"],
+                                    "depositText": _deposit_text(estimate, summary["total"])}}
+
+    discount = estimate.get("discount") or None
+    view |= {
+        "groups": template.public_groups(details),
+        "picks": template.public_picks(details) if details is not None else {},
+        "lines": [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)],
+        "linesTitle": "Additional work" if template.key == "fall_cleanup" else "Services",
+        "discount": {"type": discount.get("type"), "value": discount.get("value"),
+                     "label": templates.discount_label(discount)} if discount else None,
+        "policy": _policy(template),
+        "changeRequest": {"message": _str(estimate.get("changeRequestMessage")),
+                          "at": _iso(estimate.get("changeRequestedAt"))}
+        if _str(estimate.get("status")) == "changes_requested" else None,
+    }
+    if not preview:
+        _record_view(link, estimate, contact)
+    return view
+
+
+def _record_view(link: dict, estimate: dict, contact: dict) -> None:
+    try:
+        first = not link.get("firstViewedAt")
+        now = _now()
+        _repo(LINKS).update(link["id"], {"views": int(link.get("views") or 0) + 1, "lastViewedAt": now,
+                                         **({"firstViewedAt": now} if first else {})})
+        if first:
+            _notify(NOTIFY_VIEWED, f"{contact['name']} opened their quote",
+                    f"{_str(estimate.get('estimateNumber'))} was opened for the first time.", link["id"])
+    except Exception:
+        logger.exception("couldn't record a quote view")
+
+
+def _signature(png_b64: Optional[str]) -> Optional[str]:
+    if not png_b64:
+        return None
+    raw = png_b64.split(",", 1)[-1].strip()
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise QuoteLinkError("The signature didn't come through. Try signing again.")
+    if len(data) > MAX_SIGNATURE_BYTES:
+        raise QuoteLinkError("The signature is too large. Try signing again.")
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if img.format != "PNG" or img.width > 3000 or img.height > 2000:
+                raise QuoteLinkError("The signature didn't come through. Try signing again.")
+            img.verify()
+    except QuoteLinkError:
+        raise
+    except Exception:
+        raise QuoteLinkError("The signature didn't come through. Try signing again.")
+    return base64.b64encode(data).decode()
+
+
+def _require_active(token: str) -> tuple[dict, dict]:
+    link, estimate = _find(token)
+    state = link_state(link, estimate) if link else "invalid"
+    if state == "active":
+        return link, estimate
+    if state == "approved":
+        raise QuoteLinkError("This quote is already approved.", 409)
+    raise QuoteLinkError(_STATE_MESSAGES.get(state, _STATE_MESSAGES["invalid"]), 410)
+
+
+def _commit_approval(link: dict, estimate: dict, estimate_changes: dict, approval: dict) -> bool:
+    """writes the approval only if the link is still active and the estimate
+    still matches what the client saw (one transaction in production)"""
+    estimate_id = link["id"]
+    expected_fp = link.get("fingerprint")
+    token_hash = link.get("tokenHash")
+    links, estimates, approvals = _repo(LINKS), _repo("estimates"), _repo(APPROVALS)
+    link_changes = {"status": "approved", "approvedAt": approval["approvedAt"]}
+
+    def still_valid(cur_link: Optional[dict], cur_est: Optional[dict]) -> bool:
+        return bool(cur_link and cur_est and cur_link.get("tokenHash") == token_hash
+                    and _str(cur_link.get("status")) == "active"
+                    and _str(cur_est.get("status")) in LINKABLE and fingerprint(cur_est) == expected_fp)
+
+    if links.db is None:
+        if not still_valid(links.get_by_id(estimate_id), estimates.get_by_id(estimate_id)):
+            return False
+        estimates.update(estimate_id, estimate_changes)
+        approvals.create_with_id(estimate_id, approval)
+        links.update(estimate_id, link_changes)
+        return True
+
+    from google.cloud import firestore
+
+    db = links.db
+    link_ref = db.collection(LINKS).document(estimate_id)
+    est_ref = db.collection("estimates").document(estimate_id)
+    appr_ref = db.collection(APPROVALS).document(estimate_id)
+
+    @firestore.transactional
+    def run(tx) -> bool:
+        cur_link, cur_est = link_ref.get(transaction=tx), est_ref.get(transaction=tx)
+        if not still_valid(cur_link.to_dict() if cur_link.exists else None,
+                           cur_est.to_dict() if cur_est.exists else None):
+            return False
+        tx.set(est_ref, estimate_changes, merge=True)
+        tx.set(appr_ref, approval | {"id": estimate_id})
+        tx.update(link_ref, link_changes)
+        return True
+
+    return run(db.transaction())
+
+
+def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed_to_policy: bool,
+            picks: Any, shown_total: Optional[float], ip: str = "", user_agent: str = "") -> dict:
+    link, estimate = _require_active(token)
+    name = " ".join(_str(typed_name).split())
+    if len(name) < 2 or len(name) > 100:
+        raise QuoteLinkError("Type your full name to sign.")
+    template = templates.get_template(estimate.get("type"))
+    details = templates.details_of(estimate)
+    policy = _policy(template)
+    if policy and not agreed_to_policy:
+        raise QuoteLinkError(f"Please confirm you've read the {policy['title']}.")
+    try:
+        selection = template.selection_from_public(picks, details) if template.public_groups(details) else None
+    except templates.TemplateError as exc:
+        raise QuoteLinkError(str(exc)) from exc
+    signature = _signature(signature_png)
+
+    field = templates.details_field(template.key)
+    new_details = template.with_selection(details, selection) if field else None
+    priced = estimate | ({field: new_details} if field else {})
+    total = templates.estimate_total(priced)
+    if shown_total is not None and abs(float(shown_total) - total) > 0.005:
+        raise QuoteLinkError("The prices on this quote just changed. Reload the page to see the latest.", 409)
+
+    now = _now()
+    summary = _summary(priced)
+    estimate_changes = {
+        "status": "approved", "total": total, "updatedAt": now,
+        "clientApproval": {"method": "link", "name": name, "at": now, "signed": bool(signature),
+                           "agreedToPolicy": bool(policy and agreed_to_policy)},
+        **({field: new_details} if field else {}),
+    }
+    approval = {
+        "estimateId": link["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
+        "clientId": _str(estimate.get("clientId")), "typedName": name, "signaturePng": signature,
+        "agreedToPolicy": bool(policy and agreed_to_policy),
+        "policyId": policy["id"] if policy else None, "policyTitle": policy["title"] if policy else None,
+        "policyUpdatedAt": policy["updatedAt"] if policy else None, "picks": selection,
+        "lines": summary["lines"], "total": total, "fingerprint": link.get("fingerprint"),
+        "approvedAt": now, "ip": _clip(ip, 64), "userAgent": _clip(user_agent, 400),
+        "linkCreatedAt": link.get("createdAt"),
+    }
+    if not _commit_approval(link, estimate, estimate_changes, approval):
+        raise QuoteLinkError("This quote changed while you were looking at it. Reload the page.", 409)
+
+    contact = _contact(estimate)
+    number = _str(estimate.get("estimateNumber"))
+    extra = " (plus items priced on request)" if summary["uponRequest"] else ""
+    _notify(NOTIFY_APPROVED, f"{contact['name']} approved {number} - schedule it",
+            f"Approved online at ${total:,.2f}{extra}, signed by {name}. Tap to schedule the work.", link["id"])
+    _confirm(link, priced | estimate_changes, contact, approval)
+    return {"approved": True, "total": total}
+
+
+def _confirm(link: dict, estimate: dict, contact: dict, approval: dict) -> None:
+    """the client's copy, on the channel the link went out on"""
+    business = _business()["name"]
+    number = _str(estimate.get("estimateNumber"))
+    first = _first_name(contact["name"])
+    channel = _str(link.get("sentVia")) or channels(estimate, contact)["default"] or ""
+    try:
+        if channel == "email" and contact["email"] and settings.resend_api_key:
+            pdf = build_pdf(estimate, approval)
+            text = (f"Hi {first},\n\nThanks for approving your quote ({number}). Your signed copy is attached. "
+                    f"We'll be in touch to get you on the schedule.\n\n{business}")
+            _send_email(contact, estimate, f"Approved: your quote from {business} ({number})", text,
+                        _email_html(text, "", ""),
+                        attachments=[{"filename": f"{number or 'quote'}-approved.pdf",
+                                      "content": base64.b64encode(pdf).decode()}])
+        elif channel == "text" and contact["phone"] and channels(estimate, contact)["text"]["available"]:
+            _send_text(contact, estimate,
+                       f"Thanks {first}! Your quote {number} is approved. We'll be in touch to get you on the "
+                       f"schedule. Your signed copy: {_str(link.get('url'))}")
+    except Exception:
+        logger.exception("couldn't send the approval confirmation")
+        _notify(NOTIFY_APPROVED, f"Couldn't send {contact['name']} their signed copy",
+                f"{number} is approved, but the confirmation didn't go out. Download the signed copy from the "
+                f"estimate and send it yourself.", link["id"])
+
+
+def request_changes(token: str, message: str, name: str = "") -> dict:
+    link, estimate = _require_active(token)
+    message = _str(message)
+    if len(message) < 3:
+        raise QuoteLinkError("Tell us what you'd like changed.")
+    if len(message) > 2000:
+        raise QuoteLinkError("That message is too long.")
+    now = _now()
+    _repo("estimates").update(link["id"], {"status": "changes_requested", "changeRequestMessage": message,
+                                           "changeRequestedAt": now, "updatedAt": now})
+    _repo(LINKS).update(link["id"], {"changesRequestedAt": now})
+    contact = _contact(estimate)
+    who = " ".join(_str(name).split())[:100] or contact["name"]
+    _notify(NOTIFY_CHANGES, f"{who} asked for changes on {_str(estimate.get('estimateNumber'))}",
+            _clip(message, 600), link["id"])
+    return {"sent": True}
+
+
+# ---------- signed copy ----------
+
+def build_pdf(estimate: dict, approval: dict) -> bytes:
+    owner = _owner()
+    contact = _contact(estimate)
+    summary = _summary(estimate)
+    template = templates.get_template(estimate.get("type"))
+    policy = None
+    if approval.get("policyId"):
+        doc = _repo("legal_documents").get_by_id(approval["policyId"]) or {}
+        policy = {"title": approval.get("policyTitle") or _str(doc.get("title")), "content": _str(doc.get("content"))}
+    logo = _str(owner.get("logo_base64"))
+    return quote_pdf.build({
+        "business": _business(), "logoBase64": logo, "number": _str(estimate.get("estimateNumber")),
+        "client": {"name": contact["name"], "address": contact["address"]},
+        "lines": approval.get("lines") or summary["lines"], "subtotal": summary["subtotal"],
+        "discountLabel": summary["discountLabel"], "discountAmount": summary["discountAmount"],
+        "total": approval.get("total", summary["total"]), "uponRequest": summary["uponRequest"],
+        "totalNote": summary["totalNote"], "depositText": _deposit_text(estimate, summary["total"]),
+        "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
+        "templateName": template.name,
+        "approval": {"name": approval.get("typedName"), "at": _local(_as_datetime(approval.get("approvedAt"))),
+                     "signaturePng": approval.get("signaturePng"),
+                     "agreedToPolicy": approval.get("agreedToPolicy"), "ip": approval.get("ip")},
+        "policy": policy,
+    })
+
+
+def signed_pdf_for_token(token: str) -> tuple[bytes, str]:
+    link, estimate = _find(token)
+    if link is None or estimate is None or link_state(link, estimate) != "approved":
+        raise QuoteLinkError("There's no signed copy for this link.", 404)
+    return _signed_pdf(estimate)
+
+
+def signed_pdf_for_owner(estimate_id: str) -> tuple[bytes, str]:
+    return _signed_pdf(_estimate(estimate_id))
+
+
+def _signed_pdf(estimate: dict) -> tuple[bytes, str]:
+    approval = _repo(APPROVALS).get_by_id(_str(estimate.get("id")))
+    if not approval:
+        raise QuoteLinkError("This estimate wasn't approved online.", 404)
+    number = _str(estimate.get("estimateNumber")) or "quote"
+    return build_pdf(estimate, approval), f"{number}-approved.pdf"
+
+
+# ---------- nudge to schedule ----------
+
+def remind_unscheduled(now: Optional[datetime] = None) -> int:
+    """once, the day after an online approval that still isn't scheduled"""
+    now = now or _now()
+    sent = 0
+    for link in _repo(LINKS).list("status", "approved"):
+        if link.get("scheduleReminderAt"):
+            continue
+        approved_at = _as_datetime(link.get("approvedAt"))
+        if not approved_at or now - approved_at < SCHEDULE_REMINDER_AFTER:
+            continue
+        estimate_id = _str(link.get("estimateId"))
+        estimate = _repo("estimates").get_by_id(estimate_id) or {}
+        _repo(LINKS).update(estimate_id, {"scheduleReminderAt": now})
+        if estimate.get("isScheduled") or estimate.get("archived") or _str(estimate.get("status")) != "approved":
+            continue
+        contact = _contact(estimate | {"id": estimate_id})
+        _notify(NOTIFY_SCHEDULE, f"{_str(estimate.get('estimateNumber'))} isn't scheduled yet",
+                f"{contact['name']} approved it online {approved_at.astimezone(BUSINESS_TZ):%A}. "
+                f"Tap to schedule the work.", estimate_id)
+        sent += 1
+    return sent

@@ -97,6 +97,19 @@ class NotificationType {
   /// Claude's auto-reply flagged a lead for the owner (a price question, a
   /// complaint...), or couldn't answer (backend lead_autoreply_service.py)
   static const leadNeedsYou = 'leadNeedsYou';
+
+  /// online quotes (backend quote_link_service.py); relatedId is the
+  /// estimate id. Viewed fires on the client's first open only.
+  static const quoteViewed = 'quoteViewed';
+
+  /// the client approved online: tapping opens the estimate and starts
+  /// scheduling it
+  static const quoteApproved = 'quoteApproved';
+  static const quoteChangesRequested = 'quoteChangesRequested';
+
+  /// an online approval still isn't scheduled the next day; also opens
+  /// scheduling
+  static const quoteScheduleReminder = 'quoteScheduleReminder';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

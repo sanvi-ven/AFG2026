@@ -387,6 +387,12 @@ async def run_lead_outbox(request: Request) -> dict:
             result[label] = job()
         except Exception:
             logger.exception("lead auto-reply %s failed", label)
+    try:  # online quote approvals still not scheduled the next day
+        from app.services import quote_link_service
+
+        result["quoteScheduleReminders"] = quote_link_service.remind_unscheduled()
+    except Exception:
+        logger.exception("quote schedule reminders failed")
     return result
 
 

@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # mailbox too (mail sent through Resend never shows in its Sent folder).
     lead_bcc_email: str = ""
 
+    # Online quotes (services/quote_link_service.py): how long a quote link
+    # works before it expires, if it isn't approved or revised first
+    quote_link_ttl_days: int = 30
+
     # Quo (formerly OpenPhone): texts to leads go out from the business's Quo
     # number, and Quo's webhooks log every text and call. API key from Quo
     # Workspace Settings > API (Secret Manager: quo-api-key); phone number id

@@ -61,9 +61,29 @@ class NotificationsPage extends StatelessWidget {
       return;
     }
 
+    // an online quote was approved: open it on the estimate and go straight
+    // into scheduling it
+    if (notification.type == NotificationType.quoteApproved ||
+        notification.type == NotificationType.quoteScheduleReminder) {
+      Navigator.pushNamed(
+        context,
+        AppRouter.estimates,
+        arguments: {
+          'role': role,
+          'authToken': authToken,
+          'highlightId': relatedId,
+          'scheduleEstimateId': relatedId,
+        },
+      );
+      return;
+    }
+
     final route = switch (notification.type) {
       NotificationType.invoiceOverdue => AppRouter.invoices,
-      NotificationType.estimateDraft => AppRouter.estimates,
+      NotificationType.estimateDraft ||
+      NotificationType.quoteViewed ||
+      NotificationType.quoteChangesRequested =>
+        AppRouter.estimates,
       NotificationType.leadMessageQueued ||
       NotificationType.leadMessageProblem ||
       NotificationType.leadNeedsYou =>

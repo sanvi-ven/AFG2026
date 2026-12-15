@@ -12,6 +12,18 @@ To add a template (mulch, mowing, ...):
 A template with no options of its own (just line items) needs only a
 `StandardLikeTemplate(key=..., name=...)` entry here and the app entry.
 
+Online quotes (quote_link_service.py, the client's no-login quote page) are
+driven entirely by three methods every template has:
+  - public_groups(details): the choices the client makes on the page, each
+    {key, title, mode: one|many, required, options: [{key, name,
+    description, price, note}]} (an empty list = nothing to pick);
+  - selection_from_public(picks, details): the client's picks, validated,
+    in this template's own stored shape;
+  - policy_document_id: a legal_documents id the client must read and
+    agree to before approving, or None.
+A new template (mowing, with its own policy) only needs those, so its quote
+page works with no change to the page itself.
+
 Math mirrors the app exactly (EstimateService._totalFor,
 EstimateDiscount.amountFor, FallCleanupDetails.knownTotal), so a draft
 renders with the same total the app would compute.
@@ -96,6 +108,20 @@ class StandardLikeTemplate:
     def default_terms(self, company_name: str) -> str:
         return ""
 
+    policy_document_id: Optional[str] = None
+
+    def public_groups(self, details: Optional[dict]) -> list[dict]:
+        return []
+
+    def public_picks(self, details: Optional[dict]) -> dict:
+        return {}
+
+    def selection_from_public(self, picks: Any, details: Optional[dict]) -> Optional[dict]:
+        return None
+
+    def with_selection(self, details: Optional[dict], selection: Optional[dict]) -> Optional[dict]:
+        return details
+
 
 # Fall Cleanup's option list. MUST match frontend/lib/models/fall_cleanup.dart
 # (FallCleanupCatalog) — the keys are stored on estimates and the client's
@@ -112,12 +138,91 @@ FALL_CLEANUP_NAMES = {
     "hardscape_weed_removal": "Hardscape Weed Removal", "asap_service": "ASAP Service",
 }
 FALL_CLEANUP_POLICY_URL = "rplandscaping.org/fall2026policy"
+# the client-facing copy for each option (FallCleanupCatalog descriptions;
+# the same test checks these match the app)
+FALL_CLEANUP_DESCRIPTIONS = {
+    "essential": (
+        "A single pass with blowers across primary lawn areas and garden beds. "
+        "A small amount of stray leaf debris may remain in low-visibility beds "
+        "or sections of the lawn. Walkways, steps, and driveway will be cleared "
+        "of leaves as well."),
+    "premium": (
+        "A full-service cleanup. We rake and vacuum garden beds, clear all hard "
+        "surfaces and lawn areas, and perform a final detailed cleanup pass. "
+        "Includes a final lawn cut at the proper height to prevent winter mold "
+        "and encourage healthy spring growth, along with string trimming, edge "
+        "detailing, and blowing off all hardscapes."),
+    "both": (
+        "Designed for properties with late-dropping trees like oaks. The first "
+        "visit in late October provides essential maintenance to keep the "
+        "property tidy. The second visit in late autumn is a full premium "
+        "cleanup to prepare your lawn for winter."),
+    "woods_curb": "Included in base pricing (where allowed by local ordinance).",
+    "bag_leave": "Leaves are bagged and left at designated areas on your property.",
+    "haul_away": "We remove all leaf debris from the property.",
+    "gutter_cleaning": (
+        "Remove all leaves and debris from gutters to ensure proper drainage "
+        "throughout the winter."),
+    "aeration_overseeding": (
+        "Poke small holes in the lawn to loosen soil and plant new seed for a "
+        "healthy lawn in the spring."),
+    "hardscape_weed_removal": (
+        "Remove weeds and grass from cracks in hardscapes such as driveways, "
+        "patios, and walkways. After removal, torch the dirt to kill roots and "
+        "slow regrowth."),
+    "asap_service": (
+        "If booking late in the season, paying this additional fee will have "
+        "our team work overtime in order to fit in your cleanup as soon as "
+        "possible."),
+}
 
 
 class FallCleanupTemplate:
     key = "fall_cleanup"
     name = "Fall Cleanup"
     allows_deposit = False  # the app never takes a deposit on a fall cleanup
+    policy_document_id = "fall_cleanup_policy"
+
+    def public_groups(self, details: Optional[dict]) -> list[dict]:
+        details = details or {}
+
+        def options(catalog: dict, prices: Optional[dict]) -> list[dict]:
+            prices = prices or {}
+            return [{"key": k, "name": FALL_CLEANUP_NAMES[k], "description": FALL_CLEANUP_DESCRIPTIONS[k],
+                     "price": prices.get(k), "note": ("Billed 50% after each visit." if k == "both" else "")}
+                    for k in catalog]
+
+        return [
+            {"key": "package", "title": "Choose your cleanup", "mode": "one", "required": True,
+             "options": options(FALL_CLEANUP_PACKAGES, details.get("packagePrices"))},
+            {"key": "disposal", "title": "What should we do with the leaves?", "mode": "one", "required": True,
+             "options": options(FALL_CLEANUP_DISPOSALS, details.get("disposalPrices"))},
+            {"key": "extras", "title": "Add-ons (optional)", "mode": "many", "required": False,
+             "options": options(FALL_CLEANUP_EXTRAS, details.get("extraPrices"))},
+        ]
+
+    def public_picks(self, details: Optional[dict]) -> dict:
+        """the stored selection in the page's {group: key | [keys]} shape"""
+        selection = (details or {}).get("selection") or {}
+        return {"package": selection.get("package"), "disposal": selection.get("disposal"),
+                "extras": list(selection.get("extras") or [])}
+
+    def selection_from_public(self, picks: Any, details: Optional[dict]) -> dict:
+        if not isinstance(picks, dict):
+            raise TemplateError("Pick your options first.")
+        package, disposal = picks.get("package"), picks.get("disposal")
+        extras = picks.get("extras") or []
+        if package not in FALL_CLEANUP_PACKAGES:
+            raise TemplateError("Choose a cleanup package.")
+        if disposal not in FALL_CLEANUP_DISPOSALS:
+            raise TemplateError("Choose what we should do with the leaves.")
+        if not isinstance(extras, list) or any(e not in FALL_CLEANUP_EXTRAS for e in extras):
+            raise TemplateError("Unknown add-on.")
+        return {"package": package, "disposal": disposal,
+                "extras": [e for e in FALL_CLEANUP_EXTRAS if e in extras]}
+
+    def with_selection(self, details: Optional[dict], selection: Optional[dict]) -> dict:
+        return {**(details or {}), "selection": selection or {"package": None, "disposal": None, "extras": []}}
 
     def describe(self) -> dict:
         def opts(defaults: dict) -> list[dict]:
@@ -274,6 +379,24 @@ TEMPLATES: dict[str, Any] = {
     "standard": StandardLikeTemplate(key="standard", name="Standard"),
     "fall_cleanup": FallCleanupTemplate(),
 }
+
+
+def details_of(estimate: dict) -> Optional[dict]:
+    """the template-specific details stored on an estimate"""
+    return estimate.get("fallCleanup") if (estimate.get("type") or "standard") == "fall_cleanup" else None
+
+
+def details_field(template_key: str) -> Optional[str]:
+    return "fallCleanup" if template_key == "fall_cleanup" else None
+
+
+def estimate_total(estimate: dict, details: Optional[dict] = None) -> float:
+    """Estimate.total as the app derives it: subtotal minus the discount"""
+    template = get_template(estimate.get("type"))
+    details = details if details is not None else details_of(estimate)
+    services = [s for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    subtotal = template.subtotal(services, details)
+    return round_half_up_cents(subtotal - discount_amount(estimate.get("discount"), subtotal)) / 100
 
 
 def get_template(key: Optional[str]):

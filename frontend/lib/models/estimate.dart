@@ -40,6 +40,7 @@ class Estimate {
     this.sourceRequestId,
     this.sentAt,
     this.origin,
+    this.clientApproval,
   });
 
   final String id;
@@ -107,6 +108,11 @@ class Estimate {
   /// an invoice made directly (contract or other work that never had an
   /// estimate); null for normal estimates
   final String? origin;
+
+  /// set when the client approved through their online quote link (backend
+  /// quote_link_service.py); the full record, with the signature, is the
+  /// owner-only `estimate_approvals/{id}`
+  final EstimateClientApproval? clientApproval;
 
   bool get isDirectInvoice => origin == EstimateOrigin.directInvoice;
 
@@ -235,6 +241,7 @@ class Estimate {
       sourceRequestId: (map['sourceRequestId'] as String?)?.trim(),
       sentAt: readOptionalDate(map['sentAt']),
       origin: (map['origin'] as String?)?.trim(),
+      clientApproval: EstimateClientApproval.fromMapOrNull(map['clientApproval']),
     );
   }
 
@@ -274,8 +281,48 @@ class Estimate {
       'sourceRequestId': sourceRequestId,
       'sentAt': sentAt,
       'origin': origin,
+      'clientApproval': clientApproval?.toMap(),
     };
   }
+}
+
+/// the client approved online: who signed and when
+class EstimateClientApproval {
+  const EstimateClientApproval({
+    required this.name,
+    required this.at,
+    this.signed = false,
+    this.agreedToPolicy = false,
+  });
+
+  /// the typed name they signed with
+  final String name;
+  final DateTime at;
+
+  /// they also drew a signature
+  final bool signed;
+  final bool agreedToPolicy;
+
+  static EstimateClientApproval? fromMapOrNull(dynamic map) {
+    if (map is! Map) return null;
+    final at = map['at'];
+    return EstimateClientApproval(
+      name: (map['name'] as String? ?? '').trim(),
+      at: at is Timestamp
+          ? at.toDate()
+          : (at is String ? DateTime.tryParse(at) : null) ?? DateTime.now(),
+      signed: map['signed'] == true,
+      agreedToPolicy: map['agreedToPolicy'] == true,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'method': 'link',
+        'name': name,
+        'at': at,
+        'signed': signed,
+        'agreedToPolicy': agreedToPolicy,
+      };
 }
 
 /// a discount off an estimate's subtotal: either a flat dollar amount or a

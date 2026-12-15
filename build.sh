@@ -15,3 +15,6 @@ fi
 "$FLUTTER_BIN" config --enable-web
 "$FLUTTER_BIN" pub get
 "$FLUTTER_BIN" build web --release --dart-define=API_BASE_URL="${API_BASE_URL:-https://api.yourdomain.com}"
+
+# the online quote page (web/quote.html) reads the API base from this file
+printf 'window.ANCHOR_API_BASE = "%s";\n' "${API_BASE_URL:-}" > build/web/quote-config.js
