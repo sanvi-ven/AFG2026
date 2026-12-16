@@ -122,8 +122,11 @@ def test_mowing_math():
     assert [g["key"] for g in tpl.public_groups(details)] == ["frequency", "addOns", "interested"]
     free = t.mowing_visit_items(details, free_mow=True)
     assert free[0]["price"] == 0 and sum(i["price"] for i in free) == 10.0  # add-ons still charged
-    biweekly = t.mowing_visit_items(details, frequency_price_of="biweekly")
-    assert biweekly[0]["price"] == 55.0
+    assert t.mowing_visit_items(details, after_skip=True)[0]["price"] == 55.0  # weekly: biweekly rate
+    bi = dict(details, selection=dict(details["selection"], frequency="biweekly"))
+    assert t.mowing_visit_items(bi, after_skip=True)[0]["price"] == 82.5  # biweekly: 150%
+    only_weekly = dict(details, frequencyPrices={"weekly": 45, "biweekly": None})
+    assert t.mowing_visit_items(only_weekly, after_skip=True)[0]["price"] == 67.5
     for bad in [{}, {"frequency": "daily"}, {"frequency": "weekly", "addOns": ["nope"]},
                 {"frequency": "weekly", "interested": ["bagging"]}]:
         try:

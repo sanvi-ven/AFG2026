@@ -259,6 +259,20 @@ class _JobDetailPageState extends State<JobDetailPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(dateFormatter.format(job.scheduledDate), style: Theme.of(context).textTheme.titleMedium),
+                if (job.paymentHold) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                        'ON HOLD: 2 unpaid invoices. Don\'t mow until one is paid.',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 if (job.address.isNotEmpty) ...[
                   Row(children: [const Icon(Icons.location_on_outlined, size: 16), const SizedBox(width: 6), Expanded(child: Text(job.address))]),

@@ -28,6 +28,7 @@ class ScheduledWork {
     this.routeOrder,
     this.jobType,
     this.skipReason,
+    this.paymentHold = false,
   });
 
   final String id;
@@ -71,6 +72,11 @@ class ScheduledWork {
   final String? skipReason;
 
   bool get isMowing => jobType == 'mowing';
+
+  /// set by the backend (mowing_service.payment_holds): this client has 2
+  /// unpaid mowing invoices, so per the policy the crew doesn't mow until one
+  /// is paid. Lifts by itself once one is marked paid.
+  final bool paymentHold;
 
   /// check if this work is scheduled
   bool get isScheduled => status == ScheduledWorkStatus.scheduled;
@@ -129,6 +135,7 @@ class ScheduledWork {
       routeOrder: (map['routeOrder'] as num?)?.toInt(),
       jobType: (map['jobType'] as String?)?.trim(),
       skipReason: (map['skipReason'] as String?)?.trim(),
+      paymentHold: map['paymentHold'] as bool? ?? false,
     );
   }
 

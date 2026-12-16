@@ -13,8 +13,11 @@ contract priced per mow. The owner schedules it as a repeating series
     month's mows become one invoice once the month is over. Invoices go out
     by themselves unless `auto_send_invoices` is false on the client.
       * A mow right after a mow the client asked to skip (the skipped visit
-        is archived with `skipReason: 'client'`) is billed at the every-other-
-        week rate.
+        is archived with `skipReason: 'client'`) costs more: weekly → the
+        every-other-week rate, every other week → 150%. Max 3 client skips a
+        season (enforced by the app's Skip button). Weather skips: no change.
+  - Payment hold: a per-mow client with 2 unpaid mowing invoices gets no
+    more mows until one is paid (`payment_holds`, `paymentHold` on jobs).
       * The last mow of a full season is free. "Last" = no later visit in the
         series except skipped ones, and within 3 weeks of the season's end.
         When the contract ends early, the owner cancels the remaining visits
@@ -47,6 +50,9 @@ NOTIFY_INVOICE = "mowingInvoice"
 NOTIFY_INTEREST = "mowingInterest"
 NOTIFY_PROBLEM = "mowingProblem"          # relatedId = invoice id
 NOTIFY_SCHEDULE_HELD = "mowingScheduleHeld"  # relatedId = estimate id
+NOTIFY_PAYMENT_HOLD = "mowingPaymentHold"    # relatedId = the held job id
+MAX_UNPAID_MOWS = 2       # per-mow billing: no more mows while this many are unpaid
+HOLD_NOTICE_DAYS = 2      # tell the owner about a held mow this many days ahead
 INVOICE_TERMS = ("Payment is due within 7 days. Invoices unpaid after 7 days, without a payment arrangement "
                  "made ahead of time, incur a one-time 10% late fee.")
 
@@ -145,10 +151,8 @@ def visit_items(job: dict, estimate: dict, series: Optional[list[dict]] = None) 
     details = estimate.get("mowing") or {}
     series = series if series is not None else _series(job)
     free = is_final_mow(job, details, series)
-    selection = details.get("selection") or {}
-    rate = "biweekly" if (not free and selection.get("frequency") == "weekly"
-                          and _after_client_skip(job, series)) else None
-    return templates.mowing_visit_items(details, rate, free)
+    return templates.mowing_visit_items(details, after_skip=not free and _after_client_skip(job, series),
+                                        free_mow=free)
 
 
 # ---------- billing ----------
@@ -461,9 +465,62 @@ def interest_reminders(now: Optional[datetime] = None) -> int:
     return sent
 
 
+# ---------- payment hold ----------
+
+def _unpaid_mowing_invoices() -> dict[str, list[str]]:
+    """clientId -> numbers of their unpaid mowing invoices"""
+    unpaid: dict[str, list[str]] = {}
+    for inv in _repo("invoices").list("origin", "mowing"):
+        if inv.get("archived") or _str(inv.get("status")) == "paid" or float(inv.get("total") or 0) <= 0:
+            continue
+        unpaid.setdefault(_str(inv.get("clientId")), []).append(_str(inv.get("invoiceNumber")))
+    return unpaid
+
+
+def payment_holds(now: Optional[datetime] = None) -> dict:
+    """the policy's two-unpaid-mows rule: a per-mow client with
+    MAX_UNPAID_MOWS unpaid mowing invoices gets no more mows until one is
+    paid. Upcoming mowing jobs carry `paymentHold` (shown to the owner and
+    the crew, and the day-before reminder is skipped); the owner is told
+    once per held job when it's close. Monthly-billing clients are exempt."""
+    now = now or _now()
+    today = now.astimezone(BUSINESS_TZ).date()
+    unpaid = _unpaid_mowing_invoices()
+    clients: dict[str, dict] = {}
+    held = released = notified = 0
+    for job in _repo("scheduled_work").list("status", "scheduled"):
+        if job.get("archived") or _str(job.get("jobType")) != "mowing":
+            continue
+        day = _local_day(job.get("scheduledDate"))
+        if not day or day < today:
+            continue
+        client_id = _str(job.get("clientId"))
+        if client_id not in clients:
+            clients[client_id] = _client(client_id)
+        monthly = _str(clients[client_id].get("mowing_billing")) == "monthly"
+        numbers = [] if monthly else unpaid.get(client_id, [])
+        hold = len(numbers) >= MAX_UNPAID_MOWS
+        job_id = _str(job.get("id"))
+        if hold != bool(job.get("paymentHold")):
+            _repo("scheduled_work").update(job_id, {
+                "paymentHold": hold, "updatedAt": _now(),
+                **({} if hold else {"paymentHoldNotifiedAt": None})})
+            held, released = held + hold, released + (not hold)
+        if hold and not job.get("paymentHoldNotifiedAt") and (day - today).days <= HOLD_NOTICE_DAYS:
+            estimate = _repo("estimates").get_by_id(_str(job.get("estimateId"))) or {"clientId": client_id}
+            name = quotes._contact(estimate)["name"]
+            _notify(NOTIFY_PAYMENT_HOLD, f"Hold {name}'s mow on {day:%a, %b} {day.day}",
+                    f"{len(numbers)} mowing invoices are unpaid ({', '.join(sorted(numbers))}). Per the policy we "
+                    "don't mow again until one is paid. Mark one paid and the hold lifts by itself; otherwise "
+                    "reschedule or skip this mow.", job_id)
+            _repo("scheduled_work").update(job_id, {"paymentHoldNotifiedAt": _now()})
+            notified += 1
+    return {"held": held, "released": released, "notified": notified}
+
+
 def run_due(now: Optional[datetime] = None) -> dict:
     result: dict = {}
-    for label, job in (("billing", bill_due), ("interest", interest_reminders)):
+    for label, job in (("billing", bill_due), ("holds", payment_holds), ("interest", interest_reminders)):
         try:
             result[label] = job(now)
         except Exception:

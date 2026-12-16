@@ -119,6 +119,10 @@ class NotificationType {
   static const mowingProblem = 'mowingProblem';
   static const mowingScheduleHeld = 'mowingScheduleHeld';
   static const mowingInterest = 'mowingInterest';
+
+  /// a mow is held for 2 unpaid invoices; relatedId is the job id (opens
+  /// Appointments on it)
+  static const mowingPaymentHold = 'mowingPaymentHold';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

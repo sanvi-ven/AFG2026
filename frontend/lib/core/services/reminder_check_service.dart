@@ -91,6 +91,7 @@ class ReminderCheckService {
     for (final job in jobs) {
       if (job.reminderSentAt != null) continue;
       if (job.isArchived || !job.isScheduled) continue;
+      if (job.paymentHold) continue; // not coming until an invoice is paid
       if (job.scheduledDate.isBefore(now) || job.scheduledDate.isAfter(cutoff)) continue;
 
       final clients = await ClientProfileService.watchAllProfiles().first;

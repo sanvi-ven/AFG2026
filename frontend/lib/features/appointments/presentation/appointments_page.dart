@@ -708,7 +708,8 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
             child: const ListTile(
               title: Text('The client asked to skip'),
               subtitle: Text(
-                  'Not charged. Their next mow is billed at the every-other-week rate.'),
+                  'Not charged. Their next mow costs more (weekly: the every-other-week rate; '
+                  'every other week: 150%). Max 3 a season.'),
             ),
           ),
           SimpleDialogOption(
@@ -726,6 +727,16 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
       ),
     );
     if (reason == null || !mounted) return;
+    if (reason == 'client') {
+      final used = await MowingService.clientSkipsInSeries(widget.work);
+      if (!mounted) return;
+      if (used >= MowingService.maxClientSkips) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('This client already skipped ${MowingService.maxClientSkips} mows '
+                'this season (the policy\'s limit). Skip it for weather, or keep the mow.')));
+        return;
+      }
+    }
     try {
       await MowingService.skipMow(workId: widget.work.id, reason: reason);
       if (!mounted) return;
@@ -1043,6 +1054,13 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
                                     CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.check_circle_outline),
                         label: const Text('Mark Complete'),
+                      ),
+                    if (work.isScheduled && work.paymentHold && !work.isArchived)
+                      Chip(
+                        avatar: const Icon(Icons.pause_circle_outline, size: 18),
+                        label: const Text('On hold: 2 unpaid invoices'),
+                        backgroundColor:
+                            Theme.of(context).colorScheme.errorContainer,
                       ),
                     if (work.isScheduled && work.isMowing && !work.isArchived)
                       OutlinedButton.icon(

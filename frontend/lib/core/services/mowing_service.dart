@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../models/mowing.dart';
+import '../../models/scheduled_work.dart';
 import '../config/app_config.dart';
 import 'api_client.dart';
 
@@ -53,6 +54,20 @@ class MowingService {
       'skippedAt': DateTime.now(),
       'updatedAt': DateTime.now(),
     }, SetOptions(merge: true));
+  }
+
+  /// the policy's limit on skips the client asks for (weather skips don't count)
+  static const maxClientSkips = 3;
+
+  /// how many mows in this job's season the client already asked to skip
+  static Future<int> clientSkipsInSeries(ScheduledWork work) async {
+    final group = work.recurringGroupId;
+    if (group == null || group.isEmpty) return 0;
+    final snap = await _firestore
+        .collection('scheduled_work')
+        .where('recurringGroupId', isEqualTo: group)
+        .get();
+    return snap.docs.where((d) => d.data()['skipReason'] == 'client').length;
   }
 
   /// owner: per-client billing settings for mowing contracts.

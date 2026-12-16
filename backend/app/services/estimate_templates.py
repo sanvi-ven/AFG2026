@@ -613,29 +613,32 @@ def _line(name: str, price: float, description: str = "") -> dict:
             "unitPrice": None, "quantity": None, "unit": None}
 
 
-def mowing_visit_items(details: Optional[dict], frequency_price_of: Optional[str] = None,
+def mowing_visit_items(details: Optional[dict], after_skip: bool = False,
                        free_mow: bool = False) -> list[dict]:
     """the line items for one mow (Estimate.billableServices for a mowing
     estimate; also what each scheduled visit and its invoice carry).
-    frequency_price_of bills the mow at another frequency's rate (a weekly
-    client's mow after a skipped week is billed at the every-other-week
-    rate); free_mow makes the mow itself $0 (the free final mow)."""
+    after_skip: the mow right after a week the client asked to skip. A weekly
+    client pays the every-other-week rate (150% of weekly if every other week
+    wasn't priced); an every-other-week client pays 150% of their rate.
+    free_mow makes the mow itself $0 (the free final mow)."""
     details = details or {}
     selection = details.get("selection") or {}
     freq = selection.get("frequency")
     if freq not in MOWING_FREQUENCIES:
         return []
     prices = details.get("frequencyPrices") or {}
-    rate_key = frequency_price_of if prices.get(frequency_price_of) is not None else freq
-    price = float(prices.get(rate_key) or 0)
+    base = float(prices.get(freq) or 0)
     name = f"Lawn Mowing ({MOWING_NAMES[freq]})"
     if free_mow:
         items = [_line("Final Mow of the Season (free)", 0.0,
-                       f"Normally ${price:,.2f}. Thanks for staying with us all season.")]
-    elif rate_key != freq:
-        items = [_line(name, price, f"Billed at the {MOWING_NAMES[rate_key].lower()} rate after a skipped week.")]
+                       f"Normally ${base:,.2f}. Thanks for staying with us all season.")]
+    elif after_skip and freq == "weekly" and prices.get("biweekly") is not None:
+        items = [_line(name, float(prices["biweekly"]),
+                       "Billed at the every-other-week rate after a skipped week.")]
+    elif after_skip:
+        items = [_line(name, round_half_up_cents(base * 1.5) / 100, "Billed at 150% after a skipped week (longer grass).")]
     else:
-        items = [_line(name, price, "Mowing, trimming, edging and blowing off hard surfaces.")]
+        items = [_line(name, base, "Mowing, trimming, edging and blowing off hard surfaces.")]
     add_prices = details.get("addOnPrices") or {}
     for key in MOWING_ADD_ONS:
         if key in (selection.get("addOns") or []) and add_prices.get(key) is not None:
