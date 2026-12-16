@@ -287,11 +287,27 @@ def _notify_owner(doc: dict, client_name: str, created: bool) -> None:
     })
 
 
+def templates_details_field(key: str) -> Optional[str]:
+    from app.services.estimate_templates import details_field
+    return details_field(key)
+
+
+def _check_mowing(tpl: Any, rows: list, discount: Any) -> None:
+    """a mowing contract is priced per mow from its options only"""
+    if tpl.key != "mowing":
+        return
+    if rows:
+        raise AnchorDataError("A mowing estimate has no line items; it's priced per mow from its options.")
+    if discount:
+        raise AnchorDataError("A mowing estimate doesn't take a discount.")
+
+
 def create_estimate_draft(client_id: str, template: str = "standard", services: Any = None,
                           fall_cleanup: Any = None, discount: Any = None, notes: str = "",
                           terms: Optional[str] = None, deposit_percent: Any = None,
                           source_request_id: Optional[str] = None,
-                          external_id: Optional[str] = None, origin: Optional[str] = None) -> dict:
+                          external_id: Optional[str] = None, origin: Optional[str] = None,
+                          mowing: Any = None) -> dict:
     from app.api.v1.routes.integrations import _create_once
 
     if origin == DIRECT_INVOICE_ORIGIN:
@@ -301,13 +317,14 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
             raise AnchorDataError("An invoice doesn't take a deposit.")
     try:
         tpl = get_template(template)
-        details = tpl.build_details(fall_cleanup)
+        details = tpl.build_details(mowing if tpl.key == "mowing" else fall_cleanup)
     except TemplateError as exc:
         raise _err(exc) from exc
     client = _client_or_error(client_id)
     rows = _services_in(services)
     if tpl.key == "standard" and not rows:
         raise AnchorDataError("A standard estimate needs at least one line item.")
+    _check_mowing(tpl, rows, discount)
     disc = _discount_in(discount)
     deposit = _deposit_in(tpl, deposit_percent)
     total = _compute(tpl, rows, details, disc)
@@ -360,7 +377,8 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         "terms": _clip(terms if terms is not None else tpl.default_terms(_company_name())),
         "depositPercent": deposit,
         "type": tpl.key,
-        "fallCleanup": details,
+        "fallCleanup": details if tpl.key == "fall_cleanup" else None,
+        "mowing": details if tpl.key == "mowing" else None,
         "secondVisitInvoiceId": None,
         "discount": disc,
         "createdBy": CREATED_BY_ASSISTANT,
@@ -382,7 +400,7 @@ _UNSET: Any = object()
 def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: Any = _UNSET,
                           services: Any = _UNSET, fall_cleanup: Any = _UNSET, discount: Any = _UNSET,
                           notes: Any = _UNSET, terms: Any = _UNSET, deposit_percent: Any = _UNSET,
-                          source_request_id: Any = _UNSET) -> dict:
+                          source_request_id: Any = _UNSET, mowing: Any = _UNSET) -> dict:
     doc = _draft_or_error(estimate_id)
     changes: dict[str, Any] = {}
     if doc.get("origin") == DIRECT_INVOICE_ORIGIN:
@@ -399,18 +417,25 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
         old_type = _str(doc.get("type")) or "standard"
         tpl = get_template(template if template is not _UNSET else old_type)
         switching = tpl.key != old_type
-        if fall_cleanup is not _UNSET or switching:
-            details = tpl.build_details(None if fall_cleanup is _UNSET else fall_cleanup,
-                                        None if switching else doc.get("fallCleanup"))
+        given = mowing if tpl.key == "mowing" else fall_cleanup
+        field = templates_details_field(tpl.key)
+        if given is not _UNSET or switching:
+            details = tpl.build_details(None if given is _UNSET else given,
+                                        None if switching or not field else doc.get(field))
         else:
-            details = doc.get("fallCleanup")
+            details = doc.get(field) if field else None
     except TemplateError as exc:
         raise _err(exc) from exc
 
     rows = _services_in(services) if services is not _UNSET else (doc.get("services") or [])
     if tpl.key == "standard" and not rows:
         raise AnchorDataError("A standard estimate needs at least one line item.")
+    if tpl.key == "mowing" and services is _UNSET and switching:
+        rows = []
+    _check_mowing(tpl, rows, discount if discount is not _UNSET else (None if switching else doc.get("discount")))
     disc = _discount_in(discount) if discount is not _UNSET else doc.get("discount")
+    if tpl.key == "mowing":
+        disc = None
     if deposit_percent is not _UNSET:
         deposit = _deposit_in(tpl, deposit_percent)
     else:
@@ -434,7 +459,8 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
 
     changes.update({
         "type": tpl.key,
-        "fallCleanup": details,
+        "fallCleanup": details if tpl.key == "fall_cleanup" else None,
+        "mowing": details if tpl.key == "mowing" else None,
         "services": rows,
         "discount": disc,
         "depositPercent": deposit,

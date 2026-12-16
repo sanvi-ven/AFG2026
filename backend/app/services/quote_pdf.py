@@ -336,7 +336,8 @@ def _card_row(pdf: _Pdf, group: dict) -> None:
     pdf.set_y(y + head_h + body_h)
 
 
-def _extras_table(pdf: _Pdf, extras: list[dict]) -> None:
+def _extras_table(pdf: _Pdf, extras: list[dict], title: str = "Optional Extras", hint: str = "Add any",
+                  header: str = "Extra") -> None:
     amount_w = 85
     name_w = pdf.content_w - amount_w
     pad_x, pad_y = 8, 6
@@ -345,12 +346,12 @@ def _extras_table(pdf: _Pdf, extras: list[dict]) -> None:
     heights = [pdf.text_height(text_w, e["name"], 10, "B") + 2
                + pdf.text_height(text_w, e.get("description", ""), 9) + 2 * pad_y for e in extras]
     pdf.keep(_lh(12) + 6 + head_h + sum(heights))
-    _section_heading(pdf, "Optional Extras", "Add any")
+    _section_heading(pdf, title, hint)
     x0, y = pdf.l_margin, pdf.get_y()
     pdf.set_fill_color(*ACCENT)
     pdf.set_draw_color(*GREY300)
     pdf.rect(x0, y, pdf.content_w, head_h, style="DF")
-    pdf.text_at(x0 + pad_x, y + pad_y, name_w, "Extra", 11, "B", WHITE)
+    pdf.text_at(x0 + pad_x, y + pad_y, name_w, header, 11, "B", WHITE)
     pdf.text_at(x0 + name_w + pad_x, y + pad_y, amount_w - 2 * pad_x, "Amount", 11, "B", WHITE, "R")
     y += head_h
     for i, (extra, h) in enumerate(zip(extras, heights)):
@@ -375,7 +376,16 @@ def _fall_cleanup_body(pdf: _Pdf, doc: dict) -> None:
     for group in fc.get("cards") or []:
         _card_row(pdf, group)
         pdf.ln(16)
-    _extras_table(pdf, fc.get("extras") or [])
+    tables = fc.get("tables")
+    if tables is None:
+        tables = [{"rows": fc.get("extras") or []}]
+    for i, table in enumerate(tables):
+        if not table.get("rows"):
+            continue
+        if i:
+            pdf.ln(16)
+        _extras_table(pdf, table["rows"], table.get("title", "Optional Extras"), table.get("hint", "Add any"),
+                      table.get("header", "Extra"))
     if doc.get("items"):
         pdf.ln(16)
         pdf.keep(_lh(12) + 6 + 60)
@@ -526,7 +536,9 @@ def build(doc: dict) -> bytes:
     logoBase64, kind ('standard'|'fall_cleanup'), title, number, issued, validUntil, status,
     billTo[str], items[{text, amount}], subtotal, discountLabel, discountAmount, total,
     depositText, fallCleanup{cards[{title, hint, options[{name, description, price, selected}]}],
-    extras[{name, description, price, checked}], breakdown[[label, amount]], totalText, visitText},
+    extras[{name, description, price, checked}], breakdown[[label, amount]], totalText, visitText,
+    tables[{title, hint, header, rows[like extras]}] (optional; replaces extras)} (a mowing
+    estimate uses the same shape, kind 'mowing'),
     notes, terms, approval{name, date, time, methodText, policyText, recordText, signaturePng},
     policy{title, content} | None"""
     pdf = _Pdf(doc.get("business") or {}, doc.get("stamp"))
@@ -537,7 +549,7 @@ def build(doc: dict) -> bytes:
                                         doc.get("title") or "ESTIMATE", 22, "B", ACCENT) + 12)
     _info_row(pdf, doc)
     pdf.ln(18)
-    if doc.get("kind") == "fall_cleanup":
+    if doc.get("kind") in {"fall_cleanup", "mowing"}:
         _fall_cleanup_body(pdf, doc)
     else:
         _standard_body(pdf, doc)

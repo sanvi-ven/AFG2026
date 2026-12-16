@@ -11,7 +11,8 @@ this after the owner has made real edits they want to keep unless you mean
 to discard those edits.
 
 Run from backend/:
-    ../.venv/bin/python scripts/seed_legal_documents.py
+    ../.venv/bin/python scripts/seed_legal_documents.py              # all of them
+    ../.venv/bin/python scripts/seed_legal_documents.py mowing_policy  # just one (keeps the others' edits)
 """
 
 import sys
@@ -30,6 +31,7 @@ DOCUMENTS = [
     ("terms_of_service", "Terms of Service", "terms-of-service.txt"),
     ("employee_data_notice", "Employee Data Privacy Notice", "employee-data-notice.txt"),
     ("fall_cleanup_policy", "Fall Cleanup Policy", "fall-cleanup-policy.txt"),
+    ("mowing_policy", "Lawn Mowing Policy", "mowing-policy.txt"),
 ]
 
 
@@ -38,7 +40,13 @@ def main() -> None:
     db = get_firestore_client()
     collection = db.collection("legal_documents")
 
+    only = set(sys.argv[1:])
+    unknown = only - {d[0] for d in DOCUMENTS}
+    if unknown:
+        raise SystemExit(f"Unknown document id(s): {', '.join(sorted(unknown))}")
     for doc_id, title, filename in DOCUMENTS:
+        if only and doc_id not in only:
+            continue
         path = LEGAL_DIR / filename
         content = path.read_text(encoding="utf-8").strip()
         collection.document(doc_id).set(

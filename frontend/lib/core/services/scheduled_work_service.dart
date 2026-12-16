@@ -228,6 +228,7 @@ class ScheduledWorkService {
     String phoneNumber = '',
     String? recurringGroupId,
     List<ChecklistItem> checklistItems = const [],
+    String? jobType,
   }) async {
     final now = DateTime.now();
     final doc = _collection.doc();
@@ -248,6 +249,7 @@ class ScheduledWorkService {
       updatedAt: now,
       recurringGroupId: recurringGroupId,
       checklistItems: checklistItems,
+      jobType: jobType,
     );
 
     await doc.set(work.toMap());

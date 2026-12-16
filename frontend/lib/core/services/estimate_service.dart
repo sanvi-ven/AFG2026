@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
+import '../../models/mowing.dart';
 import '../../models/invoice.dart';
 import 'invoice_service.dart';
 import 'estimate_link_service.dart';
@@ -22,7 +23,10 @@ class EstimateService {
   /// standard: the sum of the line items; fall cleanup: selected options
   /// plus additional work rows. Either way, less any discount.
   static double _totalFor(List<InvoiceServiceItem> services,
-      FallCleanupDetails? fallCleanup, EstimateDiscount? discount) {
+      FallCleanupDetails? fallCleanup, EstimateDiscount? discount,
+      [MowingDetails? mowing]) {
+    // a mowing estimate's total is one mow: no line items, no discount
+    if (mowing != null) return mowing.perMow;
     final subtotal = fallCleanup != null
         ? fallCleanup.knownTotal(services)
         : services.fold<double>(
@@ -108,13 +112,15 @@ class EstimateService {
     double? depositPercent,
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
+    MowingDetails? mowing,
   }) async {
     final now = DateTime.now();
     await _collection.doc(draft.id).set(
       {
         'type': type,
         'services': services.map((item) => item.toMap()).toList(),
-        'total': _totalFor(services, fallCleanup, discount),
+        'total': _totalFor(services, fallCleanup, discount, mowing),
+        'mowing': mowing?.toMap(),
         'notes': notes.trim(),
         'terms': terms.trim(),
         'depositPercent': depositPercent,
@@ -315,9 +321,10 @@ class EstimateService {
     double? depositPercent,
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
+    MowingDetails? mowing,
   }) async {
     final now = DateTime.now();
-    final total = _totalFor(services, fallCleanup, discount);
+    final total = _totalFor(services, fallCleanup, discount, mowing);
     final doc = _collection.doc();
 
     final estimate = Estimate(
@@ -334,10 +341,13 @@ class EstimateService {
       notes: notes.trim(),
       terms: terms.trim(),
       depositPercent: depositPercent,
-      type: fallCleanup == null
-          ? EstimateType.standard
-          : EstimateType.fallCleanup,
+      type: mowing != null
+          ? EstimateType.mowing
+          : fallCleanup == null
+              ? EstimateType.standard
+              : EstimateType.fallCleanup,
       fallCleanup: fallCleanup,
+      mowing: mowing,
       discount: discount,
     );
 
@@ -404,10 +414,11 @@ class EstimateService {
     String? terms,
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
+    MowingDetails? mowing,
   }) async {
     final now = DateTime.now();
-    final total =
-        _totalFor(services, fallCleanup ?? estimate.fallCleanup, discount);
+    final total = _totalFor(services, fallCleanup ?? estimate.fallCleanup,
+        discount, mowing ?? estimate.mowing);
     final currentSnapshot = EstimateVersionSnapshot(
       version: estimate.revisionNumber,
       // a fall cleanup's options aren't in `services`, so snapshot the full
@@ -435,6 +446,7 @@ class EstimateService {
         'notes': (notes ?? estimate.notes).trim(),
         'terms': (terms ?? estimate.terms).trim(),
         if (fallCleanup != null) 'fallCleanup': fallCleanup.toMap(),
+        if (mowing != null) 'mowing': mowing.toMap(),
         'discount': discount?.toMap(),
       },
       SetOptions(merge: true),
@@ -479,8 +491,9 @@ class EstimateService {
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
     String? type,
+    MowingDetails? mowing,
   }) async {
-    final total = _totalFor(services, fallCleanup, discount);
+    final total = _totalFor(services, fallCleanup, discount, mowing);
     await _collection.doc(estimateId).set(
       {
         'services': services.map((item) => item.toMap()).toList(),
@@ -491,6 +504,7 @@ class EstimateService {
         // a template switch (drafts only) also clears the old template's fields
         if (type != null) 'type': type,
         if (type != null || fallCleanup != null) 'fallCleanup': fallCleanup?.toMap(),
+        if (type != null || mowing != null) 'mowing': mowing?.toMap(),
         'discount': discount?.toMap(),
         'updatedAt': DateTime.now(),
       },
@@ -507,12 +521,17 @@ class EstimateService {
     required String method,
     String note = '',
     FallCleanupSelection? fallCleanupSelection,
+    MowingDetails? mowing,
   }) async {
     await _collection.doc(estimateId).set(
       {
         'status': InvoiceStatus.approved,
         if (fallCleanupSelection != null)
           'fallCleanup': {'selection': fallCleanupSelection.toMap()},
+        if (mowing != null) ...{
+          'mowing': {'selection': mowing.selection.toMap()},
+          'total': mowing.perMow,
+        },
         'approvedByOwner': true,
         'ownerApprovalMethod': method,
         'ownerApprovalNote': note.trim(),
@@ -534,6 +553,20 @@ class EstimateService {
     await _collection.doc(estimateId).update({
       'status': InvoiceStatus.approved,
       'fallCleanup.selection': selection.toMap(),
+      'updatedAt': DateTime.now(),
+    });
+  }
+
+  /// client action: approve a mowing contract with their frequency, add-ons
+  /// and interests. Writes only `mowing.selection` (the rules reject any
+  /// other change to `mowing`); the total is derived from it on read.
+  static Future<void> approveMowing({
+    required String estimateId,
+    required MowingSelection selection,
+  }) async {
+    await _collection.doc(estimateId).update({
+      'status': InvoiceStatus.approved,
+      'mowing.selection': selection.toMap(),
       'updatedAt': DateTime.now(),
     });
   }

@@ -98,4 +98,8 @@ class LegalDocumentIds {
   /// Appended to every Fall Cleanup template estimate's PDF and linked from
   /// the estimate in-app; its current content is used, not a frozen copy.
   static const fallCleanupPolicy = 'fall_cleanup_policy';
+
+  /// the owner-editable lawn mowing policy, the same way: appended to every
+  /// Mowing template estimate's PDF and agreed to on the online quote page.
+  static const mowingPolicy = 'mowing_policy';
 }

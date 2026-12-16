@@ -410,6 +410,11 @@ def get_estimate(estimate_id: str) -> dict:
     if isinstance(fall_cleanup, dict):
         estimate["fallCleanup"] = {k: fall_cleanup.get(k) for k in
                                    ("packagePrices", "disposalPrices", "extraPrices", "selection")}
+    mowing = doc.get("mowing")
+    if isinstance(mowing, dict):
+        estimate["mowing"] = {k: mowing.get(k) for k in
+                              ("frequencyPrices", "addOnPrices", "seasonalPrices", "seasonStart", "seasonEnd",
+                               "selection")}
     estimate["internalNotes"] = _notes_for("estimate", estimate_id)
     return estimate
 

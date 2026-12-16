@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
+import '../../../core/services/mowing_service.dart';
 import '../../../models/client_profile.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'quick_add_client_dialog.dart';
@@ -345,6 +346,8 @@ class _EditClientDialogState extends State<_EditClientDialog> {
                 decoration: const InputDecoration(labelText: 'Email'),
                 keyboardType: TextInputType.emailAddress,
               ),
+              const SizedBox(height: 16),
+              _MowingBillingSettings(clientId: widget.profile.signupId),
               if (!widget.profile.hasPassword) ...[
                 const SizedBox(height: 20),
                 const Divider(),
@@ -398,6 +401,72 @@ class _EditClientDialogState extends State<_EditClientDialog> {
               : const Text('Save'),
         ),
       ],
+    );
+  }
+}
+
+/// mowing contract billing for one client, saved as soon as it's flipped
+class _MowingBillingSettings extends StatelessWidget {
+  const _MowingBillingSettings({required this.clientId});
+
+  final String clientId;
+
+  Future<void> _save(BuildContext context, {bool? monthly, bool? autoSend}) async {
+    try {
+      await MowingService.updateClientBilling(
+          clientId: clientId, monthly: monthly, autoSend: autoSend);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Failed to save: $error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<({bool monthly, bool autoSend})>(
+      stream: MowingService.watchClientBilling(clientId),
+      builder: (context, snapshot) {
+        final settings = snapshot.data;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            StreamBuilder<List<String>>(
+              stream: MowingService.watchClientInterests(clientId),
+              builder: (context, interests) {
+                final names = interests.data ?? const <String>[];
+                if (names.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('Interested in: ${names.join(', ')}',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                );
+              },
+            ),
+            Text('Invoices', style: Theme.of(context).textTheme.titleSmall),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: settings?.monthly ?? false,
+              onChanged: settings == null
+                  ? null
+                  : (value) => _save(context, monthly: value),
+              title: const Text('One invoice at the end of each month'),
+              subtitle: const Text(
+                  'Mowing: off = an invoice after every mow. On = all of a month\'s mows on one invoice, made on the 1st.'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: settings?.autoSend ?? true,
+              onChanged: settings == null
+                  ? null
+                  : (value) => _save(context, autoSend: value),
+              title: const Text('Send invoices automatically'),
+              subtitle: const Text(
+                  'Off = invoices are still made, but you send them yourself (you get a notification).'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

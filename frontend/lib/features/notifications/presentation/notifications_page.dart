@@ -79,7 +79,12 @@ class NotificationsPage extends StatelessWidget {
     }
 
     final route = switch (notification.type) {
-      NotificationType.invoiceOverdue => AppRouter.invoices,
+      NotificationType.invoiceOverdue ||
+      NotificationType.mowingInvoice ||
+      NotificationType.mowingProblem =>
+        AppRouter.invoices,
+      NotificationType.mowingInterest => AppRouter.clients,
+      NotificationType.mowingScheduleHeld ||
       NotificationType.estimateDraft ||
       NotificationType.quoteViewed ||
       NotificationType.quoteChangesRequested =>

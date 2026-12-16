@@ -6,6 +6,7 @@ import '../../../core/services/equipment_basket_service.dart';
 import '../../../core/services/equipment_reservation_service.dart';
 import '../../../core/services/job_completion_service.dart';
 import '../../../core/services/job_photo_upload_service.dart';
+import '../../../core/services/mowing_service.dart';
 import '../../../core/services/scheduled_work_service.dart';
 import '../../../core/state/employee_session.dart';
 import '../../../models/equipment_basket.dart';
@@ -101,6 +102,60 @@ class _JobDetailPageState extends State<JobDetailPage> {
     }
   }
 
+  /// after finishing: how many minutes to the next job? The next client on
+  /// this crew's route gets an "on the way" text with that ETA. Null = skip.
+  Future<int?> _askMinutesToNextJob() {
+    final controller = TextEditingController();
+    return showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Heading to the next job?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'About how many minutes until you get there? We\'ll let the next client know you\'re on the way.'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in const [5, 10, 15, 20, 30, 45])
+                  ActionChip(
+                    label: Text('$m min'),
+                    onPressed: () => Navigator.of(dialogContext).pop(m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Other (minutes)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('No more jobs / skip'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final m = int.tryParse(controller.text.trim());
+              if (m != null && m > 0 && m <= 240) Navigator.of(dialogContext).pop(m);
+            },
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    ).whenComplete(controller.dispose);
+  }
+
   Future<void> _submit() async {
     final profile = EmployeeSession.profile.value;
     if (profile == null) return;
@@ -132,8 +187,23 @@ class _JobDetailPageState extends State<JobDetailPage> {
         afterPhotoUrls: _afterPhotoUrls,
       );
       if (!mounted) return;
+      final heading = await _askMinutesToNextJob();
+      if (!mounted) return;
+      var message = 'Job marked complete.';
+      if (heading != null) {
+        try {
+          final result =
+              await MowingService.onTheWay(jobId: widget.workId, minutes: heading);
+          message = result.sent
+              ? 'Job marked complete. The next client knows you\'re on the way.'
+              : 'Job marked complete. ${result.reason}';
+        } catch (error) {
+          message = 'Job marked complete. Couldn\'t send the on-the-way text.';
+        }
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Job marked complete.')),
+        SnackBar(content: Text(message)),
       );
       Navigator.of(context).pop();
     } catch (error) {

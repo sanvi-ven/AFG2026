@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'fall_cleanup.dart';
 import 'invoice.dart';
+import 'mowing.dart';
 
 /// represents a service estimate quote with revision and conversion tracking
 class Estimate {
@@ -34,6 +35,7 @@ class Estimate {
     this.depositPercent,
     this.type = EstimateType.standard,
     this.fallCleanup,
+    this.mowing,
     this.secondVisitInvoiceId,
     this.discount,
     this.createdBy,
@@ -85,6 +87,13 @@ class Estimate {
   /// rows, and [total] is derived from both (see [FallCleanupDetails.knownTotal]).
   final FallCleanupDetails? fallCleanup;
 
+  /// per-mow prices, season and selection; set only when [type] is
+  /// [EstimateType.mowing]. A mowing estimate is a full-season contract
+  /// priced per mow: [total] is one mow, there are no line items or
+  /// discount, and each finished mow is invoiced by the backend
+  /// (mowing_service.py), never by Convert to Invoice.
+  final MowingDetails? mowing;
+
   /// fall cleanup "Both (Two Visits)" only: the visit-2 invoice. The visit-1
   /// invoice is [convertedInvoiceId], each billing 50% of the total.
   final String? secondVisitInvoiceId;
@@ -123,8 +132,10 @@ class Estimate {
   /// priced selected options plus additional work
   double get subtotal => isFallCleanup
       ? fallCleanup!.knownTotal(services)
-      : services.fold<double>(
-          0, (runningTotal, item) => runningTotal + item.price);
+      : isMowing
+          ? mowing!.perMow
+          : services.fold<double>(
+              0, (runningTotal, item) => runningTotal + item.price);
 
   /// dollar amount taken off by [discount]; 0 when there's none
   double get discountAmount => discount?.amountFor(subtotal) ?? 0;
@@ -132,13 +143,18 @@ class Estimate {
   bool get isFallCleanup =>
       type == EstimateType.fallCleanup && fallCleanup != null;
 
+  bool get isMowing => type == EstimateType.mowing && mowing != null;
+
   /// the line items to invoice or schedule: [services] for a standard
   /// estimate, or the selected fall cleanup options plus additional work.
   /// A discount is carried as a trailing negative line, so an invoice or job
   /// built from these items totals to exactly the discounted [total].
   List<InvoiceServiceItem> get billableServices {
-    final items =
-        isFallCleanup ? fallCleanup!.billableItems(services) : services;
+    final items = isFallCleanup
+        ? fallCleanup!.billableItems(services)
+        : isMowing
+            ? mowing!.visitItems()
+            : services;
     final amount = discountAmount;
     if (amount <= 0) return items;
     return [
@@ -191,6 +207,11 @@ class Estimate {
         ? FallCleanupDetails.fromMap(
             fallCleanupMap.map((key, value) => MapEntry(key.toString(), value)))
         : null;
+    final mowingMap = map['mowing'];
+    final mowing = type == EstimateType.mowing && mowingMap is Map
+        ? MowingDetails.fromMap(
+            mowingMap.map((key, value) => MapEntry(key.toString(), value)))
+        : null;
 
     return Estimate(
       id: (map['id'] as String? ?? '').trim(),
@@ -205,7 +226,9 @@ class Estimate {
               final known = fallCleanup.knownTotal(serviceRows);
               return known - (discount?.amountFor(known) ?? 0);
             }()
-          : (map['total'] as num? ?? 0).toDouble(),
+          : mowing != null
+              ? mowing.perMow
+              : (map['total'] as num? ?? 0).toDouble(),
       status: (map['status'] as String? ?? InvoiceStatus.pending).trim(),
       createdAt: readDate(map['createdAt']),
       updatedAt: readDate(map['updatedAt']),
@@ -235,6 +258,7 @@ class Estimate {
       depositPercent: (map['depositPercent'] as num?)?.toDouble(),
       type: type,
       fallCleanup: fallCleanup,
+      mowing: mowing,
       secondVisitInvoiceId: (map['secondVisitInvoiceId'] as String?)?.trim(),
       discount: discount,
       createdBy: (map['createdBy'] as String?)?.trim(),
@@ -275,6 +299,7 @@ class Estimate {
       'depositPercent': depositPercent,
       'type': type,
       'fallCleanup': fallCleanup?.toMap(),
+      'mowing': mowing?.toMap(),
       'secondVisitInvoiceId': secondVisitInvoiceId,
       'discount': discount?.toMap(),
       'createdBy': createdBy,

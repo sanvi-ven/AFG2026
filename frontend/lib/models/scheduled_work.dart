@@ -26,6 +26,8 @@ class ScheduledWork {
     this.reminderSentAt,
     this.checklistItems = const [],
     this.routeOrder,
+    this.jobType,
+    this.skipReason,
   });
 
   final String id;
@@ -62,6 +64,13 @@ class ScheduledWork {
   /// owner-set position of this job within its team's route for the day;
   /// null means "not yet manually sequenced" — falls back to scheduledDate order
   final int? routeOrder;
+  /// 'mowing' for a visit of a mowing contract (billed by the backend after
+  /// it's done, never with Convert to Invoice); null for everything else
+  final String? jobType;
+  /// a skipped mow ('client' or 'weather'): archived and never billed
+  final String? skipReason;
+
+  bool get isMowing => jobType == 'mowing';
 
   /// check if this work is scheduled
   bool get isScheduled => status == ScheduledWorkStatus.scheduled;
@@ -118,6 +127,8 @@ class ScheduledWork {
           .map(ChecklistItem.fromMap)
           .toList(),
       routeOrder: (map['routeOrder'] as num?)?.toInt(),
+      jobType: (map['jobType'] as String?)?.trim(),
+      skipReason: (map['skipReason'] as String?)?.trim(),
     );
   }
 
@@ -144,6 +155,8 @@ class ScheduledWork {
       'reminderSentAt': reminderSentAt,
       'checklistItems': checklistItems.map((item) => item.toMap()).toList(),
       'routeOrder': routeOrder,
+      'jobType': jobType,
+      'skipReason': skipReason,
     };
   }
 }

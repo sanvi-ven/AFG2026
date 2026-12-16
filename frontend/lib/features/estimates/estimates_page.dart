@@ -13,6 +13,7 @@ import '../../core/services/estimate_pdf_service.dart';
 import '../../core/services/estimate_service.dart';
 import '../../core/services/invoice_pdf_service.dart';
 import '../../core/services/invoice_service.dart';
+import '../../core/services/mowing_service.dart';
 import '../../core/services/owner_settings_service.dart';
 import '../../core/services/request_service.dart';
 import '../../core/services/scheduled_work_service.dart';
@@ -33,7 +34,9 @@ import '../../shared/widgets/internal_notes_section.dart';
 import '../../shared/widgets/list_search_field.dart';
 import '../../shared/widgets/sort_control.dart';
 import '../clients/presentation/quick_add_client_dialog.dart';
+import '../../models/mowing.dart';
 import 'presentation/fall_cleanup_widgets.dart';
+import 'presentation/mowing_widgets.dart';
 import 'presentation/quote_link_section.dart';
 
 part 'direct_invoice_dialog.dart';
@@ -86,6 +89,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// which estimate template the create form is using
   String _template = EstimateType.standard;
   final _fallCleanupForm = FallCleanupFormController();
+  final _mowingForm = MowingFormController();
 
   /// the fall cleanup default Terms last auto-filled, so switching back to
   /// the standard template only clears Terms the owner hasn't edited
@@ -204,6 +208,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _depositPercentController.dispose();
     _discount.dispose();
     _fallCleanupForm.dispose();
+    _mowingForm.dispose();
     for (final row in _serviceRows) {
       row.dispose();
     }
@@ -217,15 +222,15 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// unless the owner has since edited them
   Future<void> _onTemplateChanged(String template) async {
     setState(() => _template = template);
-    if (template == EstimateType.fallCleanup) {
-      await _fillFallCleanupTerms();
-    } else if (_autoFilledTerms != null &&
+    if (_autoFilledTerms != null &&
         _termsController.text.trim() == _autoFilledTerms!.trim()) {
       _termsController.clear();
       _autoFilledTerms = null;
     }
+    if (template != EstimateType.standard) await _fillFallCleanupTerms();
   }
 
+  /// the template's default Terms (Fall Cleanup or Mowing policy wording)
   Future<void> _fillFallCleanupTerms() async {
     if (_termsController.text.trim().isNotEmpty) return;
     var companyName = '';
@@ -234,9 +239,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
     } catch (_) {
       // fall back to the generic wording
     }
-    if (!mounted || !_isFallCleanupTemplate) return;
+    final template = _template;
+    if (!mounted || template == EstimateType.standard) return;
     if (_termsController.text.trim().isNotEmpty) return;
-    final terms = FallCleanupCatalog.defaultTerms(companyName);
+    final terms = template == EstimateType.mowing
+        ? MowingCatalog.defaultTerms(companyName)
+        : FallCleanupCatalog.defaultTerms(companyName);
     _autoFilledTerms = terms;
     _termsController.text = terms;
   }
@@ -362,6 +370,16 @@ class _EstimatesPageState extends State<EstimatesPage> {
       );
       if (selection == null || !mounted) return;
     }
+    MowingDetails? mowing;
+    if (estimate.isMowing) {
+      final picked = await showMowingSelectionDialog(
+        context,
+        details: estimate.mowing!,
+        confirmLabel: 'Next',
+      );
+      if (picked == null || !mounted) return;
+      mowing = estimate.mowing!.copyWith(selection: picked);
+    }
 
     final result = await showDialog<_OwnerApprovalResult>(
       context: context,
@@ -375,6 +393,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         method: result.method,
         note: result.note,
         fallCleanupSelection: selection,
+        mowing: mowing,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -392,6 +411,28 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// client approval: a fall cleanup estimate first asks which package,
   /// disposal, and extras they want; a standard one approves as-is
   Future<void> _approveAsClient(Estimate estimate) async {
+    if (estimate.isMowing) {
+      final picked = await showMowingSelectionDialog(
+        context,
+        details: estimate.mowing!,
+        confirmLabel: 'Approve',
+      );
+      if (picked == null || !mounted) return;
+      try {
+        await EstimateService.approveMowing(
+            estimateId: estimate.id, selection: picked);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Mowing approved. Thank you!')),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to approve estimate: $error')),
+        );
+      }
+      return;
+    }
     if (!estimate.isFallCleanup) {
       await _setEstimateStatus(estimate.id, InvoiceStatus.approved);
       return;
@@ -428,8 +469,11 @@ class _EstimatesPageState extends State<EstimatesPage> {
     }
 
     final isFallCleanup = _isFallCleanupTemplate;
+    final isMowing = _template == EstimateType.mowing;
     final services = <InvoiceServiceItem>[];
     for (final row in _serviceRows) {
+      // a mowing estimate has no line items
+      if (isMowing) break;
       // Additional Work is optional on a fall cleanup estimate
       if (isFallCleanup && row.isBlank) continue;
       final item = row.toServiceItem();
@@ -454,14 +498,23 @@ class _EstimatesPageState extends State<EstimatesPage> {
       );
       if (fallCleanup == null) return;
     }
-    final discountError = _discount
-        .validate(_discountCap(services: services, fallCleanup: fallCleanup));
-    if (discountError != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(discountError)));
-      return;
+    MowingDetails? mowing;
+    if (isMowing) {
+      mowing = _mowingForm.toDetails(
+        onError: (error) => ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error))),
+      );
+      if (mowing == null) return;
+    } else {
+      final discountError = _discount
+          .validate(_discountCap(services: services, fallCleanup: fallCleanup));
+      if (discountError != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(discountError)));
+        return;
+      }
+      discount = _discount.discount;
     }
-    discount = _discount.discount;
 
     setState(() => _isSubmitting = true);
     try {
@@ -490,11 +543,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
         services: services,
         notes: _notesController.text.trim(),
         terms: _termsController.text.trim(),
-        depositPercent: _requireDeposit && !isFallCleanup
+        depositPercent: _requireDeposit && !isFallCleanup && !isMowing
             ? double.tryParse(_depositPercentController.text.trim())
             : null,
         fallCleanup: fallCleanup,
         discount: discount,
+        mowing: mowing,
       );
       if (widget.convertRequestId != null) {
         await RequestService.markConverted(
@@ -512,7 +566,10 @@ class _EstimatesPageState extends State<EstimatesPage> {
           estimateNumber: estimateNumber,
           // a fall cleanup sent as a menu (no package picked yet), or with
           // an Upon Request item picked, has no single total to quote
-          total: fallCleanup == null
+          // a mowing total is per mow, not a quote total: leave it out
+          total: mowing != null
+              ? null
+              : fallCleanup == null
               ? () {
                   final subtotal =
                       services.fold<double>(0, (sum, item) => sum + item.price);
@@ -537,6 +594,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       _notifyClientBySms = false;
       _autoFilledTerms = null;
       _fallCleanupForm.reset();
+      _mowingForm.reset();
       for (final row in _serviceRows) {
         row.dispose();
       }
@@ -551,7 +609,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         _selectedClient = null;
         _clientSuggestions = const [];
       });
-      if (isFallCleanup) await _fillFallCleanupTerms();
+      if (isFallCleanup || isMowing) await _fillFallCleanupTerms();
       if (!mounted) return;
 
       final message = switch (smsResult) {
@@ -669,6 +727,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         initialServices: estimate.services,
         initialDiscount: estimate.discount,
         initialFallCleanup: estimate.fallCleanup,
+        initialMowing: estimate.mowing,
       ),
     );
     if (revised == null) {
@@ -681,7 +740,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
         estimate: estimate,
         services: revised.services,
         fallCleanup: revised.fallCleanup,
-        discount: revised.discount,
+        discount: revised.mowing != null ? null : revised.discount,
+        mowing: revised.mowing,
       );
       if (!mounted) {
         return;
@@ -725,6 +785,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         depositPercent: result.depositPercent,
         fallCleanup: result.fallCleanup,
         discount: result.discount,
+        mowing: result.mowing,
       );
       if (!mounted) {
         return;
@@ -775,6 +836,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
           fallCleanup: result.fallCleanup,
           discount: result.discount,
           type: result.type,
+          mowing: result.mowing,
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -810,6 +872,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         depositPercent: result.depositPercent,
         fallCleanup: result.fallCleanup,
         discount: result.discount,
+        mowing: result.mowing,
       );
       bool? smsResult;
       if (result.notifySms && client != null) {
@@ -818,7 +881,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
         smsResult = await _sendEstimateReadySms(
           client: client,
           estimateNumber: draft.estimateNumber,
-          total: fallCleanup == null
+          total: result.mowing != null
+              ? null
+              : fallCleanup == null
               ? () {
                   final subtotal = result.services
                       .fold<double>(0, (sum, item) => sum + item.price);
@@ -950,6 +1015,10 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _scheduleWork(Estimate estimate) async {
+    if (estimate.isMowing) {
+      await _scheduleMowing(estimate);
+      return;
+    }
     final pickedDate = await showDatePicker(
       context: context,
       initialDate: DateTime.now().add(const Duration(days: 1)),
@@ -1059,6 +1128,133 @@ class _EstimatesPageState extends State<EstimatesPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to schedule work: $error')),
       );
+    } finally {
+      if (mounted) setState(() => _schedulingEstimateId = null);
+    }
+  }
+
+  /// a mowing contract: pick the first mow's date and time, then every week
+  /// or every other week (their pick) through the season's end, and send
+  /// the client their schedule
+  Future<void> _scheduleMowing(Estimate estimate) async {
+    final details = estimate.mowing!;
+    if (!details.hasFrequency) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No mowing frequency is picked on this estimate yet.')));
+      return;
+    }
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final firstDay = DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
+    final initial =
+        details.seasonStart.isAfter(firstDay) ? details.seasonStart : firstDay;
+    final pickedDate = await showDatePicker(
+      context: context,
+      helpText: 'First mow',
+      initialDate: initial.isAfter(details.seasonEnd) ? firstDay : initial,
+      firstDate: firstDay,
+      lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
+    );
+    if (pickedDate == null || !mounted) return;
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (pickedTime == null || !mounted) return;
+    final start = DateTime(pickedDate.year, pickedDate.month, pickedDate.day,
+        pickedTime.hour, pickedTime.minute);
+    final step = details.isBiweekly ? 14 : 7;
+    final seasonEnd = DateTime(details.seasonEnd.year, details.seasonEnd.month,
+        details.seasonEnd.day, 23, 59);
+    final dates = <DateTime>[];
+    for (var d = start; !d.isAfter(seasonEnd); d = DateTime(d.year, d.month, d.day + step, d.hour, d.minute)) {
+      dates.add(d);
+    }
+    if (dates.isEmpty) dates.add(start);
+
+    var sendNotice = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Schedule the season?'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${dates.length} mows, ${details.isBiweekly ? 'every other week' : 'every week'} '
+                    'on ${DateFormat('EEEE').format(start)}s, from '
+                    '${DateFormat('MMM d').format(dates.first)} through '
+                    '${DateFormat('MMM d, y').format(dates.last)}. The last one is free.'),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: sendNotice,
+                  onChanged: (value) =>
+                      setDialogState(() => sendNotice = value ?? false),
+                  title: const Text('Send the client their schedule'),
+                  subtitle: const Text(
+                      'By text from the Quo line or by email, whichever they use.'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Schedule')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _schedulingEstimateId = estimate.id);
+    try {
+      final client = await ClientProfileService.fetchBySignupId(estimate.clientId);
+      final groupId = ScheduledWorkService.newRecurringGroupId();
+      for (var n = 0; n < dates.length; n++) {
+        final workId = await ScheduledWorkService.createScheduledWork(
+          estimateId: estimate.id,
+          estimateNumber: estimate.estimateNumber,
+          clientId: estimate.clientId,
+          services: estimate.billableServices,
+          total: estimate.total,
+          scheduledDate: dates[n],
+          address: client?.address ?? '',
+          phoneNumber: client?.phoneNumber ?? '',
+          recurringGroupId: dates.length > 1 ? groupId : null,
+          jobType: 'mowing',
+        );
+        if (n == 0) {
+          await EstimateService.markScheduled(
+              estimateId: estimate.id, scheduledWorkId: workId);
+        }
+      }
+      var note = '';
+      if (sendNotice) {
+        try {
+          final via = await MowingService.sendScheduleNotice(estimate.id);
+          note = switch (via) {
+            'text' => ' Schedule texted to the client.',
+            'email' => ' Schedule emailed to the client.',
+            _ => ' The schedule couldn\'t go out yet (see notifications).',
+          };
+        } catch (error) {
+          note = ' The schedule message failed: $error';
+        }
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${dates.length} mows scheduled.$note')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to schedule mowing: $error')));
     } finally {
       if (mounted) setState(() => _schedulingEstimateId = null);
     }
@@ -1374,6 +1570,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
               template: _template,
               onTemplateChanged: _onTemplateChanged,
               fallCleanupForm: _fallCleanupForm,
+              mowingForm: _mowingForm,
               notesController: _notesController,
               termsController: _termsController,
               requireDeposit: _requireDeposit,
@@ -1433,6 +1630,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                       e.status,
                       e.notes,
                       if (e.isFallCleanup) 'fall cleanup',
+                      if (e.isMowing) 'mowing',
                       ...clientSearchFields(
                           ClientProfileService.findIn(
                               _knownClients, e.clientId),
@@ -1646,6 +1844,7 @@ class _OwnerEstimateForm extends StatelessWidget {
     required this.template,
     required this.onTemplateChanged,
     required this.fallCleanupForm,
+    required this.mowingForm,
     required this.notesController,
     required this.termsController,
     required this.requireDeposit,
@@ -1674,6 +1873,7 @@ class _OwnerEstimateForm extends StatelessWidget {
   final String template;
   final ValueChanged<String> onTemplateChanged;
   final FallCleanupFormController fallCleanupForm;
+  final MowingFormController mowingForm;
   final TextEditingController notesController;
   final TextEditingController termsController;
   final bool requireDeposit;
@@ -1803,33 +2003,39 @@ class _OwnerEstimateForm extends StatelessWidget {
               FallCleanupEditor(controller: fallCleanupForm),
               const SizedBox(height: 12),
             ],
-            Text(
-                template == EstimateType.fallCleanup
-                    ? 'Additional Work (optional)'
-                    : 'Services',
-                style: Theme.of(context).textTheme.titleSmall),
-            if (template == EstimateType.fallCleanup)
+            if (template == EstimateType.mowing) ...[
+              MowingEditor(controller: mowingForm),
+              const SizedBox(height: 12),
+            ],
+            if (template != EstimateType.mowing) ...[
               Text(
-                'One-off work on the same job (hedge trim, tree cuts). Leave blank for none.',
-                style: Theme.of(context).textTheme.bodySmall,
+                  template == EstimateType.fallCleanup
+                      ? 'Additional Work (optional)'
+                      : 'Services',
+                  style: Theme.of(context).textTheme.titleSmall),
+              if (template == EstimateType.fallCleanup)
+                Text(
+                  'One-off work on the same job (hedge trim, tree cuts). Leave blank for none.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              const SizedBox(height: 8),
+              _ServiceRowList(
+                rows: serviceRows,
+                catalog: catalog,
+                onRemove: onRemoveService,
+                onReorder: onReorderService,
               ),
-            const SizedBox(height: 8),
-            _ServiceRowList(
-              rows: serviceRows,
-              catalog: catalog,
-              onRemove: onRemoveService,
-              onReorder: onReorderService,
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: onAddService,
-                icon: const Icon(Icons.add),
-                label: Text(template == EstimateType.fallCleanup
-                    ? 'Add line item'
-                    : 'Add service'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: onAddService,
+                  icon: const Icon(Icons.add),
+                  label: Text(template == EstimateType.fallCleanup
+                      ? 'Add line item'
+                      : 'Add service'),
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
             TextField(
               controller: notesController,
@@ -1846,9 +2052,10 @@ class _OwnerEstimateForm extends StatelessWidget {
               decoration: const InputDecoration(
                   labelText: 'Terms (optional)', border: OutlineInputBorder()),
             ),
-            _DiscountEditor(controller: discount),
-            // fall cleanup is due on completion per its policy, no deposit
-            if (template != EstimateType.fallCleanup)
+            if (template != EstimateType.mowing)
+              _DiscountEditor(controller: discount),
+            // fall cleanup and mowing are paid after the work, no deposit
+            if (EstimateTemplate.of(template).allowsDeposit)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
@@ -1856,7 +2063,7 @@ class _OwnerEstimateForm extends StatelessWidget {
                 onChanged: (value) => onRequireDepositChanged(value ?? false),
                 title: const Text('Require a deposit to begin work'),
               ),
-            if (requireDeposit && template != EstimateType.fallCleanup) ...[
+            if (requireDeposit && EstimateTemplate.of(template).allowsDeposit) ...[
               TextField(
                 controller: depositPercentController,
                 keyboardType:
@@ -1883,10 +2090,11 @@ class _OwnerEstimateForm extends StatelessWidget {
               rows: serviceRows,
               fallCleanupForm:
                   template == EstimateType.fallCleanup ? fallCleanupForm : null,
+              mowingForm: template == EstimateType.mowing ? mowingForm : null,
               depositPercentController: depositPercentController,
               requireDeposit:
-                  requireDeposit && template != EstimateType.fallCleanup,
-              discount: discount,
+                  requireDeposit && EstimateTemplate.of(template).allowsDeposit,
+              discount: template == EstimateType.mowing ? null : discount,
             ),
             const SizedBox(height: 12),
             Align(
@@ -2136,8 +2344,11 @@ class _EstimateCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              if (estimate.isFallCleanup)
-                Text('Fall Cleanup Estimate',
+              if (estimate.isFallCleanup || estimate.isMowing)
+                Text(
+                    estimate.isMowing
+                        ? 'Lawn Mowing Estimate'
+                        : 'Fall Cleanup Estimate',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
                         fontWeight: FontWeight.w700)),
@@ -2190,7 +2401,9 @@ class _EstimateCard extends StatelessWidget {
                     estimate: estimate, isOwner: role == 'owner'),
               ],
               const SizedBox(height: 10),
-              if (estimate.isFallCleanup)
+              if (estimate.isMowing)
+                MowingSummary(details: estimate.mowing!)
+              else if (estimate.isFallCleanup)
                 FallCleanupSummary(
                   details: estimate.fallCleanup!,
                   additionalWork: estimate.services,
@@ -2822,10 +3035,11 @@ class _RequestEstimateChangesDialogState
 /// revising a fall cleanup estimate
 class _ReviseEstimateResult {
   const _ReviseEstimateResult(
-      {required this.services, this.fallCleanup, this.discount});
+      {required this.services, this.fallCleanup, this.discount, this.mowing});
 
   final List<InvoiceServiceItem> services;
   final FallCleanupDetails? fallCleanup;
+  final MowingDetails? mowing;
 
   /// null means no discount
   final EstimateDiscount? discount;
@@ -2838,12 +3052,14 @@ class _ReviseEstimateDialog extends StatefulWidget {
     required this.initialServices,
     this.initialFallCleanup,
     this.initialDiscount,
+    this.initialMowing,
   });
 
   final String estimateNumber;
   final int currentVersion;
   final List<InvoiceServiceItem> initialServices;
   final FallCleanupDetails? initialFallCleanup;
+  final MowingDetails? initialMowing;
   final EstimateDiscount? initialDiscount;
 
   @override
@@ -2856,6 +3072,9 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
       widget.initialFallCleanup == null
           ? null
           : FallCleanupFormController(widget.initialFallCleanup);
+  late final MowingFormController? _mowingForm = widget.initialMowing == null
+      ? null
+      : MowingFormController(widget.initialMowing);
   late final _discount = _DiscountController(widget.initialDiscount);
   bool _isSaving = false;
 
@@ -2878,6 +3097,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
       row.dispose();
     }
     _fallCleanupForm?.dispose();
+    _mowingForm?.dispose();
     _discount.dispose();
     super.dispose();
   }
@@ -2898,6 +3118,18 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
 
   void _submit({bool send = false}) {
     final fallCleanupForm = _fallCleanupForm;
+    final mowingForm = _mowingForm;
+    if (mowingForm != null) {
+      final mowing = mowingForm.toDetails(
+        onError: (error) => ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error))),
+      );
+      if (mowing == null) return;
+      setState(() => _isSaving = true);
+      Navigator.of(context)
+          .pop(_ReviseEstimateResult(services: const [], mowing: mowing));
+      return;
+    }
     final parsed = <InvoiceServiceItem>[];
     for (final row in _rows) {
       if (fallCleanupForm != null && row.isBlank) continue;
@@ -2949,6 +3181,16 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
             stream: ServiceCatalogService.watchAllServices(),
             builder: (context, snapshot) {
               final catalog = snapshot.data ?? const <CommonService>[];
+              if (_mowingForm != null) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MowingEditor(controller: _mowingForm!),
+                    const SizedBox(height: 8),
+                    _LiveEstimateTotal(rows: const [], mowingForm: _mowingForm),
+                  ],
+                );
+              }
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -3019,6 +3261,7 @@ class _EditEstimateResult {
     required this.depositPercent,
     required this.type,
     this.fallCleanup,
+    this.mowing,
     this.discount,
     this.send = false,
     this.notifySms = false,
@@ -3043,6 +3286,9 @@ class _EditEstimateResult {
 
   /// set only when editing a fall cleanup estimate
   final FallCleanupDetails? fallCleanup;
+
+  /// set only when editing a mowing estimate
+  final MowingDetails? mowing;
 }
 
 /// owner-only editor for a still-pending estimate (not yet approved/denied
@@ -3084,7 +3330,12 @@ class _EditPendingEstimateDialogState
   late final _discount = _DiscountController(widget.estimate.discount);
   late String _type = widget.estimate.isFallCleanup
       ? EstimateType.fallCleanup
-      : EstimateType.standard;
+      : widget.estimate.isMowing
+          ? EstimateType.mowing
+          : EstimateType.standard;
+  late MowingFormController? _mowingForm = widget.estimate.isMowing
+      ? MowingFormController(widget.estimate.mowing)
+      : null;
   late FallCleanupFormController? _fallCleanupForm =
       widget.estimate.isFallCleanup
           ? FallCleanupFormController(widget.estimate.fallCleanup)
@@ -3097,27 +3348,33 @@ class _EditPendingEstimateDialogState
   /// again on the way back unless they were edited
   Future<void> _switchTemplate(String type) async {
     if (type == _type) return;
+    final oldType = _type;
     setState(() {
       _type = type;
-      if (type == EstimateType.fallCleanup) {
-        _fallCleanupForm = FallCleanupFormController();
-      } else {
-        _fallCleanupForm?.dispose();
-        _fallCleanupForm = null;
-      }
+      _fallCleanupForm?.dispose();
+      _fallCleanupForm = type == EstimateType.fallCleanup
+          ? FallCleanupFormController()
+          : null;
+      _mowingForm?.dispose();
+      _mowingForm =
+          type == EstimateType.mowing ? MowingFormController() : null;
     });
     var companyName = '';
     try {
       companyName = (await OwnerSettingsService.fetch()).companyName;
     } catch (_) {}
     if (!mounted) return;
-    final policyTerms = FallCleanupCatalog.defaultTerms(companyName);
+    String? policyTermsFor(String t) => switch (t) {
+          EstimateType.fallCleanup => FallCleanupCatalog.defaultTerms(companyName),
+          EstimateType.mowing => MowingCatalog.defaultTerms(companyName),
+          _ => null,
+        };
     final terms = _termsController.text.trim();
-    if (type == EstimateType.fallCleanup && terms.isEmpty) {
-      _termsController.text = policyTerms;
-    } else if (type != EstimateType.fallCleanup &&
-        terms == policyTerms.trim()) {
-      _termsController.clear();
+    final oldTerms = policyTermsFor(oldType);
+    if (oldTerms != null && terms == oldTerms.trim()) _termsController.clear();
+    final newTerms = policyTermsFor(type);
+    if (newTerms != null && _termsController.text.trim().isEmpty) {
+      _termsController.text = newTerms;
     }
   }
 
@@ -3143,6 +3400,7 @@ class _EditPendingEstimateDialogState
     _depositPercentController.dispose();
     _discount.dispose();
     _fallCleanupForm?.dispose();
+    _mowingForm?.dispose();
     super.dispose();
   }
 
@@ -3160,6 +3418,26 @@ class _EditPendingEstimateDialogState
 
   void _submit({bool send = false}) {
     final fallCleanupForm = _fallCleanupForm;
+    final mowingForm = _mowingForm;
+    if (mowingForm != null) {
+      final mowing = mowingForm.toDetails(
+        onError: (error) => ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error))),
+      );
+      if (mowing == null) return;
+      setState(() => _isSaving = true);
+      Navigator.of(context).pop(_EditEstimateResult(
+        services: const [],
+        notes: _notesController.text,
+        terms: _termsController.text,
+        depositPercent: null,
+        mowing: mowing,
+        type: _type,
+        send: send,
+        notifySms: send && _notifySms,
+      ));
+      return;
+    }
     final parsed = <InvoiceServiceItem>[];
     for (final row in _rows) {
       if (fallCleanupForm != null && row.isBlank) continue;
@@ -3268,21 +3546,25 @@ class _EditPendingEstimateDialogState
                         style: Theme.of(context).textTheme.titleSmall),
                     const SizedBox(height: 8),
                   ],
-                  _ServiceRowList(
-                    rows: _rows,
-                    catalog: catalog,
-                    onRemove: _removeRow,
-                    onReorder: (oldIndex, newIndex) => setState(
-                        () => _ServiceRowList.move(_rows, oldIndex, newIndex)),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _isSaving ? null : _addRow,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add service'),
+                  if (_mowingForm != null)
+                    MowingEditor(controller: _mowingForm!)
+                  else ...[
+                    _ServiceRowList(
+                      rows: _rows,
+                      catalog: catalog,
+                      onRemove: _removeRow,
+                      onReorder: (oldIndex, newIndex) => setState(
+                          () => _ServiceRowList.move(_rows, oldIndex, newIndex)),
                     ),
-                  ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _isSaving ? null : _addRow,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add service'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   TextField(
                     controller: _notesController,
@@ -3301,8 +3583,8 @@ class _EditPendingEstimateDialogState
                         labelText: 'Terms (optional)',
                         border: OutlineInputBorder()),
                   ),
-                  _DiscountEditor(controller: _discount),
-                  if (_fallCleanupForm == null && !asInvoice)
+                  if (_mowingForm == null) _DiscountEditor(controller: _discount),
+                  if (_fallCleanupForm == null && _mowingForm == null && !asInvoice)
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
@@ -3311,7 +3593,7 @@ class _EditPendingEstimateDialogState
                           setState(() => _requireDeposit = value ?? false),
                       title: const Text('Require a deposit to begin work'),
                     ),
-                  if (_requireDeposit && _fallCleanupForm == null)
+                  if (_requireDeposit && _fallCleanupForm == null && _mowingForm == null)
                     TextField(
                       controller: _depositPercentController,
                       keyboardType:
@@ -3326,9 +3608,12 @@ class _EditPendingEstimateDialogState
                   _LiveEstimateTotal(
                     rows: _rows,
                     fallCleanupForm: _fallCleanupForm,
+                    mowingForm: _mowingForm,
                     depositPercentController: _depositPercentController,
-                    requireDeposit: _requireDeposit && _fallCleanupForm == null,
-                    discount: _discount,
+                    requireDeposit: _requireDeposit &&
+                        _fallCleanupForm == null &&
+                        _mowingForm == null,
+                    discount: _mowingForm == null ? _discount : null,
                   ),
                   if (review)
                     CheckboxListTile(
@@ -3403,16 +3688,32 @@ class _DraftEstimateCard extends StatelessWidget {
     final theme = Theme.of(context);
     final fallCleanup = estimate.fallCleanup;
     final money = NumberFormat.simpleCurrency();
+    final mowing = estimate.mowing;
     final String totalText;
     if (fallCleanup != null && !fallCleanup.hasPackage) {
       totalText = 'Client picks a package';
+    } else if (mowing != null) {
+      totalText = mowing.hasFrequency
+          ? '${money.format(estimate.total)} per mow'
+          : 'Client picks weekly or every other week';
     } else {
       totalText = money.format(estimate.total) +
           (fallCleanup?.hasUponRequestSelected == true
               ? ' + items upon request'
               : '');
     }
-    final lines = estimate.isFallCleanup
+    final lines = mowing != null
+        ? [
+            for (final o in MowingCatalog.frequencies)
+              if (mowing.frequencyPrices[o.key] != null)
+                ('${o.name} (per mow)', money.format(mowing.frequencyPrices[o.key])),
+            for (final o in MowingCatalog.addOns)
+              ('${o.name} (add-on)',
+                  mowing.addOnPrices[o.key] == null
+                      ? 'Quote later'
+                      : '+${money.format(mowing.addOnPrices[o.key])}'),
+          ]
+        : estimate.isFallCleanup
         ? [
             for (final line in fallCleanup!.selectedLines)
               (line.option.name,
@@ -3547,6 +3848,7 @@ class _LiveEstimateTotal extends StatelessWidget {
   const _LiveEstimateTotal({
     required this.rows,
     this.fallCleanupForm,
+    this.mowingForm,
     this.depositPercentController,
     this.requireDeposit = false,
     this.discount,
@@ -3554,6 +3856,9 @@ class _LiveEstimateTotal extends StatelessWidget {
 
   final List<_ServiceRowController> rows;
   final FallCleanupFormController? fallCleanupForm;
+
+  /// a mowing estimate: the total is one mow, from its options only
+  final MowingFormController? mowingForm;
   final TextEditingController? depositPercentController;
   final bool requireDeposit;
 
@@ -3563,10 +3868,12 @@ class _LiveEstimateTotal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallCleanupForm = this.fallCleanupForm;
+    final mowingForm = this.mowingForm;
     return ListenableBuilder(
       listenable: Listenable.merge([
         for (final row in rows) row.priceChanges,
         if (fallCleanupForm != null) fallCleanupForm.changes,
+        if (mowingForm != null) mowingForm.changes,
         if (depositPercentController != null) depositPercentController,
         if (discount != null) discount!.changes,
       ]),
@@ -3578,7 +3885,18 @@ class _LiveEstimateTotal extends StatelessWidget {
 
         String totalText;
         String? detail;
-        if (details == null) {
+        final mowing = mowingForm?.liveDetails();
+        if (mowing != null) {
+          if (!mowing.hasFrequency) {
+            totalText = '—';
+            detail = 'No frequency picked: the client chooses weekly or every '
+                'other week on their quote.';
+          } else {
+            totalText = '\$${mowing.perMow.toStringAsFixed(2)} per mow'
+                '${mowing.hasUponRequestSelected ? ' + items priced later' : ''}';
+            detail = 'Season ${mowing.seasonText}. Billed after each mow; last mow free.';
+          }
+        } else if (details == null) {
           final liveDiscount = discount?.discount;
           final discountAmount = liveDiscount?.amountFor(rowsTotal) ?? 0;
           final total = rowsTotal - discountAmount;

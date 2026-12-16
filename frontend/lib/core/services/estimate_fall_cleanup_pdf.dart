@@ -12,6 +12,12 @@ import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import 'pdf_layout_helpers.dart';
 
+/// one card in a "choose one" row
+typedef PdfCard = ({String name, String description, String price, bool selected});
+
+/// one row of a check-any table
+typedef PdfCheckRow = ({String name, String description, String price, bool checked});
+
 class EstimateFallCleanupPdf {
   EstimateFallCleanupPdf._();
 
@@ -71,6 +77,9 @@ class EstimateFallCleanupPdf {
     );
   }
 
+  static pw.Widget sectionHeading(String title, String hint) =>
+      _sectionHeading(title, hint);
+
   static pw.Widget _sectionHeading(String title, String hint) {
     return pw.Padding(
       padding: const pw.EdgeInsets.only(bottom: 6),
@@ -104,8 +113,25 @@ class EstimateFallCleanupPdf {
     required String? selectedKey,
     bool zeroIsIncluded = false,
   }) {
-    pw.Widget header(FallCleanupOption option) {
-      final selected = option.key == selectedKey;
+    return cardRow(title: title, hint: hint, cards: [
+      for (final option in options)
+        (
+          name: option.name,
+          description: option.description,
+          price: _price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
+          selected: option.key == selectedKey,
+        ),
+    ]);
+  }
+
+  static pw.Widget cardRow({
+    required String title,
+    required String hint,
+    required List<PdfCard> cards,
+  }) {
+    final options = cards;
+    pw.Widget header(PdfCard option) {
+      final selected = option.selected;
       final textColor = selected ? PdfColors.white : PdfColors.black;
       final style = pw.TextStyle(
           fontSize: 10, fontWeight: pw.FontWeight.bold, color: textColor);
@@ -139,15 +165,14 @@ class EstimateFallCleanupPdf {
             ],
             pw.Expanded(child: pw.Text(option.name, style: style)),
             pw.SizedBox(width: 6),
-            pw.Text(_price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
-                style: style),
+            pw.Text(option.price, style: style),
           ],
         ),
       );
     }
 
-    pw.Widget body(FallCleanupOption option) {
-      final selected = option.key == selectedKey;
+    pw.Widget body(PdfCard option) {
+      final selected = option.selected;
       final side = pw.BorderSide(
           color: selected ? _accent : _border, width: selected ? 1.5 : 0.8);
       return pw.Container(
@@ -167,7 +192,7 @@ class EstimateFallCleanupPdf {
           : const pw.FixedColumnWidth(_cardGap);
     }
 
-    List<pw.Widget> cells(pw.Widget Function(FallCleanupOption) build) => [
+    List<pw.Widget> cells(pw.Widget Function(PdfCard) build) => [
           for (var i = 0; i < options.length; i++) ...[
             if (i > 0) pw.SizedBox(),
             build(options[i]),
@@ -200,6 +225,24 @@ class EstimateFallCleanupPdf {
   /// all four extras, checked or not, in the standard Line Item / Amount
   /// table styling. Checked rows count toward the total.
   static pw.Widget _extrasTable(FallCleanupDetails details) {
+    return checkTable(title: 'Optional Extras', hint: 'Add any', header: 'Extra', rows: [
+      for (final option in FallCleanupCatalog.extras)
+        (
+          name: option.name,
+          description: option.description,
+          price: _price(details.extraPrices[option.key]),
+          checked: details.selection.extras.contains(option.key),
+        ),
+    ]);
+  }
+
+  static pw.Widget checkTable({
+    required String title,
+    required String hint,
+    required String header,
+    required List<PdfCheckRow> rows,
+  }) {
+    final items = rows;
     pw.Widget headerCell(String text, pw.Alignment alignment) => pw.Container(
           alignment: alignment,
           padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -210,19 +253,19 @@ class EstimateFallCleanupPdf {
                   fontSize: 11)),
         );
 
-    final rows = <pw.TableRow>[
+    final tableRows = <pw.TableRow>[
       pw.TableRow(
         decoration: const pw.BoxDecoration(color: _accent),
         children: [
-          headerCell('Extra', pw.Alignment.centerLeft),
+          headerCell(header, pw.Alignment.centerLeft),
           headerCell('Amount', pw.Alignment.centerRight),
         ],
       ),
     ];
-    for (var i = 0; i < FallCleanupCatalog.extras.length; i++) {
-      final option = FallCleanupCatalog.extras[i];
-      final checked = details.selection.extras.contains(option.key);
-      rows.add(pw.TableRow(
+    for (var i = 0; i < items.length; i++) {
+      final option = items[i];
+      final checked = option.checked;
+      tableRows.add(pw.TableRow(
         verticalAlignment: pw.TableCellVerticalAlignment.middle,
         decoration: i.isOdd ? const pw.BoxDecoration(color: _stripe) : null,
         children: [
@@ -261,7 +304,7 @@ class EstimateFallCleanupPdf {
             child: pw.Align(
               alignment: pw.Alignment.centerRight,
               child: pw.Text(
-                _price(details.extraPrices[option.key]),
+                option.price,
                 style: pw.TextStyle(
                     fontSize: 10,
                     fontWeight: checked ? pw.FontWeight.bold : null),
@@ -276,14 +319,14 @@ class EstimateFallCleanupPdf {
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          _sectionHeading('Optional Extras', 'Add any'),
+          _sectionHeading(title, hint),
           pw.Table(
             border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
             columnWidths: const {
               0: pw.FlexColumnWidth(3.5),
               1: pw.FixedColumnWidth(85),
             },
-            children: rows,
+            children: tableRows,
           ),
         ],
       ),
@@ -333,6 +376,22 @@ class EstimateFallCleanupPdf {
     ];
     final totalText = 'Total: ${currency.format(estimate.total)}'
         '${details.hasUponRequestSelected ? ' + items upon request' : ''}';
+    return totalBox(
+      breakdown: breakdown,
+      totalText: totalText,
+      subText: details.isTwoVisit && !details.hasUponRequestSelected
+          ? 'Billed 50% after each visit '
+              '(${currency.format(estimate.total / 2)} per visit)'
+          : null,
+    );
+  }
+
+  /// the breakdown lines and the boxed total, kept on one page
+  static pw.Widget totalBox({
+    required List<List<String>> breakdown,
+    required String totalText,
+    String? subText,
+  }) {
 
     // Align fills the width so the right-aligned column actually sits on the
     // right; the outer Container keeps breakdown + box on one page
@@ -376,14 +435,9 @@ class EstimateFallCleanupPdf {
                   pw.Text(totalText,
                       style: pw.TextStyle(
                           fontSize: 14, fontWeight: pw.FontWeight.bold)),
-                  if (details.isTwoVisit &&
-                      !details.hasUponRequestSelected) ...[
+                  if (subText != null) ...[
                     pw.SizedBox(height: 4),
-                    pw.Text(
-                      'Billed 50% after each visit '
-                      '(${currency.format(estimate.total / 2)} per visit)',
-                      style: const pw.TextStyle(fontSize: 10),
-                    ),
+                    pw.Text(subText, style: const pw.TextStyle(fontSize: 10)),
                   ],
                 ],
               ),

@@ -129,7 +129,19 @@ service cloud.firestore {
            request.resource.data.fallCleanup.selection.disposal in ['woods_curb', 'bag_leave', 'haul_away'] &&
            request.resource.data.fallCleanup.selection.extras is list &&
            request.resource.data.fallCleanup.selection.extras.hasOnly(
-             ['gutter_cleaning', 'aeration_overseeding', 'hardscape_weed_removal', 'asap_service']))));
+             ['gutter_cleaning', 'aeration_overseeding', 'hardscape_weed_removal', 'asap_service'])) ||
+          // a Mowing estimate: likewise only `mowing.selection`, valid keys only
+          (request.resource.data.status == 'approved' &&
+           resource.data.get('type', 'standard') == 'mowing' &&
+           onlyChanged(['status', 'mowing', 'updatedAt']) &&
+           request.resource.data.mowing.diff(resource.data.mowing).affectedKeys().hasOnly(['selection']) &&
+           request.resource.data.mowing.selection.keys().hasOnly(['frequency', 'addOns', 'interested']) &&
+           request.resource.data.mowing.selection.frequency in ['weekly', 'biweekly'] &&
+           request.resource.data.mowing.selection.addOns is list &&
+           request.resource.data.mowing.selection.addOns.hasOnly(['bagging', 'bed_weeding']) &&
+           request.resource.data.mowing.selection.interested is list &&
+           request.resource.data.mowing.selection.interested.hasOnly(
+             ['spring_cleanup', 'fertilizer', 'bed_edging', 'hedge_trimming', 'fall_cleanup']))));
     }
 
     // Two-way client/owner messaging. A client can only read their own

@@ -393,6 +393,12 @@ async def run_lead_outbox(request: Request) -> dict:
         result["quoteScheduleReminders"] = quote_link_service.remind_unscheduled()
     except Exception:
         logger.exception("quote schedule reminders failed")
+    try:  # mowing: bill finished mows, seasonal-interest reminders
+        from app.services import mowing_service
+
+        result["mowing"] = mowing_service.run_due()
+    except Exception:
+        logger.exception("mowing jobs failed")
     return result
 
 

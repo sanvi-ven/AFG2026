@@ -110,6 +110,15 @@ class NotificationType {
   /// an online approval still isn't scheduled the next day; also opens
   /// scheduling
   static const quoteScheduleReminder = 'quoteScheduleReminder';
+
+  /// mowing contracts (backend mowing_service.py). Invoice / problem:
+  /// relatedId is the invoice id (an invoice wasn't auto-sent, or sending
+  /// it failed). Schedule held: relatedId is the estimate id. Interest: no
+  /// relatedId; lists clients interested in a seasonal service.
+  static const mowingInvoice = 'mowingInvoice';
+  static const mowingProblem = 'mowingProblem';
+  static const mowingScheduleHeld = 'mowingScheduleHeld';
+  static const mowingInterest = 'mowingInterest';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

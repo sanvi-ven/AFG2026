@@ -334,4 +334,5 @@ class EstimateType {
 
   static const standard = 'standard';
   static const fallCleanup = 'fall_cleanup';
+  static const mowing = 'mowing';
 }

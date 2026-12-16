@@ -278,6 +278,10 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
             selection = (estimate.get("fallCleanup") or {}).get("selection") or {}
             if not selection.get("package"):
                 raise AnchorDataError("No fall cleanup package is picked on that estimate yet.")
+        if estimate.get("type") == "mowing":
+            selection = (estimate.get("mowing") or {}).get("selection") or {}
+            if not selection.get("frequency"):
+                raise AnchorDataError("No mowing frequency is picked on that estimate yet.")
     else:
         estimate = _quick_estimate(_str(client_id), services)
 
@@ -303,7 +307,7 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
             "phoneNumber": _str(client.get("phone_number") or client.get("phone")),
             "createdAt": now, "updatedAt": now, "archived": False, "recurringGroupId": group_id,
             "reminderSentAt": None, "checklistItems": checklist, "routeOrder": None,
-            "createdBy": "assistant",
+            "createdBy": "assistant", "jobType": "mowing" if estimate.get("type") == "mowing" else None,
         })
         job_ids.append(job_id)
     FirestoreRepository("estimates").update(estimate["id"], {

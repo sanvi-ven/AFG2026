@@ -180,9 +180,12 @@
   }
 
   // ---------- totals (mirror estimate_templates.py) ----------
-  function selectedOptions() {
+  // interestOnly groups (e.g. mowing's seasonal services) are just "let me
+  // know about this"; they're never part of the total
+  function selectedOptions(interest) {
     var chosen = [];
     (data.groups || []).forEach(function (g) {
+      if (!!g.interestOnly !== !!interest) return;
       var p = picks[g.key];
       var keys = g.mode === "many" ? (p || []) : (p ? [p] : []);
       g.options.forEach(function (o) { if (keys.indexOf(o.key) >= 0) chosen.push(o); });
@@ -233,12 +236,13 @@
         "<br><span class=\"small\">" + esc(d.business.name) + " will send an updated quote. You can still approve this one as it is.</span></div>";
     }
     (d.groups || []).forEach(function (g) {
-      h += '<section class="card" aria-label="' + esc(g.title) + '"><h2>' + esc(g.title) + "</h2>";
+      h += '<section class="card" aria-label="' + esc(g.title) + '"><h2>' + esc(g.title) + "</h2>" +
+        (g.note ? '<p class="muted small">' + esc(g.note) + "</p>" : "");
       g.options.forEach(function (o) {
         h += '<button type="button" class="option" role="' + (g.mode === "many" ? "checkbox" : "radio") +
           '" aria-checked="false" data-group="' + esc(g.key) + '" data-key="' + esc(o.key) + '">' +
           '<span class="mark ' + (g.mode === "many" ? "many" : "one") + '"></span><span class="opt-body">' +
-          '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + money(o.price) + "</span></span>" +
+          '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + (o.priceText ? esc(o.priceText) : money(o.price)) + "</span></span>" +
           (o.description ? '<span class="opt-desc" style="display:block">' + esc(o.description) + "</span>" : "") +
           (o.note ? '<span class="opt-note" style="display:block">' + esc(o.note) + "</span>" : "") + "</span></button>";
       });
@@ -304,7 +308,10 @@
       s += '<div class="row discount"><span>' + esc(d.discount.label) + "</span><span>" +
         (d.discount.type === "percent" ? esc(d.discount.value) + "% off" : money(d.discount.value) + " off") + "</span></div>";
     }
-    s += '<div class="row total"><span>Total</span><span class="price">' + money(t.total) + "</span></div>";
+    s += '<div class="row total"><span>' + esc(d.totalLabel || "Total") + '</span><span class="price">' + money(t.total) + "</span></div>";
+    var interest = selectedOptions(true).map(function (o) { return o.name; });
+    if (interest.length) s += '<p class="small">Interested in: ' + esc(interest.join(", ")) + ". We'll reach out with a price.</p>";
+    if (d.totalNote) s += '<p class="muted small">' + esc(d.totalNote) + "</p>";
     if (t.uponRequest) s += '<p class="muted small">Plus the items priced on request, which ' + esc(d.business.name) + " will confirm with you.</p>";
     if (picks.package === "both") s += '<p class="muted small">Billed 50% after each visit.</p>';
     if (d.depositPercent) s += '<p class="muted small">A ' + esc(d.depositPercent) + "% deposit (" + money(cents(t.total * d.depositPercent / 100) / 100) + ") is due to begin work.</p>";
@@ -312,7 +319,7 @@
     if (miss.length) s += '<p class="small" style="color:var(--warn)">Still to choose: ' + miss.map(function (g) { return esc(g.title.replace(/\?$/, "")); }).join(", ") + ".</p>";
     document.getElementById("summary").innerHTML = "<h2>Summary</h2>" + (s || '<p class="muted">Nothing picked yet.</p>');
     document.getElementById("bar-amount").textContent = money(t.total);
-    document.getElementById("bar-label").textContent = t.uponRequest ? "Total (+ priced on request)" : "Your total";
+    document.getElementById("bar-label").textContent = (d.totalLabel || "Your total") + (t.uponRequest ? " (+ priced on request)" : "");
     var name = (document.getElementById("name").value || "").trim();
     document.getElementById("script-preview").textContent = name;
     var signed = signMode === "typed" ? name.length >= 2 : sigDrawn;
@@ -477,7 +484,8 @@
     (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
     if (a.discountAmount > 0) h += '<div class="row"><span>Subtotal</span><span class="price">' + money(a.subtotal) + "</span></div>" +
       '<div class="row discount"><span>' + esc(a.discountLabel) + '</span><span class="price">' + money(-a.discountAmount) + "</span></div>";
-    h += '<div class="row total"><span>Total</span><span class="price">' + money(a.total) + "</span></div>";
+    h += '<div class="row total"><span>' + esc(a.totalLabel || "Total") + '</span><span class="price">' + money(a.total) + "</span></div>";
+    if ((a.interested || []).length) h += '<p class="small">Interested in: ' + esc(a.interested.join(", ")) + ".</p>";
     if (a.totalNote) h += '<p class="muted small">' + esc(a.totalNote) + "</p>";
     if (a.depositText) h += '<p class="muted small">' + esc(a.depositText) + "</p>";
     h += '<p class="muted small">Signed by ' + esc(a.name) + (a.at ? " on " + esc(fmtDate(a.at)) : "") + ".</p>" +

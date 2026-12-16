@@ -337,7 +337,7 @@ def list_service_catalog() -> list[dict]:
 @mcp.tool()
 @_audited
 def list_estimate_templates() -> list[dict]:
-    """The estimate templates (e.g. 'standard', 'fall_cleanup'), what each is
+    """The estimate templates (e.g. 'standard', 'fall_cleanup', 'mowing'), what each is
     for, whether it takes a deposit, and the exact option keys and default
     prices a template like Fall Cleanup uses. Check this before drafting a
     non-standard estimate."""
@@ -367,7 +367,8 @@ def create_estimate_draft(client_id: str, template: str = "standard",
                           discount: Optional[dict[str, Any]] = None, notes: str = "",
                           terms: Optional[str] = None, deposit_percent: Optional[float] = None,
                           source_request_id: Optional[str] = None,
-                          external_id: Optional[str] = None) -> dict:
+                          external_id: Optional[str] = None,
+                          mowing: Optional[dict[str, Any]] = None) -> dict:
     """Draft an estimate for the owner to review. The client can't see it and
     nothing is sent; the owner gets an in-app notification and sends it from
     the app. It gets its EST number now.
@@ -377,6 +378,8 @@ def create_estimate_draft(client_id: str, template: str = "standard",
       given. Required for 'standard'; for 'fall_cleanup' these are optional
       "Additional Work" rows.
     fall_cleanup: for template 'fall_cleanup' only — see list_estimate_templates.
+    mowing: for template 'mowing' only (per-mow prices, season dates) — see
+      list_estimate_templates. A mowing estimate takes no services or discount.
     discount: {type: 'flat'|'percent', value}.
     notes: shown to the client. terms: omit for the template's default.
     deposit_percent: 0-100, standard only. Omit for no deposit.
@@ -384,7 +387,7 @@ def create_estimate_draft(client_id: str, template: str = "standard",
       when the owner sends the estimate.
     external_id: a stable id so a retry doesn't make a second draft."""
     return drafts.create_estimate_draft(client_id, template, services, fall_cleanup, discount, notes,
-                                        terms, deposit_percent, source_request_id, external_id)
+                                        terms, deposit_percent, source_request_id, external_id, mowing=mowing)
 
 
 @mcp.tool()
@@ -415,7 +418,8 @@ def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, tem
                           discount: Optional[dict[str, Any]] = None, remove_discount: bool = False,
                           notes: Optional[str] = None, terms: Optional[str] = None,
                           deposit_percent: Optional[float] = None, remove_deposit: bool = False,
-                          source_request_id: Optional[str] = None) -> dict:
+                          source_request_id: Optional[str] = None,
+                          mowing: Optional[dict[str, Any]] = None) -> dict:
     """Change a draft that hasn't been sent yet. Only the fields you pass
     change; services, when given, replaces the whole list. fall_cleanup
     prices you leave out keep their current values. Switching template
@@ -423,7 +427,7 @@ def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, tem
     remove_discount / remove_deposit to clear those; notes="" clears notes."""
     kwargs: dict[str, Any] = {}
     for name, value in [("client_id", client_id), ("template", template), ("services", services),
-                        ("fall_cleanup", fall_cleanup), ("notes", notes), ("terms", terms),
+                        ("fall_cleanup", fall_cleanup), ("mowing", mowing), ("notes", notes), ("terms", terms),
                         ("source_request_id", source_request_id)]:
         if value is not None:
             kwargs[name] = value

@@ -11,6 +11,7 @@ import '../../../core/services/employee_profile_service.dart';
 import '../../../core/services/estimate_pdf_service.dart';
 import '../../../core/services/estimate_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../../core/services/mowing_service.dart';
 import '../../../core/services/scheduled_work_service.dart';
 import '../../../core/services/team_service.dart';
 import '../../../core/state/client_session.dart';
@@ -692,6 +693,51 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
     }
   }
 
+  /// a mowing visit: skip it because the client asked (72 hours ahead; the
+  /// next mow is billed at the every-other-week rate) or for weather (no
+  /// charge, nothing changes)
+  Future<void> _skipMow() async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(
+            'Skip the mow on ${DateFormat('EEE, MMM d').format(widget.work.scheduledDate)}?'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop('client'),
+            child: const ListTile(
+              title: Text('The client asked to skip'),
+              subtitle: Text(
+                  'Not charged. Their next mow is billed at the every-other-week rate.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop('weather'),
+            child: const ListTile(
+              title: Text('Drought or slow growth'),
+              subtitle: Text('Not charged. Nothing else changes.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || !mounted) return;
+    try {
+      await MowingService.skipMow(workId: widget.work.id, reason: reason);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Mow skipped.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Failed to skip: $error')));
+    }
+  }
+
   Future<void> _loadInvoice() async {
     final invoiceId = widget.work.invoiceId;
     if (invoiceId == null || invoiceId.isEmpty) return;
@@ -998,7 +1044,18 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
                             : const Icon(Icons.check_circle_outline),
                         label: const Text('Mark Complete'),
                       ),
-                    if (work.isCompleted)
+                    if (work.isScheduled && work.isMowing && !work.isArchived)
+                      OutlinedButton.icon(
+                        onPressed: _skipMow,
+                        icon: const Icon(Icons.skip_next_outlined),
+                        label: const Text('Skip this mow'),
+                      ),
+                    if (work.isCompleted && work.isMowing)
+                      const Chip(
+                        avatar: Icon(Icons.receipt_long_outlined, size: 18),
+                        label: Text('Billed automatically'),
+                      ),
+                    if (work.isCompleted && !work.isMowing)
                       FilledButton.icon(
                         onPressed: widget.isConverting
                             ? null

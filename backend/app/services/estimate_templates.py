@@ -329,6 +329,235 @@ class FallCleanupTemplate:
                 f"estimate and can also be found at {FALL_CLEANUP_POLICY_URL}.")
 
 
+# Mowing's option list. MUST match frontend/lib/models/mowing.dart
+# (MowingCatalog); backend/tests/test_estimate_templates.py checks it.
+# A mowing estimate is priced per mow: the picked frequency's price plus the
+# picked per-mow add-ons. Seasonal services are only marked "interested";
+# they're quoted and billed on their own later, never part of the total.
+MOWING_FREQUENCIES = {"weekly": None, "biweekly": None}
+MOWING_ADD_ONS = {"bagging": None, "bed_weeding": None}
+MOWING_SEASONAL = {"spring_cleanup": None, "fertilizer": None, "bed_edging": None,
+                   "hedge_trimming": None, "fall_cleanup": None}
+MOWING_NAMES = {
+    "weekly": "Weekly", "biweekly": "Every Other Week",
+    "bagging": "Bag & Haul Clippings", "bed_weeding": "Bed Weeding",
+    "spring_cleanup": "Spring Cleanup", "fertilizer": "Fertilizer & Weed Control",
+    "bed_edging": "Bed Edging", "hedge_trimming": "Hedge Trimming", "fall_cleanup": "Fall Cleanup",
+}
+MOWING_DESCRIPTIONS = {
+    "weekly": "We mow once a week all season. Best for most lawns in spring and early summer.",
+    "biweekly": "We mow every other week. Best for slower-growing or lower-traffic lawns.",
+    "bagging": ("We bag the clippings and take them away instead of mulching them back into "
+                "the lawn."),
+    "bed_weeding": "We pull the weeds in your garden beds on every visit.",
+    "spring_cleanup": ("Clear out leaves, sticks and winter debris from the lawn and beds to start "
+                       "the season clean."),
+    "fertilizer": "A seasonal program to feed the lawn and keep weeds down.",
+    "bed_edging": "Cut a clean, crisp edge around your garden beds.",
+    "hedge_trimming": "Shape and trim your hedges and shrubs so they look neat and healthy.",
+    "fall_cleanup": "Clear the leaves from your lawn and beds before winter.",
+}
+# when the owner hears who's interested in each seasonal service (month, day)
+MOWING_SEASONAL_REMINDERS = {"spring_cleanup": (3, 1), "fertilizer": (3, 15), "bed_edging": (4, 1),
+                             "hedge_trimming": (6, 1), "fall_cleanup": (9, 1)}
+MOWING_DEFAULT_SEASON = ((4, 15), (10, 31))
+MOWING_POLICY_URL = "rplandscaping.org/mowing2027policy"
+
+
+def _iso_date(value: Any, label: str) -> str:
+    from datetime import date
+    if not isinstance(value, str):
+        raise TemplateError(f"{label} must be a date (YYYY-MM-DD).")
+    try:
+        return date.fromisoformat(value.strip()[:10]).isoformat()
+    except ValueError as exc:
+        raise TemplateError(f"{label} must be a date (YYYY-MM-DD).") from exc
+
+
+def mowing_default_season(today=None) -> tuple[str, str]:
+    """the next season that hasn't ended yet"""
+    from datetime import date
+    today = today or date.today()
+    (sm, sd), (em, ed) = MOWING_DEFAULT_SEASON
+    year = today.year if today <= date(today.year, em, ed) else today.year + 1
+    return date(year, sm, sd).isoformat(), date(year, em, ed).isoformat()
+
+
+def mowing_season_text(details: Optional[dict]) -> str:
+    from datetime import date
+    details = details or {}
+    try:
+        start, end = date.fromisoformat(details["seasonStart"]), date.fromisoformat(details["seasonEnd"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if start.year == end.year:
+        return f"{start:%B} {start.day} to {end:%B} {end.day}, {end.year}"
+    return f"{start:%B} {start.day}, {start.year} to {end:%B} {end.day}, {end.year}"
+
+
+def mowing_per_mow(details: Optional[dict], frequency: Optional[str] = None) -> float:
+    """one mow's price: the frequency's price plus the picked, priced add-ons"""
+    details = details or {}
+    selection = details.get("selection") or {}
+    freq = frequency or selection.get("frequency")
+    total = float((details.get("frequencyPrices") or {}).get(freq) or 0) if freq in MOWING_FREQUENCIES else 0.0
+    prices = details.get("addOnPrices") or {}
+    for key in MOWING_ADD_ONS:
+        if key in (selection.get("addOns") or []) and prices.get(key) is not None:
+            total += float(prices[key])
+    return total
+
+
+class MowingTemplate:
+    key = "mowing"
+    name = "Mowing"
+    allows_deposit = False
+    policy_document_id = "mowing_policy"
+
+    def public_groups(self, details: Optional[dict]) -> list[dict]:
+        details = details or {}
+        freq_prices = details.get("frequencyPrices") or {}
+        add_prices = details.get("addOnPrices") or {}
+        seasonal_prices = details.get("seasonalPrices") or {}
+
+        def option(key: str, price: Any, note: str, price_text: str = "") -> dict:
+            out = {"key": key, "name": MOWING_NAMES[key], "description": MOWING_DESCRIPTIONS[key],
+                   "price": price, "note": note}
+            if price_text:
+                out["priceText"] = price_text
+            return out
+
+        return [
+            {"key": "frequency", "title": "How often should we mow?", "mode": "one", "required": True,
+             "options": [option(k, freq_prices[k], "Per mow") for k in MOWING_FREQUENCIES
+                         if freq_prices.get(k) is not None]},
+            {"key": "addOns", "title": "Add to every mow (optional)", "mode": "many", "required": False,
+             "options": [option(k, add_prices.get(k), "Added to each mow" if add_prices.get(k) is not None
+                                else "We'll price this with you before we add it.")
+                         for k in MOWING_ADD_ONS]},
+            {"key": "interested", "title": "Interested in anything else this year? (optional)", "mode": "many",
+             "required": False, "interestOnly": True,
+             "note": "No commitment. We'll reach out with a price when the time of year comes.",
+             "options": [option(k, seasonal_prices.get(k), "Quoted and billed on its own.",
+                                f"From ${float(seasonal_prices[k]):,.2f}" if seasonal_prices.get(k) is not None
+                                else "Quote later")
+                         for k in MOWING_SEASONAL]},
+        ]
+
+    def public_picks(self, details: Optional[dict]) -> dict:
+        selection = (details or {}).get("selection") or {}
+        return {"frequency": selection.get("frequency"), "addOns": list(selection.get("addOns") or []),
+                "interested": list(selection.get("interested") or [])}
+
+    def public_info(self, details: Optional[dict]) -> dict:
+        season = mowing_season_text(details)
+        return {
+            "totalLabel": "Per mow",
+            "totalNote": ((f"Your season: {season}. " if season else "")
+                          + "Billed after each mow. Your last mow of the season is free when you stay "
+                            "with us the whole season."),
+        }
+
+    def _check_selection(self, given: Any, details: Optional[dict], strict: bool) -> dict:
+        if not isinstance(given, dict):
+            raise TemplateError("Pick your options first.")
+        details = details or {}
+        frequency = given.get("frequency")
+        add_ons = given.get("addOns") or []
+        interested = given.get("interested") or []
+        offered = {k for k, v in (details.get("frequencyPrices") or {}).items() if v is not None}
+        if frequency is None:
+            if strict:
+                raise TemplateError("Choose how often we should mow.")
+        elif frequency not in MOWING_FREQUENCIES or (strict and frequency not in offered):
+            raise TemplateError("Choose how often we should mow.")
+        if not isinstance(add_ons, list) or any(a not in MOWING_ADD_ONS for a in add_ons):
+            raise TemplateError("Unknown add-on.")
+        if not isinstance(interested, list) or any(i not in MOWING_SEASONAL for i in interested):
+            raise TemplateError("Unknown service.")
+        return {"frequency": frequency, "addOns": [k for k in MOWING_ADD_ONS if k in add_ons],
+                "interested": [k for k in MOWING_SEASONAL if k in interested]}
+
+    def selection_from_public(self, picks: Any, details: Optional[dict]) -> dict:
+        return self._check_selection(picks, details, strict=True)
+
+    def with_selection(self, details: Optional[dict], selection: Optional[dict]) -> dict:
+        return {**(details or {}),
+                "selection": selection or {"frequency": None, "addOns": [], "interested": []}}
+
+    def describe(self) -> dict:
+        def opts(catalog: dict) -> list[dict]:
+            return [{"key": k, "name": MOWING_NAMES[k], "defaultPrice": v} for k, v in catalog.items()]
+        start, end = mowing_default_season()
+        return {
+            "key": self.key,
+            "name": self.name,
+            "description": (
+                "A full-season mowing contract priced PER MOW. The client picks weekly or every other week "
+                "(only frequencies with a price are offered), any per-mow add-ons (a null price = "
+                "'we'll price it with you', not added to the total), and can mark interest in seasonal "
+                "services, which are never part of the total. Every visit includes mowing, trimming, "
+                "edging and blowing off hardscapes. Billed after each mow; the last mow of the season is "
+                "free for a full season. No line items, no discount, no deposit. "
+                f"Season defaults to {start} to {end}."),
+            "options": {"frequencies": opts(MOWING_FREQUENCIES), "addOns": opts(MOWING_ADD_ONS),
+                        "seasonal": opts(MOWING_SEASONAL)},
+            "detailsField": {
+                "frequency_prices": "{weekly|biweekly: price per mow or null (not offered)}",
+                "add_on_prices": "{add-on key: price per mow or null (priced later)}",
+                "seasonal_prices": "{seasonal key: starting price or null (quote later)}",
+                "season_start": "YYYY-MM-DD", "season_end": "YYYY-MM-DD",
+                "selection": "{frequency: key or null, addOns: [keys], interested: [keys]}",
+                "note": "Any field you leave out keeps its current value.",
+            },
+        }
+
+    def build_details(self, details: Optional[dict], existing: Optional[dict] = None) -> dict:
+        details = details or {}
+        if not isinstance(details, dict):
+            raise TemplateError("mowing must be an object.")
+        unknown = set(details) - {"frequency_prices", "add_on_prices", "seasonal_prices", "season_start",
+                                  "season_end", "selection"}
+        if unknown:
+            raise TemplateError(f"Unknown mowing fields: {', '.join(sorted(unknown))}.")
+        existing = existing or {}
+        prices = FallCleanupTemplate._prices
+        freq = prices(details.get("frequency_prices"), MOWING_FREQUENCIES, existing.get("frequencyPrices"),
+                      "frequency")
+        add_ons = prices(details.get("add_on_prices"), MOWING_ADD_ONS, existing.get("addOnPrices"), "add-on")
+        seasonal = prices(details.get("seasonal_prices"), MOWING_SEASONAL, existing.get("seasonalPrices"),
+                          "seasonal")
+        default_start, default_end = mowing_default_season()
+        start = _iso_date(details["season_start"], "season_start") if "season_start" in details \
+            else existing.get("seasonStart") or default_start
+        end = _iso_date(details["season_end"], "season_end") if "season_end" in details \
+            else existing.get("seasonEnd") or default_end
+        if end <= start:
+            raise TemplateError("The season has to end after it starts.")
+        out = {"frequencyPrices": freq, "addOnPrices": add_ons, "seasonalPrices": seasonal,
+               "seasonStart": start, "seasonEnd": end}
+        selection = existing.get("selection") or {"frequency": None, "addOns": [], "interested": []}
+        if "selection" in details:
+            selection = self._check_selection(details["selection"] or {}, out, strict=False)
+        out["selection"] = selection
+        return out
+
+    def subtotal(self, services: list[dict], details: Optional[dict]) -> float:
+        return mowing_per_mow(details) + services_sum(services)
+
+    def has_subtotal(self, details: Optional[dict]) -> bool:
+        return ((details or {}).get("selection") or {}).get("frequency") in MOWING_FREQUENCIES
+
+    def default_terms(self, company_name: str) -> str:
+        """MowingCatalog.defaultTerms"""
+        business = f"the {company_name.strip()}" if company_name.strip() else "our"
+        return ("This is a full-season agreement, priced per mow. Each mow is billed after it's done, and the "
+                "last mow of the season is free when you stay with us the whole season. Invoices unpaid after "
+                "7 days, without a payment arrangement made ahead of time, incur a one-time 10% late fee. "
+                f"By approving this estimate, you agree to {business} Lawn Mowing Policy (2027), which is "
+                f"provided with this estimate and can also be found at {MOWING_POLICY_URL}.")
+
+
 def _trim_number(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
@@ -363,6 +592,10 @@ def billable_services(estimate: dict) -> list[dict]:
                 items.append({"name": prefix + FALL_CLEANUP_NAMES[key], "price": float(prices[key]),
                               "description": "", "unitPrice": None, "quantity": None, "unit": None})
         subtotal = sum(i["price"] for i in items) + services_sum(services)
+    elif estimate.get("type") == "mowing":
+        details = estimate.get("mowing") or {}
+        items = mowing_visit_items(details)
+        subtotal = sum(i["price"] for i in items) + services_sum(services)
     else:
         subtotal = services_sum(services)
     items.extend(services)
@@ -375,19 +608,58 @@ def billable_services(estimate: dict) -> list[dict]:
     return items
 
 
+def _line(name: str, price: float, description: str = "") -> dict:
+    return {"name": name, "price": price, "description": description,
+            "unitPrice": None, "quantity": None, "unit": None}
+
+
+def mowing_visit_items(details: Optional[dict], frequency_price_of: Optional[str] = None,
+                       free_mow: bool = False) -> list[dict]:
+    """the line items for one mow (Estimate.billableServices for a mowing
+    estimate; also what each scheduled visit and its invoice carry).
+    frequency_price_of bills the mow at another frequency's rate (a weekly
+    client's mow after a skipped week is billed at the every-other-week
+    rate); free_mow makes the mow itself $0 (the free final mow)."""
+    details = details or {}
+    selection = details.get("selection") or {}
+    freq = selection.get("frequency")
+    if freq not in MOWING_FREQUENCIES:
+        return []
+    prices = details.get("frequencyPrices") or {}
+    rate_key = frequency_price_of if prices.get(frequency_price_of) is not None else freq
+    price = float(prices.get(rate_key) or 0)
+    name = f"Lawn Mowing ({MOWING_NAMES[freq]})"
+    if free_mow:
+        items = [_line("Final Mow of the Season (free)", 0.0,
+                       f"Normally ${price:,.2f}. Thanks for staying with us all season.")]
+    elif rate_key != freq:
+        items = [_line(name, price, f"Billed at the {MOWING_NAMES[rate_key].lower()} rate after a skipped week.")]
+    else:
+        items = [_line(name, price, "Mowing, trimming, edging and blowing off hard surfaces.")]
+    add_prices = details.get("addOnPrices") or {}
+    for key in MOWING_ADD_ONS:
+        if key in (selection.get("addOns") or []) and add_prices.get(key) is not None:
+            items.append(_line(MOWING_NAMES[key], float(add_prices[key])))
+    return items
+
+
 TEMPLATES: dict[str, Any] = {
     "standard": StandardLikeTemplate(key="standard", name="Standard"),
     "fall_cleanup": FallCleanupTemplate(),
+    "mowing": MowingTemplate(),
 }
+
+DETAILS_FIELDS = {"fall_cleanup": "fallCleanup", "mowing": "mowing"}
 
 
 def details_of(estimate: dict) -> Optional[dict]:
     """the template-specific details stored on an estimate"""
-    return estimate.get("fallCleanup") if (estimate.get("type") or "standard") == "fall_cleanup" else None
+    field = DETAILS_FIELDS.get((estimate.get("type") or "standard"))
+    return estimate.get(field) if field else None
 
 
 def details_field(template_key: str) -> Optional[str]:
-    return "fallCleanup" if template_key == "fall_cleanup" else None
+    return DETAILS_FIELDS.get(template_key)
 
 
 def estimate_total(estimate: dict, details: Optional[dict] = None) -> float:

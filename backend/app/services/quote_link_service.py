@@ -205,7 +205,13 @@ def _notify(kind: str, title: str, body: str, estimate_id: str) -> None:
 
 
 def _template_label(estimate: dict) -> str:
-    return "fall cleanup " if (estimate.get("type") or "") == "fall_cleanup" else ""
+    return {"fall_cleanup": "fall cleanup ", "mowing": "mowing "}.get(estimate.get("type") or "", "")
+
+
+def _public_info(template, details: Optional[dict]) -> dict:
+    """template wording for the quote page's total (e.g. mowing: "Per mow")"""
+    info = getattr(template, "public_info", None)
+    return info(details) if info and details is not None else {}
 
 
 # ---------- who the client is, and how to reach them ----------
@@ -520,6 +526,8 @@ def _lines_with_descriptions(estimate: dict) -> list[dict]:
     if details is not None:
         picks = template.public_picks(details)
         for group in template.public_groups(details):
+            if group.get("interestOnly"):
+                continue
             chosen = picks.get(group["key"])
             chosen = chosen if isinstance(chosen, list) else [chosen] if chosen else []
             for option in group["options"]:
@@ -539,11 +547,19 @@ def _summary(estimate: dict) -> dict:
     amount = templates.discount_amount(discount, subtotal)
     lines = _lines_with_descriptions(estimate)
     picks = template.public_picks(details) if details is not None else {}
+    info = _public_info(template, details)
+    interested = []
+    if details is not None:
+        for group in template.public_groups(details):
+            if group.get("interestOnly"):
+                chosen = picks.get(group["key"]) or []
+                interested += [o["name"] for o in group["options"] if o["key"] in chosen]
     return {
         "lines": lines, "subtotal": round(subtotal, 2), "discountAmount": amount,
         "discountLabel": templates.discount_label(discount) if discount else "",
         "total": templates.estimate_total(estimate), "uponRequest": any(l.get("price") is None for l in lines),
-        "totalNote": "Billed 50% after each visit." if picks.get("package") == "both" else "",
+        "totalNote": "Billed 50% after each visit." if picks.get("package") == "both" else info.get("totalNote", ""),
+        "totalLabel": info.get("totalLabel", ""), "interested": interested,
     }
 
 
@@ -587,6 +603,7 @@ def public_view(token: str, preview: bool = False) -> dict:
                                     "lines": summary["lines"], "total": summary["total"],
                                     "subtotal": summary["subtotal"], "discountAmount": summary["discountAmount"],
                                     "discountLabel": summary["discountLabel"], "totalNote": summary["totalNote"],
+                                    "totalLabel": summary["totalLabel"], "interested": summary["interested"],
                                     "depositText": _deposit_text(estimate, summary["total"])}}
 
     discount = estimate.get("discount") or None
@@ -595,6 +612,7 @@ def public_view(token: str, preview: bool = False) -> dict:
         "picks": template.public_picks(details) if details is not None else {},
         "lines": [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)],
         "linesTitle": "Additional work" if template.key == "fall_cleanup" else "Services",
+        **_public_info(template, details),
         "discount": {"type": discount.get("type"), "value": discount.get("value"),
                      "label": templates.discount_label(discount)} if discount else None,
         "policy": _policy(template),
@@ -758,8 +776,11 @@ def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed
     contact = _contact(estimate)
     number = _str(estimate.get("estimateNumber"))
     extra = " (plus items priced on request)" if summary["uponRequest"] else ""
+    per = f" {summary['totalLabel'].lower()}" if summary["totalLabel"] else ""
+    interest = f" Interested in: {', '.join(summary['interested'])}." if summary["interested"] else ""
     _notify(NOTIFY_APPROVED, f"{contact['name']} approved {number} - schedule it",
-            f"Approved online at ${total:,.2f}{extra}, signed by {name}. Tap to schedule the work.", link["id"])
+            f"Approved online at ${total:,.2f}{per}{extra}, signed by {name}.{interest} Tap to schedule the work.",
+            link["id"])
     _confirm(link, priced | estimate_changes, contact, approval)
     return {"approved": True, "total": total}
 
@@ -884,6 +905,49 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
     }
 
 
+def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
+    """EstimateMowingPdf.body's content (estimate_mowing_pdf.dart)"""
+    selection = details.get("selection") or {}
+    freq_prices = details.get("frequencyPrices") or {}
+    add_prices = details.get("addOnPrices") or {}
+    seasonal_prices = details.get("seasonalPrices") or {}
+    add_ons, interested = set(selection.get("addOns") or []), set(selection.get("interested") or [])
+
+    def price(value: Any, missing: str) -> str:
+        return missing if value is None else quote_pdf.money(float(value))
+
+    breakdown, upon_request = [], False
+    freq = selection.get("frequency")
+    if freq in templates.MOWING_FREQUENCIES:
+        breakdown.append([f"Mowing: {templates.MOWING_NAMES[freq]}", price(freq_prices.get(freq), "Upon Request")])
+    for key in templates.MOWING_ADD_ONS:
+        if key in add_ons:
+            upon_request = upon_request or add_prices.get(key) is None
+            breakdown.append([f"Add-on: {templates.MOWING_NAMES[key]}", price(add_prices.get(key), "Upon Request")])
+    season = templates.mowing_season_text(details)
+    return {
+        "cards": [{"title": "Mowing Frequency", "hint": "Choose one", "options": [
+            {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
+             "price": price(freq_prices.get(k), "Not offered") + (" / mow" if freq_prices.get(k) is not None else ""),
+             "selected": k == freq} for k in templates.MOWING_FREQUENCIES]}],
+        "tables": [
+            {"title": "Add to Every Mow", "hint": "Add any", "header": "Add-on (per mow)", "rows": [
+                {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
+                 "price": price(add_prices.get(k), "Upon Request"), "checked": k in add_ons}
+                for k in templates.MOWING_ADD_ONS]},
+            {"title": "Seasonal Services", "hint": "Interested? Quoted separately", "header": "Service", "rows": [
+                {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
+                 "price": (f"From {quote_pdf.money(float(seasonal_prices[k]))}"
+                           if seasonal_prices.get(k) is not None else "Quote later"),
+                 "checked": k in interested}
+                for k in templates.MOWING_SEASONAL]},
+        ],
+        "breakdown": breakdown,
+        "totalText": f"Per mow: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
+        "visitText": (f"Season: {season}. " if season else "") + "Last mow of the season free.",
+    }
+
+
 def approval_pdf_fields(approval: dict, estimate: dict, link: Optional[dict] = None) -> dict:
     """the Client Approval section; the app's estimate_pdf_service.dart builds the same lines"""
     at = _local(_as_datetime(approval.get("approvedAt")))
@@ -916,13 +980,14 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     template = templates.get_template(estimate.get("type"))
     details = templates.details_of(estimate)
     fall_cleanup = template.key == "fall_cleanup" and details is not None
+    mowing = template.key == "mowing" and details is not None
     summary = _summary(estimate)
     total = float(approval.get("total", summary["total"]))
 
     email = _real_email(client.get("email"))
     if client:
         bill_to = [_client_name(client)]
-        if fall_cleanup:
+        if fall_cleanup or mowing:
             bill_to += [email] if email else []
             bill_to += [f"Service address: {contact['address']}"] if contact["address"] else []
         else:
@@ -940,8 +1005,8 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     status = _str(estimate.get("status")) or "pending"
     return quote_pdf.build({
         "business": _business(), "logoBase64": _str(owner.get("logo_base64")),
-        "kind": "fall_cleanup" if fall_cleanup else "standard",
-        "title": "FALL CLEANUP ESTIMATE" if fall_cleanup else "ESTIMATE",
+        "kind": "fall_cleanup" if fall_cleanup else "mowing" if mowing else "standard",
+        "title": "FALL CLEANUP ESTIMATE" if fall_cleanup else "MOWING ESTIMATE" if mowing else "ESTIMATE",
         "stamp": "APPROVED" if status == "approved" else None,
         "number": _str(estimate.get("estimateNumber")),
         "issued": _pdf_date(created), "validUntil": _pdf_date(created + timedelta(days=30)) if created else "",
@@ -952,7 +1017,8 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
         "discountAmount": summary["discountAmount"], "total": total,
         "depositText": (f"Deposit due to begin work ({float(deposit):.0f}%): {quote_pdf.money(total * float(deposit) / 100)}"
                         if deposit else ""),
-        "fallCleanup": _fall_cleanup_pdf(estimate, details, total) if fall_cleanup else None,
+        "fallCleanup": _fall_cleanup_pdf(estimate, details, total) if fall_cleanup
+        else _mowing_pdf(estimate, details, total) if mowing else None,
         "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
         "approval": approval_pdf_fields(approval, estimate, link),
         "policy": policy,

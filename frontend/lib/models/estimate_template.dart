@@ -37,6 +37,12 @@ class EstimateTemplate {
       icon: Icons.eco_outlined,
       allowsDeposit: false,
     ),
+    EstimateTemplate(
+      key: EstimateType.mowing,
+      label: 'Mowing',
+      icon: Icons.grass_outlined,
+      allowsDeposit: false,
+    ),
   ];
 
   static EstimateTemplate of(String key) =>

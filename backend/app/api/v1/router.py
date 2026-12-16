@@ -7,6 +7,7 @@ from app.api.v1.routes import (
     contracts,
     integrations,
     lead_webhooks,
+    mowing,
     password_reset,
     photos,
     quote_links,
@@ -23,3 +24,4 @@ api_router.include_router(integrations.router, prefix="/integrations", tags=["in
 api_router.include_router(lead_webhooks.router, prefix="/integrations", tags=["integrations"])
 api_router.include_router(assistant_oauth.router, prefix="/assistant-oauth", tags=["assistant"])
 api_router.include_router(quote_links.router, tags=["quotes"])
+api_router.include_router(mowing.router, tags=["mowing"])

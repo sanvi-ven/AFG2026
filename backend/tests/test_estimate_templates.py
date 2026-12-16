@@ -80,6 +80,59 @@ def test_quote_page_hooks():
     assert t.estimate_total({"services": [{"price": 10}, {"price": 5.5}]}) == 15.5
 
 
+MOWING_DART = Path(__file__).resolve().parents[2] / "frontend/lib/models/mowing.dart"
+
+
+def _dart_mowing_section(source: str, name: str) -> dict:
+    match = re.search(rf"static const {name} = <MowingOption>\[(.*?)\n  \];", source, re.S)
+    assert match, f"couldn't find MowingCatalog.{name}"
+    options = {}
+    for block in re.findall(r"MowingOption\((.*?)\n    \)", match.group(1), re.S):
+        key = re.search(r"key: '([^']+)'", block).group(1)
+        name_ = re.search(r"name: '([^']+)'", block).group(1)
+        desc = re.search(r"description:\s*((?:'[^']*'\s*)+),", block, re.S)
+        options[key] = (name_, "".join(re.findall(r"'([^']*)'", desc.group(1))) if desc else "")
+    return options
+
+
+def test_mowing_catalog_matches_app():
+    source = MOWING_DART.read_text()
+    for name, backend in [("frequencies", t.MOWING_FREQUENCIES), ("addOns", t.MOWING_ADD_ONS),
+                          ("seasonal", t.MOWING_SEASONAL)]:
+        dart = _dart_mowing_section(source, name)
+        assert list(dart) == list(backend), f"{name} keys/order differ: app {list(dart)} vs backend {list(backend)}"
+        for key, (dart_name, dart_desc) in dart.items():
+            assert t.MOWING_NAMES[key] == dart_name, f"{key} name differs"
+            assert t.MOWING_DESCRIPTIONS[key] == dart_desc, f"{key} description differs"
+    assert f"policyUrl = '{t.MOWING_POLICY_URL}'" in source
+    # the rules' allowed selection keys must match too
+    rules = (Path(__file__).resolve().parents[2] / "firestore.rules").read_text()
+    for key in [*t.MOWING_FREQUENCIES, *t.MOWING_ADD_ONS, *t.MOWING_SEASONAL]:
+        assert f"'{key}'" in rules, f"{key} missing from firestore.rules"
+
+
+def test_mowing_math():
+    tpl = t.get_template("mowing")
+    details = tpl.build_details({"frequency_prices": {"weekly": 45, "biweekly": 55},
+                                 "add_on_prices": {"bagging": 10},
+                                 "selection": {"frequency": "weekly", "addOns": ["bagging", "bed_weeding"],
+                                               "interested": ["fall_cleanup"]}})
+    est = {"type": "mowing", "services": [], "mowing": details}
+    assert t.estimate_total(est) == 55.0  # 45 + 10; bed weeding has no price yet
+    assert [g["key"] for g in tpl.public_groups(details)] == ["frequency", "addOns", "interested"]
+    free = t.mowing_visit_items(details, free_mow=True)
+    assert free[0]["price"] == 0 and sum(i["price"] for i in free) == 10.0  # add-ons still charged
+    biweekly = t.mowing_visit_items(details, frequency_price_of="biweekly")
+    assert biweekly[0]["price"] == 55.0
+    for bad in [{}, {"frequency": "daily"}, {"frequency": "weekly", "addOns": ["nope"]},
+                {"frequency": "weekly", "interested": ["bagging"]}]:
+        try:
+            tpl.selection_from_public(bad, details)
+            raise AssertionError(f"accepted {bad}")
+        except t.TemplateError:
+            pass
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in dict(globals()).items() if k.startswith("test_")]:
         fn()

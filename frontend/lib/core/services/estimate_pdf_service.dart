@@ -16,6 +16,7 @@ import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
 import 'client_profile_service.dart';
 import 'estimate_fall_cleanup_pdf.dart';
+import 'estimate_mowing_pdf.dart';
 import 'legal_document_service.dart';
 import 'owner_settings_service.dart';
 import 'pdf_download_service.dart';
@@ -110,12 +111,15 @@ class EstimatePdfService {
         depositPercent != null ? estimate.total * depositPercent / 100 : null;
 
     LegalDocument? policy;
-    if (estimate.isFallCleanup) {
-      policy = await LegalDocumentService.fetchDocument(
-          LegalDocumentIds.fallCleanupPolicy);
+    if (estimate.isFallCleanup || estimate.isMowing) {
+      final policyName =
+          estimate.isMowing ? 'Lawn Mowing Policy' : 'Fall Cleanup Policy';
+      policy = await LegalDocumentService.fetchDocument(estimate.isMowing
+          ? LegalDocumentIds.mowingPolicy
+          : LegalDocumentIds.fallCleanupPolicy);
       if (policy == null || policy.content.trim().isEmpty) {
         throw Exception(
-            'The Fall Cleanup Policy could not be loaded, so it could not be '
+            'The $policyName could not be loaded, so it could not be '
             'attached. Check Owner Settings > Manage Legal Documents.');
       }
     }
@@ -136,7 +140,11 @@ class EstimatePdfService {
               ownerSettings: ownerSettings, logoBytes: logoBytes),
           pw.SizedBox(height: 18),
           pw.Text(
-            estimate.isFallCleanup ? 'FALL CLEANUP ESTIMATE' : 'ESTIMATE',
+            estimate.isFallCleanup
+                ? 'FALL CLEANUP ESTIMATE'
+                : estimate.isMowing
+                    ? 'MOWING ESTIMATE'
+                    : 'ESTIMATE',
             style: pw.TextStyle(
                 fontSize: 22,
                 fontWeight: pw.FontWeight.bold,
@@ -147,7 +155,7 @@ class EstimatePdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Expanded(
-                  child: estimate.isFallCleanup
+                  child: estimate.isFallCleanup || estimate.isMowing
                       ? EstimateFallCleanupPdf.billTo(
                           client: client, fallbackClientId: estimate.clientId)
                       : PdfLayoutHelpers.buildBillTo(
@@ -166,7 +174,9 @@ class EstimatePdfService {
             ],
           ),
           pw.SizedBox(height: 18),
-          if (estimate.isFallCleanup)
+          if (estimate.isMowing)
+            ...EstimateMowingPdf.body(estimate)
+          else if (estimate.isFallCleanup)
             ...EstimateFallCleanupPdf.body(estimate)
           else ...[
             PdfLayoutHelpers.buildItemsTable(
