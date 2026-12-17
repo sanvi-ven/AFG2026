@@ -708,8 +708,8 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
             child: const ListTile(
               title: Text('The client asked to skip'),
               subtitle: Text(
-                  'Not charged. Their next mow costs more (weekly: the every-other-week rate; '
-                  'every other week: 150%). Max 3 a season.'),
+                  'Not charged. Their next mow costs more (weekly: the every-other-week rate, '
+                  'or 125% if none; every other week: 150%). Max 3 a season.'),
             ),
           ),
           SimpleDialogOption(

@@ -14,7 +14,7 @@ contract priced per mow. The owner schedules it as a repeating series
     by themselves unless `auto_send_invoices` is false on the client.
       * A mow right after a mow the client asked to skip (the skipped visit
         is archived with `skipReason: 'client'`) costs more: weekly → the
-        every-other-week rate, every other week → 150%. Max 3 client skips a
+        every-other-week rate (125% if none), every other week → 150%. Max 3 client skips a
         season (enforced by the app's Skip button). Weather skips: no change.
   - Payment hold: a per-mow client with 2 unpaid mowing invoices gets no
     more mows until one is paid (`payment_holds`, `paymentHold` on jobs).

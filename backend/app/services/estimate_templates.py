@@ -618,8 +618,9 @@ def mowing_visit_items(details: Optional[dict], after_skip: bool = False,
     """the line items for one mow (Estimate.billableServices for a mowing
     estimate; also what each scheduled visit and its invoice carry).
     after_skip: the mow right after a week the client asked to skip. A weekly
-    client pays the every-other-week rate (150% of weekly if every other week
-    wasn't priced); an every-other-week client pays 150% of their rate.
+    client pays the every-other-week rate (125% of weekly if every other week
+    wasn't priced); an every-other-week client pays 150% of their rate (four
+    weeks without a mow).
     free_mow makes the mow itself $0 (the free final mow)."""
     details = details or {}
     selection = details.get("selection") or {}
@@ -636,7 +637,9 @@ def mowing_visit_items(details: Optional[dict], after_skip: bool = False,
         items = [_line(name, float(prices["biweekly"]),
                        "Billed at the every-other-week rate after a skipped week.")]
     elif after_skip:
-        items = [_line(name, round_half_up_cents(base * 1.5) / 100, "Billed at 150% after a skipped week (longer grass).")]
+        pct = 150 if freq == "biweekly" else 125
+        items = [_line(name, round_half_up_cents(base * pct / 100) / 100,
+                       f"Billed at {pct}% after a skipped mow (longer grass).")]
     else:
         items = [_line(name, base, "Mowing, trimming, edging and blowing off hard surfaces.")]
     add_prices = details.get("addOnPrices") or {}

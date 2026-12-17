@@ -126,7 +126,7 @@ def test_mowing_math():
     bi = dict(details, selection=dict(details["selection"], frequency="biweekly"))
     assert t.mowing_visit_items(bi, after_skip=True)[0]["price"] == 82.5  # biweekly: 150%
     only_weekly = dict(details, frequencyPrices={"weekly": 45, "biweekly": None})
-    assert t.mowing_visit_items(only_weekly, after_skip=True)[0]["price"] == 67.5
+    assert t.mowing_visit_items(only_weekly, after_skip=True)[0]["price"] == 56.25  # weekly, no biweekly: 125%
     for bad in [{}, {"frequency": "daily"}, {"frequency": "weekly", "addOns": ["nope"]},
                 {"frequency": "weekly", "interested": ["bagging"]}]:
         try:
