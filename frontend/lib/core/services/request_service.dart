@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/request.dart';
 import 'comms_service.dart';
 import 'owner_settings_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages work requests — the pre-estimate intake pipeline. Creation has no
 /// auth guard (mirrors ClientProfileService.createSignup) since brand-new,
@@ -16,7 +17,7 @@ class RequestService {
 
   /// stream all requests, newest first
   static Stream<List<Request>> watchAllRequests() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final requests = snapshot.docs.map((doc) => Request.fromMap({...doc.data(), 'id': doc.id})).toList();
       requests.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return requests;

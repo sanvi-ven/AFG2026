@@ -447,7 +447,17 @@ def sweep(now: Optional[datetime] = None) -> dict:
     if not configured():
         return counts
     now = now or _now()
-    for doc in _where(STATE):
+    # runs every 5 minutes: read only leads still waiting on a reply (a range
+    # filter skips docs whose pendingAt is null), never the whole collection
+    repo = _state_repo()
+    if repo.db is None:
+        waiting = [d for d in _where(STATE) if d.get("pendingAt")]
+    else:
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        epoch = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        waiting = [d.to_dict() | {"id": d.id} for d in
+                   repo.db.collection(STATE).where(filter=FieldFilter("pendingAt", ">", epoch)).stream()]
+    for doc in waiting:
         pending = _as_datetime(doc.get("pendingAt"))
         if pending and now - pending > timedelta(minutes=2):
             result = process(_str(doc.get("requestId") or doc.get("id")), now)
@@ -465,10 +475,10 @@ def followups_daily(now: Optional[datetime] = None) -> dict:
     if local.hour < FOLLOW_UP_HOUR or local.hour >= BUSINESS_END_HOUR:
         return counts
     repo, today = _state_repo(), local.date().isoformat()
-    marker = repo.get_by_id("_followups") or {}
-    if marker.get("date") == today:
+    stored = repo.get_by_id("_followups")
+    if (stored or {}).get("date") == today:
         return counts
-    if repo.get_by_id("_followups") is None:
+    if stored is None:
         repo.create_with_id("_followups", {"date": today, "at": now})
     else:
         repo.update("_followups", {"date": today, "at": now})

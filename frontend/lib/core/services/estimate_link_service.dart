@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../config/app_config.dart';
 import 'api_client.dart';
+import 'shared_snapshots.dart';
 
 /// an estimate's online quote link (`estimate_links/{estimateId}`), written
 /// by the backend (services/quote_link_service.py). The client opens it with
@@ -138,7 +139,7 @@ class EstimateLinkService {
   /// firestore.rules, and the rule doesn't read resource, so a missing doc
   /// is just null here)
   static Stream<EstimateLink?> watch(String estimateId) {
-    return _collection.doc(estimateId).snapshots().map((snap) {
+    return _collection.doc(estimateId).sharedSnapshots().map((snap) {
       final data = snap.data();
       return snap.exists && data != null
           ? EstimateLink.fromMap(snap.id, data)

@@ -5,6 +5,7 @@ import '../../models/mowing.dart';
 import '../../models/scheduled_work.dart';
 import '../config/app_config.dart';
 import 'api_client.dart';
+import 'shared_snapshots.dart';
 
 /// mowing contracts after approval. The backend (services/mowing_service.py)
 /// sends the schedule message and the "on the way" heads-up, and bills each
@@ -90,7 +91,7 @@ class MowingService {
     return _firestore
         .collection('client_signups')
         .doc(clientId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snap) {
       final data = snap.data() ?? const <String, dynamic>{};
       return (
@@ -107,7 +108,7 @@ class MowingService {
         .collection('estimates')
         .where('clientId', isEqualTo: clientId)
         .where('type', isEqualTo: 'mowing')
-        .snapshots()
+        .sharedSnapshots()
         .map((snap) {
       final keys = <String>{};
       for (final doc in snap.docs) {

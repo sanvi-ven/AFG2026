@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/checklist_template.dart';
+import 'shared_snapshots.dart';
 
 /// manages the owner's reusable job checklist templates in firestore
 class ChecklistTemplateService {
@@ -12,7 +13,7 @@ class ChecklistTemplateService {
 
   /// stream all templates, sorted by name
   static Stream<List<ChecklistTemplate>> watchAllTemplates() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final templates = snapshot.docs
           .map((doc) => ChecklistTemplate.fromMap({...doc.data(), 'id': doc.id}))
           .toList();

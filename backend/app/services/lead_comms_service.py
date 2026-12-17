@@ -90,28 +90,62 @@ def to_e164(value: Any) -> Optional[str]:
 
 
 _index_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_INDEX_TTL = 600  # seconds; a miss tops up with anything new (see _index)
+
+
+def _add_request(value: dict, r: dict) -> None:
+    rid = _str(r.get("id"))
+    if rid and rid in value["_ids"]:
+        return
+    value["_ids"].add(rid)
+    for key, table in ((phone_key(r.get("phone")), value["phone"]), (email_key(r.get("email")), value["email"])):
+        if key:
+            table.setdefault(key, []).append(r)
+
+
+def _add_client(value: dict, c: dict) -> None:
+    cid = _str(c.get("id"))
+    if pk := phone_key(c.get("phone_number") or c.get("phone")):
+        value["client_phone"].setdefault(pk, cid)
+    if ek := email_key(c.get("email")):
+        value["client_email"].setdefault(ek, cid)
+
+
+def _created_since(collection: str, fields: tuple[str, ...], since: datetime) -> list[dict]:
+    """docs created after `since` (one cheap range query per field)"""
+    db = FirestoreRepository(collection).db
+    if db is None:
+        return []
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    rows = []
+    for field in fields:
+        for doc in db.collection(collection).where(filter=FieldFilter(field, ">", since)).stream():
+            rows.append((doc.to_dict() or {}) | {"id": doc.id})
+    return rows
 
 
 def _index(fresh: bool = False) -> dict:
-    """phone/email → requests and clients, cached briefly (webhooks can come
-    in bursts and every match would otherwise rescan both collections)"""
-    if not fresh and _index_cache["value"] is not None and time.time() - _index_cache["at"] < 60:
-        return _index_cache["value"]
-    by_phone: dict[str, list[dict]] = {}
-    by_email: dict[str, list[dict]] = {}
+    """phone/email → requests and clients. Kept for 10 minutes; `fresh`
+    (a lookup that found nothing) reads only what was created since, so an
+    unknown caller or spam text doesn't reread every request and client.
+    The project is on Firebase's free plan (50k reads a day)."""
+    cached, age = _index_cache["value"], time.time() - _index_cache["at"]
+    if cached is not None and age < _INDEX_TTL and FirestoreRepository("requests").db is not None:
+        if fresh:
+            since = datetime.fromtimestamp(_index_cache["at"], timezone.utc) - timedelta(minutes=10)
+            for r in _created_since("requests", ("createdAt",), since):
+                _add_request(cached, r)
+            for c in _created_since("client_signups", ("created_at", "createdAt"), since):
+                _add_client(cached, c)
+        return cached
+    if cached is not None and age < 60 and not fresh:
+        return cached
+    value: dict[str, Any] = {"phone": {}, "email": {}, "client_phone": {}, "client_email": {}, "_ids": set()}
     for r in _all("requests"):
-        for key, table in ((phone_key(r.get("phone")), by_phone), (email_key(r.get("email")), by_email)):
-            if key:
-                table.setdefault(key, []).append(r)
-    clients_phone: dict[str, str] = {}
-    clients_email: dict[str, str] = {}
+        _add_request(value, r)
     for c in _all("client_signups"):
-        cid = _str(c.get("id"))
-        if pk := phone_key(c.get("phone_number") or c.get("phone")):
-            clients_phone.setdefault(pk, cid)
-        if ek := email_key(c.get("email")):
-            clients_email.setdefault(ek, cid)
-    value = {"phone": by_phone, "email": by_email, "client_phone": clients_phone, "client_email": clients_email}
+        _add_client(value, c)
     _index_cache.update(at=time.time(), value=value)
     return value
 
@@ -156,9 +190,37 @@ def match(phone: Any = None, email: Any = None, fresh: bool = False) -> tuple[Op
     return request, client_id
 
 
+EMAIL_INDEX_DOC = ("comms_index", "emails")
+EMAIL_INDEX_REBUILD = timedelta(hours=6)
+
+
 def known_emails() -> list[str]:
-    idx = _index(fresh=True)
-    return sorted(set(idx["email"]) | set(idx["client_email"]))
+    """the Gmail log script asks for this every 5 minutes. Rereading every
+    request and client each time cost ~288 x (requests + clients) reads a
+    day, a big share of the free plan's 50k. So the list is saved in one doc
+    (comms_index/emails), rebuilt in full every 6 hours, and in between only
+    requests/clients created since that build are read (a few reads)."""
+    repo = FirestoreRepository(EMAIL_INDEX_DOC[0])
+    if repo.db is None:
+        idx = _index(fresh=True)
+        return sorted(set(idx["email"]) | set(idx["client_email"]))
+    now = datetime.now(timezone.utc)
+    ref = repo.db.collection(EMAIL_INDEX_DOC[0]).document(EMAIL_INDEX_DOC[1])
+    snap = ref.get()
+    saved = snap.to_dict() if snap.exists else {}
+    built = _as_datetime((saved or {}).get("builtAt"))
+    if not built or now - built > EMAIL_INDEX_REBUILD:
+        idx = _index(fresh=True)
+        emails = sorted(set(idx["email"]) | set(idx["client_email"]))
+        ref.set({"emails": emails, "builtAt": now})
+        return emails
+    emails = set((saved or {}).get("emails") or [])
+    since = built - timedelta(minutes=10)
+    for row in _created_since("requests", ("createdAt",), since) + \
+            _created_since("client_signups", ("created_at", "createdAt"), since):
+        if key := email_key(row.get("email")):
+            emails.add(key)
+    return sorted(emails)
 
 
 # ---------- the log ----------

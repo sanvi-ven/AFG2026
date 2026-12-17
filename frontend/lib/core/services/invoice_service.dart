@@ -8,6 +8,7 @@ import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
 import 'owner_settings_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages invoice data in firestore with real-time updates and conversions
 class InvoiceService {
@@ -47,7 +48,7 @@ class InvoiceService {
       query = query.where('clientId', isEqualTo: clientId.trim());
     }
 
-    return query.snapshots().map((snapshot) {
+    return query.sharedSnapshots().map((snapshot) {
       final invoices = snapshot.docs.map((doc) {
         final data = doc.data();
         return Invoice.fromMap({...data, 'id': doc.id});

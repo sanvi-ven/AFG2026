@@ -4,6 +4,7 @@ import '../../models/employee_profile.dart';
 import '../../models/employment_contract.dart';
 import '../../models/legal_document.dart';
 import 'legal_document_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages employment contract data in firestore. Doc id == employeeId (one
 /// live contract record per employee, like job_completion_forms keying by
@@ -33,7 +34,7 @@ class ContractService {
   }
 
   static Stream<EmploymentContract?> watchContractForEmployee(String employeeId) {
-    return _contractQueryFor(employeeId).snapshots().map((snapshot) {
+    return _contractQueryFor(employeeId).sharedSnapshots().map((snapshot) {
       if (snapshot.docs.isEmpty) return null;
       final doc = snapshot.docs.first;
       return EmploymentContract.fromMap({...doc.data(), 'id': doc.id});
@@ -44,7 +45,7 @@ class ContractService {
   /// be merged client-side against EmployeeProfileService.watchAllProfiles(),
   /// same "one stream, split client-side" approach the archiving feature uses.
   static Stream<List<EmploymentContract>> watchAllContracts() {
-    return _collection.snapshots().map((snapshot) => snapshot.docs
+    return _collection.sharedSnapshots().map((snapshot) => snapshot.docs
         .map((doc) => EmploymentContract.fromMap({...doc.data(), 'id': doc.id}))
         .toList());
   }

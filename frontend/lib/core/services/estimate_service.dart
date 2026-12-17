@@ -9,6 +9,7 @@ import '../../models/mowing.dart';
 import '../../models/invoice.dart';
 import 'invoice_service.dart';
 import 'estimate_link_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages estimate data in firestore with real-time updates and status tracking
 class EstimateService {
@@ -86,7 +87,7 @@ class EstimateService {
       query = query.where('status', whereIn: sentStatuses);
     }
 
-    return query.snapshots().map((snapshot) {
+    return query.sharedSnapshots().map((snapshot) {
       final estimates = snapshot.docs
           .map((doc) {
             final data = doc.data();

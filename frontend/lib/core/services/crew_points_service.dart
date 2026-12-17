@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/crew_points.dart';
+import 'shared_snapshots.dart';
 
 /// the Crew Points Program: seasons, each day's crews, point events, and
 /// challenge tokens. Owner writes almost everything; an employee can only
@@ -18,7 +19,7 @@ class CrewPointsService {
   // ---------------------------------------------------------------- seasons
 
   static Stream<List<PointsSeason>> watchSeasons() {
-    return _seasons.snapshots().map((snapshot) {
+    return _seasons.sharedSnapshots().map((snapshot) {
       final seasons = snapshot.docs
           .map((doc) => PointsSeason.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
@@ -72,7 +73,7 @@ class CrewPointsService {
   // ------------------------------------------------------------------ crews
 
   static Stream<DailyCrews?> watchCrews(String seasonId, String day) {
-    return _crews.doc(DailyCrews.docId(seasonId, day)).snapshots().map((doc) {
+    return _crews.doc(DailyCrews.docId(seasonId, day)).sharedSnapshots().map((doc) {
       final data = doc.data();
       return data == null ? null : DailyCrews.fromMap(data);
     });
@@ -132,7 +133,7 @@ class CrewPointsService {
   static Stream<List<PointsEvent>> watchEvents(String seasonId) {
     return _events
         .where('seasonId', isEqualTo: seasonId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final events = snapshot.docs
           .map((doc) => PointsEvent.fromMap({...doc.data(), 'id': doc.id}))
@@ -271,7 +272,7 @@ class CrewPointsService {
   static Stream<List<PointsChallenge>> watchChallenges(String seasonId) {
     return _challenges
         .where('seasonId', isEqualTo: seasonId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final challenges = snapshot.docs
           .map((doc) => PointsChallenge.fromMap({...doc.data(), 'id': doc.id}))

@@ -5,6 +5,7 @@ import '../../models/app_notification.dart';
 import '../state/client_session.dart';
 import '../state/employee_session.dart';
 import 'notification_service.dart';
+import 'shared_snapshots.dart';
 
 /// "what held you back" feedback (see AppFeedback). Rules pin the author to
 /// the signed-in user, so one person can't file feedback as someone else.
@@ -63,7 +64,7 @@ class FeedbackService {
 
   /// owner: everything, newest first
   static Stream<List<AppFeedback>> watchAll() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final items = snapshot.docs
           .map((doc) => AppFeedback.fromMap(doc.id, doc.data()))
           .toList();

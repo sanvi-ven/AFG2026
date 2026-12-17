@@ -67,7 +67,7 @@ def _repo(name: str) -> FirestoreRepository:
     return FirestoreRepository(name)
 
 
-def _where(collection: str, **equals: Any) -> list[dict]:
+def _where(collection: str, **equals: Any) -> list[dict]:  # see firestore_free_tier note
     """documents matching every field == value. Narrow on purpose: this runs
     every 5 minutes, and the Firebase project is on the free plan (50k reads
     a day), so never scan a whole collection here. Equality-only, so
@@ -78,7 +78,7 @@ def _where(collection: str, **equals: Any) -> list[dict]:
     from google.cloud.firestore_v1.base_query import FieldFilter
     query = repo.db.collection(collection)
     for key, value in equals.items():
-        query = query.where(filter=FieldFilter(key, "==", value))
+        query = query.where(filter=FieldFilter(key, "==", value))  # None matches a stored null
     out = []
     for doc in query.stream():
         row = doc.to_dict() or {}
@@ -289,7 +289,9 @@ def bill_due(now: Optional[datetime] = None) -> dict:
     estimates: dict[str, Optional[dict]] = {}
     monthly: dict[tuple[str, int, int], list[dict]] = {}
     billed = 0
-    for job in _where("scheduled_work", status="completed", jobType="mowing"):
+    # invoiceId is always written (null) by the app, so this only ever reads
+    # finished mows that haven't been billed yet
+    for job in _where("scheduled_work", status="completed", jobType="mowing", invoiceId=None):
         if job.get("invoiceId") or job.get("billingClaimedAt"):
             continue
         estimate_id = _str(job.get("estimateId"))

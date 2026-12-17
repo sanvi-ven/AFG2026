@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/common_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages the owner's reusable "common services" catalog in firestore
 class ServiceCatalogService {
@@ -12,7 +13,7 @@ class ServiceCatalogService {
 
   /// stream the full catalog, sorted by name
   static Stream<List<CommonService>> watchAllServices() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final services = snapshot.docs
           .map((doc) => CommonService.fromMap({...doc.data(), 'id': doc.id}))
           .toList();

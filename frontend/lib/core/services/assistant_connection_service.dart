@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../config/app_config.dart';
 import 'api_client.dart';
+import 'shared_snapshots.dart';
 
 /// a connected assistant (one owner approval), from `mcp_oauth_grants`
 class AssistantConnection {
@@ -84,7 +85,7 @@ class AssistantConnectionService {
     return FirebaseFirestore.instance
         .collection('mcp_oauth_grants')
         .orderBy('createdAt', descending: true)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) => snapshot.docs
             .map((doc) => AssistantConnection.fromMap(doc.id, doc.data()))
             .toList());

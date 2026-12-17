@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/contract_amendment.dart';
 import '../../models/employment_contract.dart';
+import 'shared_snapshots.dart';
 
 /// manages employment contract amendments in firestore. An amendment only
 /// takes effect on the parent employment_contracts doc once every required
@@ -20,7 +21,7 @@ class ContractAmendmentService {
   /// merged client-side against the employee/contract streams, same
   /// "one stream, split client-side" approach used elsewhere in this app.
   static Stream<List<ContractAmendment>> watchAllAmendments() {
-    return _collection.snapshots().map((snapshot) => snapshot.docs
+    return _collection.sharedSnapshots().map((snapshot) => snapshot.docs
         .map((doc) => ContractAmendment.fromMap({...doc.data(), 'id': doc.id}))
         .toList());
   }
@@ -28,7 +29,7 @@ class ContractAmendmentService {
   static Stream<List<ContractAmendment>> watchAmendmentsForEmployee(String employeeId) {
     return _collection
         .where('employeeId', isEqualTo: employeeId.trim())
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final amendments = snapshot.docs
           .map((doc) => ContractAmendment.fromMap({...doc.data(), 'id': doc.id}))

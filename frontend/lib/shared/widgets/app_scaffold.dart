@@ -776,12 +776,11 @@ class _NotificationBell extends StatelessWidget {
     final recipientId = recipientIdFor(role);
     if (recipientId == null) return const SizedBox.shrink();
 
-    return StreamBuilder<List<AppNotification>>(
-      stream: NotificationService.watchForRecipient(role, recipientId),
+    return StreamBuilder<int>(
+      stream: NotificationService.watchUnreadCount(role, recipientId),
+      initialData: NotificationService.latestUnreadCount(role, recipientId),
       builder: (context, snapshot) {
-        final unreadCount = (snapshot.data ?? const <AppNotification>[])
-            .where((n) => !n.isRead)
-            .length;
+        final unreadCount = snapshot.data ?? 0;
 
         return IconButton(
           tooltip: 'Notifications',

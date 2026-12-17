@@ -10,6 +10,7 @@ import 'client_profile_service.dart';
 import 'comms_service.dart';
 import 'employee_profile_service.dart';
 import 'owner_settings_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages scheduled work orders from approved estimates
 class ScheduledWorkService {
@@ -103,7 +104,7 @@ class ScheduledWorkService {
       query = query.where('clientId', isEqualTo: clientId.trim());
     }
 
-    return query.snapshots().map((snapshot) {
+    return query.sharedSnapshots().map((snapshot) {
       var items = snapshot.docs.map((doc) {
         final data = doc.data();
         return ScheduledWork.fromMap({...data, 'id': doc.id});
@@ -135,7 +136,7 @@ class ScheduledWorkService {
     final startOfDay = DateTime(day.year, day.month, day.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
 
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       var items = snapshot.docs.map((doc) {
         final data = doc.data();
         return ScheduledWork.fromMap({...data, 'id': doc.id});
@@ -161,7 +162,7 @@ class ScheduledWorkService {
 
   /// all jobs belonging to one recurring batch, sorted by date
   static Stream<List<ScheduledWork>> watchSeries(String recurringGroupId) {
-    return _collection.where('recurringGroupId', isEqualTo: recurringGroupId.trim()).snapshots().map((snapshot) {
+    return _collection.where('recurringGroupId', isEqualTo: recurringGroupId.trim()).sharedSnapshots().map((snapshot) {
       final items = snapshot.docs.map((doc) => ScheduledWork.fromMap({...doc.data(), 'id': doc.id})).toList();
       items.sort((a, b) => a.scheduledDate.compareTo(b.scheduledDate));
       return items;
@@ -201,7 +202,7 @@ class ScheduledWorkService {
       query = query.where('teamId', isEqualTo: teamId.trim());
     }
 
-    return query.snapshots().map((snapshot) {
+    return query.sharedSnapshots().map((snapshot) {
       var items = snapshot.docs.map((doc) {
         final data = doc.data();
         return ScheduledWork.fromMap({...data, 'id': doc.id});

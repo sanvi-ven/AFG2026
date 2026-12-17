@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/employee_availability.dart';
+import 'shared_snapshots.dart';
 
 /// manages employee day-by-day work-availability markers
 /// one doc per employee per calendar day, keyed by a deterministic id
@@ -19,7 +20,7 @@ class EmployeeAvailabilityService {
 
   /// stream every day an employee has marked, for their own calendar
   static Stream<List<EmployeeAvailability>> watchForEmployee(String employeeId) {
-    return _collection.where('employeeId', isEqualTo: employeeId).snapshots().map((snapshot) {
+    return _collection.where('employeeId', isEqualTo: employeeId).sharedSnapshots().map((snapshot) {
       return snapshot.docs
           .map((doc) => EmployeeAvailability.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
@@ -30,7 +31,7 @@ class EmployeeAvailabilityService {
   /// day-by-day browse view to filter client-side by date (matches this
   /// app's convention of avoiding composite-index per-day queries).
   static Stream<List<EmployeeAvailability>> watchAll() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       return snapshot.docs
           .map((doc) => EmployeeAvailability.fromMap({...doc.data(), 'id': doc.id}))
           .toList();

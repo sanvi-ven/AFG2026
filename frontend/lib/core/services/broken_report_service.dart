@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/broken_report.dart';
 import '../../models/equipment.dart';
 import 'equipment_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages broken-equipment incidents and their embedded repair attempts.
 /// Follows this codebase's static-service + direct-Firestore convention.
@@ -21,7 +22,7 @@ class BrokenReportService {
   static Stream<List<BrokenReport>> watchOpenReports() {
     return _collection
         .where('status', isEqualTo: BrokenReportStatus.open)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reports = snapshot.docs
           .map((doc) => BrokenReport.fromMap({...doc.data(), 'id': doc.id}))
@@ -34,7 +35,7 @@ class BrokenReportService {
   /// every report (open + repaired), newest first. Used by reporting to count
   /// how often each item has broken historically, not just what's open now.
   static Stream<List<BrokenReport>> watchAllReports() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final reports = snapshot.docs
           .map((doc) => BrokenReport.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
@@ -47,7 +48,7 @@ class BrokenReportService {
   static Stream<List<BrokenReport>> watchForEquipment(String equipmentId) {
     return _collection
         .where('equipmentId', isEqualTo: equipmentId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reports = snapshot.docs
           .map((doc) => BrokenReport.fromMap({...doc.data(), 'id': doc.id}))

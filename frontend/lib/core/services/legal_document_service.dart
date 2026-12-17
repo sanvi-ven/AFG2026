@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/legal_document.dart';
+import 'shared_snapshots.dart';
 
 /// manages legal documents (privacy policy, terms of service, employee data
 /// notice). Publicly readable (needed pre-auth on the signup/quote-request
@@ -12,7 +13,7 @@ class LegalDocumentService {
       FirebaseFirestore.instance.collection('legal_documents');
 
   static Stream<LegalDocument?> watchDocument(String id) {
-    return _collection.doc(id).snapshots().map((doc) {
+    return _collection.doc(id).sharedSnapshots().map((doc) {
       if (!doc.exists) return null;
       return LegalDocument.fromMap({...?doc.data(), 'id': doc.id});
     });

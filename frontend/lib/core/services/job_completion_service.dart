@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/job_completion_form.dart';
 import 'scheduled_work_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages the one-time job completion report a crew member files per job
 class JobCompletionService {
@@ -13,7 +14,7 @@ class JobCompletionService {
 
   /// stream the completion form for a job, if one has been submitted
   static Stream<JobCompletionForm?> watchFormForWork(String workId) {
-    return _collection.doc(workId).snapshots().map((snapshot) {
+    return _collection.doc(workId).sharedSnapshots().map((snapshot) {
       final data = snapshot.data();
       if (!snapshot.exists || data == null) return null;
       return JobCompletionForm.fromMap(data);
@@ -22,7 +23,7 @@ class JobCompletionService {
 
   /// owner review: all submitted completion forms, most recent first
   static Stream<List<JobCompletionForm>> watchAllForms() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final forms = snapshot.docs.map((doc) => JobCompletionForm.fromMap(doc.data())).toList();
       forms.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return forms;

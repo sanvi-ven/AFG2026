@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/app_notification.dart';
 import '../../models/client_profile.dart';
 import '../../models/employment_contract.dart';
-import '../../models/equipment.dart' show equipmentServiceDueLeadTime;
+import '../../models/equipment.dart' show EquipmentItem, equipmentServiceDueLeadTime;
 import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
@@ -58,16 +59,41 @@ class ReminderCheckService {
     return null;
   }
 
+  /// The Firebase project is on the free plan (50k reads a day), and each
+  /// check reads every job, invoice, client, employee, piece of equipment
+  /// and contract. The dashboard calls this every time it opens, so it runs
+  /// at most once per [_minInterval] (remembered across reloads), and each
+  /// list is read once per check.
+  static const _minInterval = Duration(hours: 2);
+  static const _lastRunKey = 'reminder_check_last_run_ms';
+  static List<ClientProfile>? _clientsMemo;
+  static List<EquipmentItem>? _equipmentMemo;
+
+  static Future<List<ClientProfile>> _clients() async =>
+      _clientsMemo ??= await ClientProfileService.watchAllProfiles().first;
+
+  static Future<List<EquipmentItem>> _equipment() async =>
+      _equipmentMemo ??= await EquipmentService.watchAll().first;
+
   static Future<void> checkAndCreateReminders() async {
     if (_isRunning) return;
     _isRunning = true;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final last = prefs.getInt(_lastRunKey) ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - last < _minInterval.inMilliseconds) return;
+      await prefs.setInt(_lastRunKey, now);
+      _clientsMemo = null;
+      _equipmentMemo = null;
       await _checkAppointmentReminders();
       await _checkInvoiceReminders();
       await _checkServiceDueSoon();
       await _checkLowStock();
       await _checkContractReminders();
     } finally {
+      _clientsMemo = null;
+      _equipmentMemo = null;
       _isRunning = false;
     }
   }
@@ -94,7 +120,7 @@ class ReminderCheckService {
       if (job.paymentHold) continue; // not coming until an invoice is paid
       if (job.scheduledDate.isBefore(now) || job.scheduledDate.isAfter(cutoff)) continue;
 
-      final clients = await ClientProfileService.watchAllProfiles().first;
+      final clients = await _clients();
       final clientName = ClientProfileService.displayNameFor(clients, job.clientId);
       final client = _findClient(clients, job.clientId);
 
@@ -172,7 +198,7 @@ class ReminderCheckService {
           : now.difference(lastSent) >= invoiceOverdueAfter;
       if (!dueForReminder) continue;
 
-      final clients = await ClientProfileService.watchAllProfiles().first;
+      final clients = await _clients();
       final clientName = ClientProfileService.displayNameFor(clients, invoice.clientId);
       final client = _findClient(clients, invoice.clientId);
 
@@ -226,7 +252,7 @@ class ReminderCheckService {
   /// the unit's serviceDueNotifiedAt stamp; snoozed units are skipped until the
   /// snooze passes.
   static Future<void> _checkServiceDueSoon() async {
-    final items = await EquipmentService.watchAll().first;
+    final items = await _equipment();
     final now = DateTime.now();
     final cutoff = now.add(_serviceDueLeadTime);
 
@@ -267,7 +293,7 @@ class ReminderCheckService {
   /// item's lowStockNotifiedAt stamp, which restock/flag changes clear again
   /// once the item is no longer low.
   static Future<void> _checkLowStock() async {
-    final items = await EquipmentService.watchAll().first;
+    final items = await _equipment();
 
     for (final item in items) {
       if (!item.isSupply || item.isArchived) continue;

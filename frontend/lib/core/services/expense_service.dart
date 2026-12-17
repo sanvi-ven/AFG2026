@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/expense.dart';
+import 'shared_snapshots.dart';
 
 /// manages business expense entries (materials, gas, etc.) in firestore
 class ExpenseService {
@@ -12,7 +13,7 @@ class ExpenseService {
 
   /// stream all expenses, most recent first
   static Stream<List<Expense>> watchAllExpenses() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final expenses = snapshot.docs.map((doc) => Expense.fromMap({...doc.data(), 'id': doc.id})).toList();
       expenses.sort((a, b) => b.date.compareTo(a.date));
       return expenses;

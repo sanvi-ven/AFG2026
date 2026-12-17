@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/client_profile.dart';
+import 'shared_snapshots.dart';
 
 /// characters used for claim codes; ambiguous-looking characters (0/O, 1/I) are excluded
 const String _claimCodeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -22,7 +23,7 @@ class ClientProfileService {
   static String normalizeEmail(String email) => email.trim().toLowerCase();
 
   static Stream<List<ClientProfile>> watchAllProfiles() {
-    return _signupsCollection.snapshots().map((snapshot) {
+    return _signupsCollection.sharedSnapshots().map((snapshot) {
       final profiles = snapshot.docs
           .map((doc) => ClientProfile.fromMap(doc.data()).copyWith(signupId: doc.id))
           .where((profile) => profile.signupId.trim().isNotEmpty)

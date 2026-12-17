@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../models/equipment.dart';
 import '../../models/equipment_reservation.dart';
 import 'equipment_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages auto-approved equipment reservations with same-day conflict
 /// checking. Follows this codebase's static-service + direct-Firestore
@@ -19,7 +20,7 @@ class EquipmentReservationService {
 
   /// every reservation, soonest first — used by the owner schedule (Phase 5).
   static Stream<List<EquipmentReservation>> watchAllReservations() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final reservations = snapshot.docs
           .map((doc) =>
               EquipmentReservation.fromMap({...doc.data(), 'id': doc.id}))
@@ -35,7 +36,7 @@ class EquipmentReservationService {
       String equipmentId) {
     return _collection
         .where('equipmentId', isEqualTo: equipmentId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reservations = snapshot.docs
           .map((doc) =>
@@ -52,7 +53,7 @@ class EquipmentReservationService {
       String employeeId) {
     return _collection
         .where('employeeId', isEqualTo: employeeId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reservations = snapshot.docs
           .map((doc) =>
@@ -68,7 +69,7 @@ class EquipmentReservationService {
   static Stream<List<EquipmentReservation>> watchForWork(String workId) {
     return _collection
         .where('workId', isEqualTo: workId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reservations = snapshot.docs
           .map((doc) =>
@@ -84,7 +85,7 @@ class EquipmentReservationService {
   static Stream<List<EquipmentReservation>> watchForBasket(String basketId) {
     return _collection
         .where('basketId', isEqualTo: basketId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final reservations = snapshot.docs
           .map((doc) =>

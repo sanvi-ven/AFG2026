@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/invite_code.dart';
+import 'shared_snapshots.dart';
 
 /// manages owner-generated invite codes used for employee self-signup
 class InviteCodeService {
@@ -11,7 +12,7 @@ class InviteCodeService {
       _firestore.collection('invite_codes');
 
   static Stream<List<InviteCode>> watchAll() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final codes = snapshot.docs
           .map((doc) => InviteCode.fromMap({...doc.data(), 'code': doc.id}))
           .toList();

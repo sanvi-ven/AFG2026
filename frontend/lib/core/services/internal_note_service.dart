@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/internal_note.dart';
+import 'shared_snapshots.dart';
 
 /// manages staff-only internal notes attached to an Estimate or a
 /// ScheduledWork job. See InternalNote's own doc comment for why these live
@@ -21,7 +22,7 @@ class InternalNoteService {
   /// Firestore auto-IDs from estimates/scheduled_work can never collide
   /// across collections, so entityType isn't needed to disambiguate.
   static Stream<List<InternalNote>> watchForEntity(String entityId) {
-    return _collection.where('entityId', isEqualTo: entityId).snapshots().map((snapshot) {
+    return _collection.where('entityId', isEqualTo: entityId).sharedSnapshots().map((snapshot) {
       final notes = snapshot.docs
           .map((doc) => InternalNote.fromMap({...doc.data(), 'id': doc.id}))
           .toList();

@@ -6,6 +6,7 @@ import '../../models/equipment_basket.dart';
 import '../../models/equipment_reservation.dart';
 import 'equipment_reservation_service.dart';
 import 'equipment_service.dart';
+import 'shared_snapshots.dart';
 
 /// one requested line in a basket-under-construction — either an Equipment
 /// item (goes through the normal per-unit reservation flow) or a Supply item
@@ -32,7 +33,7 @@ class EquipmentBasketService {
   static String newBasketId() => _collection.doc().id;
 
   static Stream<List<EquipmentBasket>> watchAllBaskets() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final baskets = snapshot.docs
           .map((doc) => EquipmentBasket.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
@@ -44,7 +45,7 @@ class EquipmentBasketService {
   static Stream<List<EquipmentBasket>> watchForEmployee(String employeeId) {
     return _collection
         .where('employeeId', isEqualTo: employeeId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final baskets = snapshot.docs
           .map((doc) => EquipmentBasket.fromMap({...doc.data(), 'id': doc.id}))
@@ -57,7 +58,7 @@ class EquipmentBasketService {
   static Stream<List<EquipmentBasket>> watchForWork(String workId) {
     return _collection
         .where('workId', isEqualTo: workId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final baskets = snapshot.docs
           .map((doc) => EquipmentBasket.fromMap({...doc.data(), 'id': doc.id}))

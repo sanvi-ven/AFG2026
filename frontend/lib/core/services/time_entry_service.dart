@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/time_entry.dart';
+import 'shared_snapshots.dart';
 
 /// manages employee shift clock in/out records
 /// one doc PER SHIFT (auto-generated id) — an employee can clock in/out
@@ -26,7 +27,7 @@ class TimeEntryService {
   /// document that does not exist yet `resource` is null — so that expression
   /// errors and the rule DENIES, which the SDK surfaces as the generic
   /// "Missing or insufficient permissions." A direct `.doc(id).get()` /
-  /// `.snapshots()` therefore fails for every employee on the first clock-in
+  /// `.sharedSnapshots()` therefore fails for every employee on the first clock-in
   /// of any given day, before the (perfectly legal) write is even attempted.
   /// A query matching zero documents has no document to evaluate the rule
   /// against, so it comes back as a clean empty result — while still being
@@ -79,7 +80,7 @@ class TimeEntryService {
   /// employee can clock in/out more than once in a day (e.g. morning and
   /// afternoon shifts), so this is a list rather than a single entry.
   static Stream<List<TimeEntry>> watchTodayEntries(String employeeId) {
-    return _entriesQueryFor(employeeId, DateTime.now()).snapshots().map((snapshot) {
+    return _entriesQueryFor(employeeId, DateTime.now()).sharedSnapshots().map((snapshot) {
       final entries = snapshot.docs
           .map((doc) => TimeEntry.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
@@ -187,7 +188,7 @@ class TimeEntryService {
   static Stream<List<TimeEntry>> watchEntriesForEmployee(String employeeId) {
     return _collection
         .where('employeeId', isEqualTo: employeeId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final entries = snapshot.docs.map((doc) => TimeEntry.fromMap(doc.data())).toList();
       entries.sort(_newestFirst);
@@ -200,7 +201,7 @@ class TimeEntryService {
     return _collection
         .where('date', isGreaterThanOrEqualTo: startDate)
         .where('date', isLessThanOrEqualTo: endDate)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final entries = snapshot.docs.map((doc) => TimeEntry.fromMap(doc.data())).toList();
       entries.sort(_newestFirst);

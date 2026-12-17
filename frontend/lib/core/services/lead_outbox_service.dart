@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/queued_lead_message.dart';
+import 'shared_snapshots.dart';
 
 /// the owner's side of the lead send queue. The backend creates and sends
 /// these (lead_outbox_service.py); the owner can only cancel, edit, or move
@@ -14,7 +15,7 @@ class LeadOutboxService {
   static Stream<List<QueuedLeadMessage>> watchQueued() {
     return _collection
         .where('status', isEqualTo: 'queued')
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       return snapshot.docs
           .map((d) => QueuedLeadMessage.fromMap({...d.data(), 'id': d.id}))

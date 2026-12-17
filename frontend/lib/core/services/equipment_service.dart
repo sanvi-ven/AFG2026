@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/equipment.dart';
+import 'shared_snapshots.dart';
 
 /// manages the equipment catalog — durable Equipment items (numbered units)
 /// and consumable Supply items. Follows this codebase's static-service +
@@ -21,7 +22,7 @@ class EquipmentService {
   /// stream all catalog items, sorted by name (client-side). Archived items are
   /// hidden unless [includeArchived] is set.
   static Stream<List<EquipmentItem>> watchAll({bool includeArchived = false}) {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final items = snapshot.docs
           .map((doc) => EquipmentItem.fromMap({...doc.data(), 'id': doc.id}))
           .where((item) => includeArchived || !item.isArchived)
@@ -34,7 +35,7 @@ class EquipmentService {
 
   /// stream a single catalog item, or null if the doc doesn't exist
   static Stream<EquipmentItem?> watchOne(String id) {
-    return _collection.doc(id).snapshots().map((doc) {
+    return _collection.doc(id).sharedSnapshots().map((doc) {
       if (!doc.exists) return null;
       return EquipmentItem.fromMap({...?doc.data(), 'id': doc.id});
     });

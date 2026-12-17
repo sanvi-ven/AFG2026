@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/comms_entry.dart';
+import 'shared_snapshots.dart';
 
 /// read-only view of the conversation log (owner only in firestore.rules).
 /// Entries are written by the backend from Quo, the info@ Gmail log, and
@@ -12,7 +13,7 @@ class CommsLogService {
 
   /// equality-only query + client-side sort, so no composite index is needed
   static Stream<List<CommsEntry>> _watch(String field, String id) {
-    return _collection.where(field, isEqualTo: id).snapshots().map((snapshot) {
+    return _collection.where(field, isEqualTo: id).sharedSnapshots().map((snapshot) {
       final entries = snapshot.docs
           .map((doc) => CommsEntry.fromMap({...doc.data(), 'id': doc.id}))
           .toList()

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/employee_profile.dart';
+import 'shared_snapshots.dart';
 
 /// manages employee profile data in firestore
 class EmployeeProfileService {
@@ -14,7 +15,7 @@ class EmployeeProfileService {
 
   /// stream the full employee roster, sorted by name
   static Stream<List<EmployeeProfile>> watchAllProfiles() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final profiles = snapshot.docs
           .map((doc) => EmployeeProfile.fromMap({...doc.data(), 'id': doc.id}))
           .toList();

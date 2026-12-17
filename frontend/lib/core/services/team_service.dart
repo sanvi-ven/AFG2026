@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/team.dart';
+import 'shared_snapshots.dart';
 
 /// manages named crews ("teams") that employees and jobs are assigned to
 class TeamService {
@@ -11,7 +12,7 @@ class TeamService {
       _firestore.collection('teams');
 
   static Stream<List<Team>> watchAllTeams() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final teams = snapshot.docs.map((doc) => Team.fromMap({...doc.data(), 'id': doc.id})).toList();
       teams.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       return teams;

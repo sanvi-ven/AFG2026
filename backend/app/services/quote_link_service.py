@@ -1060,7 +1060,17 @@ def remind_unscheduled(now: Optional[datetime] = None) -> int:
     """once, the day after an online approval that still isn't scheduled"""
     now = now or _now()
     sent = 0
-    for link in _repo(LINKS).list("status", "approved"):
+    # runs every 5 minutes: read only approved links still waiting on a
+    # reminder (scheduleReminderAt is written as null when a link is made)
+    repo = _repo(LINKS)
+    if repo.db is None:
+        due = [r for r in repo.list("status", "approved") if not r.get("scheduleReminderAt")]
+    else:
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        due = [d.to_dict() | {"id": d.id} for d in repo.db.collection(LINKS)
+               .where(filter=FieldFilter("status", "==", "approved"))
+               .where(filter=FieldFilter("scheduleReminderAt", "==", None)).stream()]
+    for link in due:
         if link.get("scheduleReminderAt"):
             continue
         approved_at = _as_datetime(link.get("approvedAt"))

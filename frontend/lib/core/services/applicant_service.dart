@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/applicant.dart';
+import 'shared_snapshots.dart';
 
 /// owner-side access to job applications. Applications are only ever
 /// created server-side (the website integration, via the Admin SDK) —
@@ -14,7 +15,7 @@ class ApplicantService {
 
   /// stream all applications, newest first
   static Stream<List<Applicant>> watchAllApplicants() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final applicants =
           snapshot.docs.map((doc) => Applicant.fromMap({...doc.data(), 'id': doc.id})).toList();
       applicants.sort((a, b) => b.createdAt.compareTo(a.createdAt));

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/message.dart';
+import 'shared_snapshots.dart';
 
 /// manages client messages and owner broadcast communications
 class MessageService {
@@ -12,7 +13,7 @@ class MessageService {
 
   /// listen to real-time messages sent to a specific client
   static Stream<List<MessageLog>> watchClientMessages({required String clientId}) {
-    return _collection.where('targetClientId', isEqualTo: clientId.trim()).snapshots().map((snapshot) {
+    return _collection.where('targetClientId', isEqualTo: clientId.trim()).sharedSnapshots().map((snapshot) {
       final messages = snapshot.docs.map((doc) {
         final data = doc.data();
         return MessageLog.fromMap({...data, 'id': doc.id});
@@ -24,7 +25,7 @@ class MessageService {
 
   /// listen to owner broadcast summaries grouped and counted by broadcast id
   static Stream<List<OwnerBroadcastSummary>> watchOwnerBroadcasts() {
-    return _collection.where('senderRole', isEqualTo: 'owner').snapshots().map((snapshot) {
+    return _collection.where('senderRole', isEqualTo: 'owner').sharedSnapshots().map((snapshot) {
       final grouped = <String, List<MessageLog>>{};
       for (final doc in snapshot.docs) {
         final message = MessageLog.fromMap({...doc.data(), 'id': doc.id});
@@ -53,7 +54,7 @@ class MessageService {
   /// owner-side view: one thread summary per client that has any message
   /// (owner-authored or client-authored), sorted by most recent activity.
   static Stream<List<ClientThreadSummary>> watchClientThreads() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final grouped = <String, List<MessageLog>>{};
       for (final doc in snapshot.docs) {
         final message = MessageLog.fromMap({...doc.data(), 'id': doc.id});

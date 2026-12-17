@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/service_record.dart';
 import 'equipment_service.dart';
+import 'shared_snapshots.dart';
 
 /// manages service/maintenance records for Equipment units. Follows this
 /// codebase's static-service + direct-Firestore convention. Writing a record
@@ -21,7 +22,7 @@ class ServiceRecordService {
   static Stream<List<ServiceRecord>> watchForEquipment(String equipmentId) {
     return _collection
         .where('equipmentId', isEqualTo: equipmentId)
-        .snapshots()
+        .sharedSnapshots()
         .map((snapshot) {
       final records = snapshot.docs
           .map((doc) => ServiceRecord.fromMap({...doc.data(), 'id': doc.id}))

@@ -5,8 +5,8 @@ import '../../core/services/internal_note_service.dart';
 import '../../core/state/employee_session.dart';
 import '../../models/internal_note.dart';
 
-/// staff-only running log of notes attached to an Estimate or a
-/// ScheduledWork job — never mount this for role == 'client'. See
+/// staff-only running log of notes attached to an Estimate, a
+/// ScheduledWork job, a request (lead) or a client — never mount this for role == 'client'. See
 /// InternalNote's own doc comment for why this content lives in a separate
 /// Firestore collection rather than a field on the estimate/job doc.
 class InternalNotesSection extends StatefulWidget {
@@ -17,7 +17,7 @@ class InternalNotesSection extends StatefulWidget {
     super.key,
   });
 
-  /// InternalNoteEntityType.estimate or .scheduledWork
+  /// an InternalNoteEntityType value
   final String entityType;
   final String entityId;
 
@@ -33,6 +33,17 @@ class _InternalNotesSectionState extends State<InternalNotesSection> {
   final _noteController = TextEditingController();
   bool _isSubmitting = false;
   String? _error;
+  // made once, not in build(): a new stream on every redraw re-ran the
+  // query each time (Firebase free plan, 50k reads a day)
+  late Stream<List<InternalNote>> _notes = InternalNoteService.watchForEntity(widget.entityId);
+
+  @override
+  void didUpdateWidget(covariant InternalNotesSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entityId != widget.entityId) {
+      _notes = InternalNoteService.watchForEntity(widget.entityId);
+    }
+  }
 
   bool get _isOwner => widget.role == 'owner';
 
@@ -118,7 +129,7 @@ class _InternalNotesSectionState extends State<InternalNotesSection> {
         ),
         const SizedBox(height: 8),
         StreamBuilder<List<InternalNote>>(
-          stream: InternalNoteService.watchForEntity(widget.entityId),
+          stream: _notes,
           builder: (context, snapshot) {
             if (!snapshot.hasData) {
               return const Padding(

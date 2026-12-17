@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/equipment_kit.dart';
+import 'shared_snapshots.dart';
 
 /// manages saved equipment kits (preset lists like "Mowing setup"). Staff-shared
 /// CRUD — any owner or employee can create/edit/delete any kit, matching this
@@ -12,7 +13,7 @@ class EquipmentKitService {
       FirebaseFirestore.instance.collection('equipment_kits');
 
   static Stream<List<EquipmentKit>> watchAllKits() {
-    return _collection.snapshots().map((snapshot) {
+    return _collection.sharedSnapshots().map((snapshot) {
       final kits = snapshot.docs
           .map((doc) => EquipmentKit.fromMap({...doc.data(), 'id': doc.id}))
           .toList();
