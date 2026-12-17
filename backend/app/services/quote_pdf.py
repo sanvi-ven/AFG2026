@@ -389,7 +389,7 @@ def _fall_cleanup_body(pdf: _Pdf, doc: dict) -> None:
     if doc.get("items"):
         pdf.ln(16)
         pdf.keep(_lh(12) + 6 + 60)
-        _section_heading(pdf, "Additional Work", "")
+        _section_heading(pdf, fc.get("itemsTitle") or "Additional Work", fc.get("itemsHint") or "")
         _items_table(pdf, ("Line Item", "Amount"), doc["items"])
     pdf.ln(14)
     breakdown = fc.get("breakdown") or []

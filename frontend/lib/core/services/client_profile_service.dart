@@ -145,10 +145,22 @@ class ClientProfileService {
     required String lastName,
     required String phoneNumber,
     required String address,
+    String email = '',
     bool smsOptIn = false,
   }) async {
     final doc = _signupsCollection.doc();
-    final resolvedEmail = 'client.${doc.id}@no-login.internal';
+    // a real email is saved for quotes and invoices only: the client still
+    // has no login (no uid) until they claim the account with a code
+    final realEmail = normalizeEmail(email);
+    if (realEmail.isNotEmpty) {
+      final existing = await fetchByEmail(realEmail);
+      if (existing != null) {
+        throw Exception(
+            'A client with that email already exists (${existing.fullName}).');
+      }
+    }
+    final resolvedEmail =
+        realEmail.isNotEmpty ? realEmail : 'client.${doc.id}@no-login.internal';
 
     final profile = ClientProfile(
       signupId: doc.id,

@@ -56,4 +56,31 @@ class InternalNoteService {
   }
 
   static Future<void> deleteNote(String noteId) => _collection.doc(noteId).delete();
+
+  /// owner: copy a lead's notes onto the client made from it, so the call
+  /// notes follow them. Written as the owner (the rules pin authorship), so
+  /// a note someone else wrote keeps their name in the text.
+  static Future<int> copyToClient({
+    required String requestId,
+    required String clientId,
+  }) async {
+    final snapshot =
+        await _collection.where('entityId', isEqualTo: requestId.trim()).get();
+    final notes = snapshot.docs
+        .map((doc) => InternalNote.fromMap({...doc.data(), 'id': doc.id}))
+        .toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    for (final note in notes) {
+      final by = note.authorRole == 'owner' ? '' : ' by ${note.authorName}';
+      await addNote(
+        entityType: InternalNoteEntityType.client,
+        entityId: clientId,
+        text: '(From their request$by, ${note.createdAt.month}/${note.createdAt.day}) ${note.text}',
+        authorId: 'owner',
+        authorName: 'Owner',
+        authorRole: 'owner',
+      );
+    }
+    return notes.length;
+  }
 }

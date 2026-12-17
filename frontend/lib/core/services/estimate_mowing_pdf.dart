@@ -87,6 +87,23 @@ class EstimateMowingPdf {
             ),
         ],
       ),
+      if (estimate.services.isNotEmpty) ...[
+        pw.SizedBox(height: 16),
+        EstimateFallCleanupPdf.sectionHeading(
+            'One-Time Work', 'Billed once, with your first mow'),
+        PdfLayoutHelpers.buildItemsTable(
+          headers: const <String>['Line Item', 'Amount'],
+          data: estimate.services.map((item) {
+            final lines = <String>[item.name];
+            if (item.description.isNotEmpty) lines.add(item.description);
+            if (item.isPerUnit) {
+              lines.add(
+                  '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
+            }
+            return <String>[lines.join('\n'), currency.format(item.price)];
+          }).toList(),
+        ),
+      ],
       pw.SizedBox(height: 14),
       if (!details.hasFrequency)
         pw.Align(
@@ -100,7 +117,8 @@ class EstimateMowingPdf {
           totalText: 'Per mow: ${currency.format(estimate.total)}'
               '${uponRequest ? ' + items upon request' : ''}',
           subText: '${season.isEmpty ? '' : 'Season: $season. '}'
-              'Last mow of the season free.',
+              'Last mow of the season free.'
+              '${estimate.services.isEmpty ? '' : ' One-time work: ${currency.format(estimate.services.fold<double>(0, (sum, s) => sum + s.price))}, billed with your first mow.'}',
         ),
     ];
   }

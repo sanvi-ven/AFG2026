@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../models/legal_document.dart';
+import '../../../models/invoice.dart';
 import '../../../models/mowing.dart';
 
 String _money(double value) => '\$${value.toStringAsFixed(2)}';
@@ -308,9 +309,13 @@ class _MowingEditorState extends State<MowingEditor> {
 
 /// read-only view of a mowing estimate on its card
 class MowingSummary extends StatelessWidget {
-  const MowingSummary({required this.details, super.key});
+  const MowingSummary(
+      {required this.details, this.oneTimeWork = const [], super.key});
 
   final MowingDetails details;
+
+  /// the estimate's line items: billed once, with the first mow
+  final List<InvoiceServiceItem> oneTimeWork;
 
   Widget _option(BuildContext context,
       {required MowingOption option, required String price, required bool selected}) {
@@ -380,6 +385,21 @@ class MowingSummary extends StatelessWidget {
                 ),
             ],
           ),
+        ],
+        if (oneTimeWork.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('One-time work (billed with the first mow)', style: titleStyle),
+          const SizedBox(height: 6),
+          for (final item in oneTimeWork)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Expanded(child: Text(item.name)),
+                  Text(item.priceLabel),
+                ],
+              ),
+            ),
         ],
         const Divider(height: 16),
         if (!details.hasFrequency)

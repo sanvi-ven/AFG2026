@@ -176,7 +176,7 @@ service cloud.firestore {
         (isSignedIn() &&
          request.resource.data.recipientRole == 'owner' &&
          request.resource.data.recipientId == 'owner' &&
-         request.resource.data.type == 'deletionRequest' &&
+         request.resource.data.type in ['deletionRequest', 'appFeedback'] &&
          request.resource.data.keys().hasOnly(
            ['id', 'recipientRole', 'recipientId', 'type', 'title', 'body', 'relatedId', 'createdAt', 'isRead']));
       allow update: if isOwner() ||
@@ -292,7 +292,7 @@ service cloud.firestore {
       allow create: if isStaff() &&
         request.resource.data.keys().hasOnly(
           ['id', 'entityType', 'entityId', 'text', 'authorId', 'authorName', 'authorRole', 'createdAt']) &&
-        request.resource.data.entityType in ['estimate', 'scheduledWork'] &&
+        request.resource.data.entityType in ['estimate', 'scheduledWork', 'request', 'client'] &&
         request.resource.data.text is string && request.resource.data.text.size() > 0 &&
         request.resource.data.authorRole == role() &&
         ((role() == 'owner' && request.resource.data.authorId == 'owner') ||
@@ -301,6 +301,23 @@ service cloud.firestore {
       // author or owner may delete; an employee can only delete their own
       allow delete: if isOwner() ||
         (isSignedIn() && role() == 'employee' && resource.data.authorId == profileId());
+    }
+
+    // "What held you back" feedback (Send feedback button). Anyone signed in
+    // can file one as themselves; only the owner reads or manages them.
+    match /app_feedback/{feedbackId} {
+      allow read, update, delete: if isOwner();
+      allow create: if isSignedIn() &&
+        request.resource.data.keys().hasOnly(
+          ['id', 'role', 'authorId', 'authorName', 'text', 'area', 'status', 'createdAt']) &&
+        request.resource.data.role == role() &&
+        ((role() == 'owner' && request.resource.data.authorId == 'owner') ||
+         (role() in ['employee', 'client'] && request.resource.data.authorId == profileId())) &&
+        request.resource.data.status == 'new' &&
+        request.resource.data.text is string &&
+        request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000 &&
+        request.resource.data.area is string && request.resource.data.area.size() <= 100 &&
+        request.resource.data.authorName is string && request.resource.data.authorName.size() <= 200;
     }
 
     // Owner-only administrative data. No employee submission path exists

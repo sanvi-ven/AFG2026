@@ -37,7 +37,8 @@ ASSISTANT_REQUEST_SOURCE = "assistant"
 ASSISTANT_NOTIFICATION_TYPE = "assistantFlag"
 OWNER_RECIPIENT_ID = "owner"
 
-NOTE_ENTITY_COLLECTIONS = {"estimate": "estimates", "scheduledWork": "scheduled_work"}
+NOTE_ENTITY_COLLECTIONS = {"estimate": "estimates", "scheduledWork": "scheduled_work",
+                           "request": "requests", "client": "client_signups"}
 REQUEST_STATUSES_SETTABLE = {"new", "declined"}
 PREFERRED_CONTACT = {"call", "text", "email"}
 
@@ -320,7 +321,7 @@ def get_request(request_id: str) -> dict:
     doc = _get("requests", request_id)
     if doc is None:
         raise AnchorDataError(f"No request with id {request_id!r}.")
-    return _request_out(doc)
+    return _request_out(doc) | {"internalNotes": _notes_for("request", request_id)}
 
 
 def search_clients(query: str, include_archived: bool = False, limit: int = 25) -> list[dict]:
@@ -352,6 +353,7 @@ def get_client(client_id: str) -> dict:
     client["recentJobs"] = [_job_out(j, names, teams) for j in _newest_first(repo("scheduled_work"), "scheduledDate")[:10]]
     client["recentEstimates"] = [_estimate_out(e, names) for e in _newest_first(repo("estimates"))[:10]]
     client["recentInvoices"] = [_invoice_out(i, names) for i in _newest_first(repo("invoices"))[:10]]
+    client["internalNotes"] = _notes_for("client", client_id)
     return client
 
 
@@ -493,7 +495,7 @@ def daily_brief(day: Optional[str] = None) -> dict:
 def add_internal_note(entity_type: str, entity_id: str, text: str) -> dict:
     collection = NOTE_ENTITY_COLLECTIONS.get(entity_type)
     if collection is None:
-        raise AnchorDataError("entity_type must be 'estimate' or 'scheduledWork'.")
+        raise AnchorDataError("entity_type must be 'estimate', 'scheduledWork', 'request' or 'client'.")
     if _get(collection, entity_id) is None:
         raise AnchorDataError(f"No {entity_type} with id {entity_id!r}.")
     body = _clip(text)

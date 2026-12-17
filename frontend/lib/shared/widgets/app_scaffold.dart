@@ -27,6 +27,7 @@ import '../../models/employee_profile.dart';
 import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
 import 'app_logo.dart';
+import 'feedback_dialog.dart';
 import 'legal_link.dart';
 
 /// reusable app scaffold with navigation, sidebar, and header for business app
@@ -83,7 +84,10 @@ class AppScaffold extends StatelessWidget {
                   Text(title),
                 ],
               ),
-              actions: [_NotificationBell(role: role, authToken: authToken)],
+              actions: [
+                _FeedbackButton(role: role, area: title, authToken: authToken),
+                _NotificationBell(role: role, authToken: authToken),
+              ],
             ),
             body: Row(
               children: [
@@ -155,6 +159,7 @@ class AppScaffold extends StatelessWidget {
               ],
             ),
             actions: [
+              _FeedbackButton(role: role, area: title, authToken: authToken),
               _NotificationBell(role: role, authToken: authToken),
               if (showSettings)
                 IconButton(
@@ -2145,6 +2150,28 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
               : const Text('Save'),
         ),
       ],
+    );
+  }
+}
+
+/// "Send feedback" in the top bar, for every signed-in role
+class _FeedbackButton extends StatelessWidget {
+  const _FeedbackButton({required this.role, required this.area, this.authToken});
+
+  final String role;
+  final String area;
+  final String? authToken;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!const {'owner', 'employee', 'client'}.contains(role)) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      tooltip: 'Send feedback',
+      icon: const Icon(Icons.feedback_outlined),
+      onPressed: () =>
+          showFeedbackDialog(context, role: role, area: area, authToken: authToken),
     );
   }
 }

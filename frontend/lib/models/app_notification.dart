@@ -123,6 +123,10 @@ class NotificationType {
   /// a mow is held for 2 unpaid invoices; relatedId is the job id (opens
   /// Appointments on it)
   static const mowingPaymentHold = 'mowingPaymentHold';
+
+  /// an employee or client sent "what held you back" feedback; relatedId is
+  /// the app_feedback doc id. Self-filed, like deletionRequest (see rules).
+  static const appFeedback = 'appFeedback';
 }
 
 /// constant recipientId used for owner-targeted notifications (the owner has

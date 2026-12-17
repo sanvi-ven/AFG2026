@@ -12,6 +12,7 @@ import '../../core/services/comms_service.dart';
 import '../../core/services/estimate_pdf_service.dart';
 import '../../core/services/estimate_service.dart';
 import '../../core/services/invoice_pdf_service.dart';
+import '../../core/services/internal_note_service.dart';
 import '../../core/services/invoice_service.dart';
 import '../../core/services/mowing_service.dart';
 import '../../core/services/owner_settings_service.dart';
@@ -314,6 +315,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
     var initialFirstName = '';
     var initialLastName = '';
     var initialPhone = '';
+    var initialAddress = '';
+    var initialEmail = '';
     var initialSmsOptIn = false;
     final convertRequestId = widget.convertRequestId;
     if (convertRequestId != null) {
@@ -324,6 +327,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
         initialLastName =
             nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
         initialPhone = sourceRequest.phone;
+        initialAddress = sourceRequest.address;
+        initialEmail = sourceRequest.email;
         initialSmsOptIn = sourceRequest.smsOptIn;
       }
     }
@@ -334,9 +339,19 @@ class _EstimatesPageState extends State<EstimatesPage> {
       initialFirstName: initialFirstName,
       initialLastName: initialLastName,
       initialPhone: initialPhone,
+      initialAddress: initialAddress,
+      initialEmail: initialEmail,
       initialSmsOptIn: initialSmsOptIn,
     );
     if (profile == null || !mounted) return;
+    if (convertRequestId != null) {
+      // the call notes on the lead follow them onto the new client
+      try {
+        await InternalNoteService.copyToClient(
+            requestId: convertRequestId, clientId: profile.signupId);
+      } catch (_) {}
+      if (!mounted) return;
+    }
     _clientIdController.text = profile.signupId;
     setState(() {
       _selectedClient = profile;
@@ -472,15 +487,13 @@ class _EstimatesPageState extends State<EstimatesPage> {
     final isMowing = _template == EstimateType.mowing;
     final services = <InvoiceServiceItem>[];
     for (final row in _serviceRows) {
-      // a mowing estimate has no line items
-      if (isMowing) break;
-      // Additional Work is optional on a fall cleanup estimate
-      if (isFallCleanup && row.isBlank) continue;
+      // Additional Work (fall cleanup) / One-Time Work (mowing) is optional
+      if ((isFallCleanup || isMowing) && row.isBlank) continue;
       final item = row.toServiceItem();
       if (item == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text(isFallCleanup
+              content: Text(isFallCleanup || isMowing
                   ? 'Each additional work row needs a name and a price (0 or more).'
                   : 'Each service needs a name and a price (0 or more).')),
         );
@@ -1222,7 +1235,10 @@ class _EstimatesPageState extends State<EstimatesPage> {
           estimateId: estimate.id,
           estimateNumber: estimate.estimateNumber,
           clientId: estimate.clientId,
-          services: estimate.billableServices,
+          // the first mow also carries the one-time work, so the crew sees it
+          services: n == 0
+              ? [...estimate.billableServices, ...estimate.services]
+              : estimate.billableServices,
           total: estimate.total,
           scheduledDate: dates[n],
           address: client?.address ?? '',
@@ -2007,15 +2023,22 @@ class _OwnerEstimateForm extends StatelessWidget {
               MowingEditor(controller: mowingForm),
               const SizedBox(height: 12),
             ],
-            if (template != EstimateType.mowing) ...[
+            ...[
               Text(
                   template == EstimateType.fallCleanup
                       ? 'Additional Work (optional)'
-                      : 'Services',
+                      : template == EstimateType.mowing
+                          ? 'One-Time Work (optional)'
+                          : 'Services',
                   style: Theme.of(context).textTheme.titleSmall),
               if (template == EstimateType.fallCleanup)
                 Text(
                   'One-off work on the same job (hedge trim, tree cuts). Leave blank for none.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              if (template == EstimateType.mowing)
+                Text(
+                  'Extra work billed once, with the first mow (overgrowth, brush removal). Leave blank for none.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               const SizedBox(height: 8),
@@ -2030,7 +2053,7 @@ class _OwnerEstimateForm extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: onAddService,
                   icon: const Icon(Icons.add),
-                  label: Text(template == EstimateType.fallCleanup
+                  label: Text(template != EstimateType.standard
                       ? 'Add line item'
                       : 'Add service'),
                 ),
@@ -2402,7 +2425,8 @@ class _EstimateCard extends StatelessWidget {
               ],
               const SizedBox(height: 10),
               if (estimate.isMowing)
-                MowingSummary(details: estimate.mowing!)
+                MowingSummary(
+                    details: estimate.mowing!, oneTimeWork: estimate.services)
               else if (estimate.isFallCleanup)
                 FallCleanupSummary(
                   details: estimate.fallCleanup!,
@@ -3125,9 +3149,20 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
             .showSnackBar(SnackBar(content: Text(error))),
       );
       if (mowing == null) return;
+      final oneTime = <InvoiceServiceItem>[];
+      for (final row in _rows) {
+        if (row.isBlank) continue;
+        final item = row.toServiceItem();
+        if (item == null) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Each one-time work row needs a name and a price (0 or more).')));
+          return;
+        }
+        oneTime.add(item);
+      }
       setState(() => _isSaving = true);
       Navigator.of(context)
-          .pop(_ReviseEstimateResult(services: const [], mowing: mowing));
+          .pop(_ReviseEstimateResult(services: oneTime, mowing: mowing));
       return;
     }
     final parsed = <InvoiceServiceItem>[];
@@ -3184,10 +3219,27 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
               if (_mowingForm != null) {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     MowingEditor(controller: _mowingForm!),
+                    const SizedBox(height: 12),
+                    Text('One-Time Work (optional)',
+                        style: Theme.of(context).textTheme.titleSmall),
                     const SizedBox(height: 8),
-                    _LiveEstimateTotal(rows: const [], mowingForm: _mowingForm),
+                    _ServiceRowList(
+                      rows: _rows,
+                      catalog: catalog,
+                      onRemove: _removeRow,
+                      onReorder: (oldIndex, newIndex) => setState(
+                          () => _ServiceRowList.move(_rows, oldIndex, newIndex)),
+                    ),
+                    TextButton.icon(
+                      onPressed: _isSaving ? null : _addRow,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add line item'),
+                    ),
+                    const SizedBox(height: 8),
+                    _LiveEstimateTotal(rows: _rows, mowingForm: _mowingForm),
                   ],
                 );
               }
@@ -3425,9 +3477,20 @@ class _EditPendingEstimateDialogState
             .showSnackBar(SnackBar(content: Text(error))),
       );
       if (mowing == null) return;
+      final oneTime = <InvoiceServiceItem>[];
+      for (final row in _rows) {
+        if (row.isBlank) continue;
+        final item = row.toServiceItem();
+        if (item == null) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Each one-time work row needs a name and a price (0 or more).')));
+          return;
+        }
+        oneTime.add(item);
+      }
       setState(() => _isSaving = true);
       Navigator.of(context).pop(_EditEstimateResult(
-        services: const [],
+        services: oneTime,
         notes: _notesController.text,
         terms: _termsController.text,
         depositPercent: null,
@@ -3546,9 +3609,14 @@ class _EditPendingEstimateDialogState
                         style: Theme.of(context).textTheme.titleSmall),
                     const SizedBox(height: 8),
                   ],
-                  if (_mowingForm != null)
-                    MowingEditor(controller: _mowingForm!)
-                  else ...[
+                  if (_mowingForm != null) ...[
+                    MowingEditor(controller: _mowingForm!),
+                    const SizedBox(height: 12),
+                    Text('One-Time Work (optional)',
+                        style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                  ],
+                  ...[
                     _ServiceRowList(
                       rows: _rows,
                       catalog: catalog,
@@ -3712,6 +3780,7 @@ class _DraftEstimateCard extends StatelessWidget {
                   mowing.addOnPrices[o.key] == null
                       ? 'Quote later'
                       : '+${money.format(mowing.addOnPrices[o.key])}'),
+            for (final s in estimate.services) ('${s.name} (one-time)', s.priceLabel),
           ]
         : estimate.isFallCleanup
         ? [
@@ -3895,6 +3964,10 @@ class _LiveEstimateTotal extends StatelessWidget {
             totalText = '\$${mowing.perMow.toStringAsFixed(2)} per mow'
                 '${mowing.hasUponRequestSelected ? ' + items priced later' : ''}';
             detail = 'Season ${mowing.seasonText}. Billed after each mow; last mow free.';
+          }
+          if (rowsTotal > 0) {
+            detail = '$detail\nOne-time work: \$${rowsTotal.toStringAsFixed(2)}, '
+                'billed with the first mow.';
           }
         } else if (details == null) {
           final liveDiscount = discount?.discount;

@@ -616,6 +616,17 @@ def list_applicants(status: Optional[str] = None, limit: int = 50) -> list[dict]
     return [_applicant_out(r, False) for r in _newest_first(rows)[:max(1, min(limit, 200))]]
 
 
+def list_app_feedback(status: Optional[str] = "new", limit: int = 100) -> list[dict]:
+    """the app's "Send feedback" entries (app_feedback): what held people back"""
+    rows = _all("app_feedback")
+    if status:
+        rows = [r for r in rows if (_str(r.get("status")) or "new") == status.strip()]
+    return [{"id": _str(r.get("id")), "from": _str(r.get("authorName")), "role": _str(r.get("role")),
+             "where": _str(r.get("area")), "text": _str(r.get("text")), "status": _str(r.get("status")) or "new",
+             "at": _iso(r.get("createdAt"))}
+            for r in _newest_first(rows)[:max(1, min(limit, 200))]]
+
+
 def get_applicant(applicant_id: str) -> dict:
     doc = _get("applicants", applicant_id)
     if doc is None:

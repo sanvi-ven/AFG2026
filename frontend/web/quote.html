@@ -195,7 +195,8 @@
   function totals() {
     var sub = 0, uponRequest = false;
     selectedOptions().forEach(function (o) { if (o.price == null) uponRequest = true; else sub += o.price; });
-    (data.lines || []).forEach(function (l) { sub += Number(l.price) || 0; });
+    // mowing: line items are one-time work, billed with the first mow, not per mow
+    if (!data.linesOneTime) (data.lines || []).forEach(function (l) { sub += Number(l.price) || 0; });
     var off = 0, d = data.discount;
     if (d && sub > 0 && d.value > 0) {
       var raw = d.type === "percent" ? sub * d.value / 100 : d.value;
@@ -300,7 +301,7 @@
     });
     var t = totals(), d = data, s = "";
     selectedOptions().forEach(function (o) { s += '<div class="row"><span>' + esc(o.name) + '</span><span class="price">' + money(o.price) + "</span></div>"; });
-    (d.lines || []).forEach(function (l) { s += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    if (!d.linesOneTime) (d.lines || []).forEach(function (l) { s += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
     if (t.discount > 0) {
       s += '<div class="row"><span>Subtotal</span><span class="price">' + money(t.subtotal) + "</span></div>" +
         '<div class="row discount"><span>' + esc(d.discount.label) + '</span><span class="price">' + money(-t.discount) + "</span></div>";
@@ -309,6 +310,10 @@
         (d.discount.type === "percent" ? esc(d.discount.value) + "% off" : money(d.discount.value) + " off") + "</span></div>";
     }
     s += '<div class="row total"><span>' + esc(d.totalLabel || "Total") + '</span><span class="price">' + money(t.total) + "</span></div>";
+    if (d.linesOneTime && (d.lines || []).length) {
+      var once = (d.lines || []).reduce(function (n, l) { return n + (Number(l.price) || 0); }, 0);
+      s += '<div class="row"><span>One-time work (with your first mow)</span><span class="price">' + money(once) + "</span></div>";
+    }
     var interest = selectedOptions(true).map(function (o) { return o.name; });
     if (interest.length) s += '<p class="small">Interested in: ' + esc(interest.join(", ")) + ". We'll reach out with a price.</p>";
     if (d.totalNote) s += '<p class="muted small">' + esc(d.totalNote) + "</p>";
@@ -481,7 +486,7 @@
       "<h1>Approved</h1><p class=\"muted\">Thanks, " + esc(d.client.firstName) + "! " + esc(d.business.name) +
       " will be in touch to get you on the schedule.</p></div>";
     h += '<section class="card"><h2>' + esc(d.number) + "</h2>";
-    (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + (l.oneTime ? " (one-time)" : "") + '</span><span class="price">' + money(l.price) + "</span></div>"; });
     if (a.discountAmount > 0) h += '<div class="row"><span>Subtotal</span><span class="price">' + money(a.subtotal) + "</span></div>" +
       '<div class="row discount"><span>' + esc(a.discountLabel) + '</span><span class="price">' + money(-a.discountAmount) + "</span></div>";
     h += '<div class="row total"><span>' + esc(a.totalLabel || "Total") + '</span><span class="price">' + money(a.total) + "</span></div>";

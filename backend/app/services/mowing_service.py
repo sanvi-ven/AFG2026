@@ -67,6 +67,26 @@ def _repo(name: str) -> FirestoreRepository:
     return FirestoreRepository(name)
 
 
+def _where(collection: str, **equals: Any) -> list[dict]:
+    """documents matching every field == value. Narrow on purpose: this runs
+    every 5 minutes, and the Firebase project is on the free plan (50k reads
+    a day), so never scan a whole collection here. Equality-only, so
+    Firestore serves it from single-field indexes (no composite index)."""
+    repo = _repo(collection)
+    if repo.db is None:
+        return [r for r in repo.list() if all(r.get(k) == v for k, v in equals.items())]
+    from google.cloud.firestore_v1.base_query import FieldFilter
+    query = repo.db.collection(collection)
+    for key, value in equals.items():
+        query = query.where(filter=FieldFilter(key, "==", value))
+    out = []
+    for doc in query.stream():
+        row = doc.to_dict() or {}
+        row.setdefault("id", doc.id)
+        out.append(row)
+    return out
+
+
 def _local_day(value: Any) -> Optional[date]:
     dt = _as_datetime(value)
     return dt.astimezone(BUSINESS_TZ).date() if dt else None
@@ -204,7 +224,17 @@ def _claim(job_ids: list[str]) -> list[str]:
     return claimed
 
 
+def _one_time_items(estimate: dict) -> list[dict]:
+    """the estimate's line items (One-Time Work), billed once: on the
+    contract's first invoice"""
+    if int(estimate.get("mowingInvoiceCount") or 0) > 0:
+        return []
+    return [s | {"description": (_str(s.get("description")) + " (one-time)").strip()}
+            for s in (estimate.get("services") or []) if isinstance(s, dict)]
+
+
 def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: str) -> dict:
+    items = items + _one_time_items(estimate)
     now = _now()
     total = round(sum(float(i.get("price") or 0) for i in items), 2)
     invoice = _repo("invoices").create({
@@ -259,7 +289,7 @@ def bill_due(now: Optional[datetime] = None) -> dict:
     estimates: dict[str, Optional[dict]] = {}
     monthly: dict[tuple[str, int, int], list[dict]] = {}
     billed = 0
-    for job in _repo("scheduled_work").list("status", "completed"):
+    for job in _where("scheduled_work", status="completed", jobType="mowing"):
         if job.get("invoiceId") or job.get("billingClaimedAt"):
             continue
         estimate_id = _str(job.get("estimateId"))
@@ -470,8 +500,8 @@ def interest_reminders(now: Optional[datetime] = None) -> int:
 def _unpaid_mowing_invoices() -> dict[str, list[str]]:
     """clientId -> numbers of their unpaid mowing invoices"""
     unpaid: dict[str, list[str]] = {}
-    for inv in _repo("invoices").list("origin", "mowing"):
-        if inv.get("archived") or _str(inv.get("status")) == "paid" or float(inv.get("total") or 0) <= 0:
+    for inv in _where("invoices", origin="mowing", status="sent"):
+        if inv.get("archived") or float(inv.get("total") or 0) <= 0:
             continue
         unpaid.setdefault(_str(inv.get("clientId")), []).append(_str(inv.get("invoiceNumber")))
     return unpaid
@@ -486,41 +516,49 @@ def payment_holds(now: Optional[datetime] = None) -> dict:
     now = now or _now()
     today = now.astimezone(BUSINESS_TZ).date()
     unpaid = _unpaid_mowing_invoices()
-    clients: dict[str, dict] = {}
+    held_clients: dict[str, list[str]] = {}
+    for client_id, numbers in unpaid.items():
+        if len(numbers) >= MAX_UNPAID_MOWS and \
+                _str(_client(client_id).get("mowing_billing")) != "monthly":
+            held_clients[client_id] = numbers
     held = released = notified = 0
-    for job in _repo("scheduled_work").list("status", "scheduled"):
-        if job.get("archived") or _str(job.get("jobType")) != "mowing":
+
+    # lift holds that no longer apply (paid, switched to monthly, or done)
+    for job in _where("scheduled_work", paymentHold=True):
+        if _str(job.get("clientId")) in held_clients and job.get("status") == "scheduled":
             continue
-        day = _local_day(job.get("scheduledDate"))
-        if not day or day < today:
-            continue
-        client_id = _str(job.get("clientId"))
-        if client_id not in clients:
-            clients[client_id] = _client(client_id)
-        monthly = _str(clients[client_id].get("mowing_billing")) == "monthly"
-        numbers = [] if monthly else unpaid.get(client_id, [])
-        hold = len(numbers) >= MAX_UNPAID_MOWS
-        job_id = _str(job.get("id"))
-        if hold != bool(job.get("paymentHold")):
-            _repo("scheduled_work").update(job_id, {
-                "paymentHold": hold, "updatedAt": _now(),
-                **({} if hold else {"paymentHoldNotifiedAt": None})})
-            held, released = held + hold, released + (not hold)
-        if hold and not job.get("paymentHoldNotifiedAt") and (day - today).days <= HOLD_NOTICE_DAYS:
-            estimate = _repo("estimates").get_by_id(_str(job.get("estimateId"))) or {"clientId": client_id}
-            name = quotes._contact(estimate)["name"]
-            _notify(NOTIFY_PAYMENT_HOLD, f"Hold {name}'s mow on {day:%a, %b} {day.day}",
-                    f"{len(numbers)} mowing invoices are unpaid ({', '.join(sorted(numbers))}). Per the policy we "
-                    "don't mow again until one is paid. Mark one paid and the hold lifts by itself; otherwise "
-                    "reschedule or skip this mow.", job_id)
-            _repo("scheduled_work").update(job_id, {"paymentHoldNotifiedAt": _now()})
-            notified += 1
+        _repo("scheduled_work").update(_str(job.get("id")), {
+            "paymentHold": False, "paymentHoldNotifiedAt": None, "updatedAt": _now()})
+        released += 1
+
+    for client_id, numbers in held_clients.items():
+        for job in _where("scheduled_work", clientId=client_id, jobType="mowing", status="scheduled"):
+            day = _local_day(job.get("scheduledDate"))
+            if job.get("archived") or not day or day < today:
+                continue
+            job_id = _str(job.get("id"))
+            if not job.get("paymentHold"):
+                _repo("scheduled_work").update(job_id, {"paymentHold": True, "updatedAt": _now()})
+                held += 1
+            if not job.get("paymentHoldNotifiedAt") and (day - today).days <= HOLD_NOTICE_DAYS:
+                estimate = _repo("estimates").get_by_id(_str(job.get("estimateId"))) or {"clientId": client_id}
+                name = quotes._contact(estimate)["name"]
+                _notify(NOTIFY_PAYMENT_HOLD, f"Hold {name}'s mow on {day:%a, %b} {day.day}",
+                        f"{len(numbers)} mowing invoices are unpaid ({', '.join(sorted(numbers))}). Per the policy "
+                        "we don't mow again until one is paid. Mark one paid and the hold lifts by itself; "
+                        "otherwise reschedule or skip this mow.", job_id)
+                _repo("scheduled_work").update(job_id, {"paymentHoldNotifiedAt": _now()})
+                notified += 1
     return {"held": held, "released": released, "notified": notified}
 
 
 def run_due(now: Optional[datetime] = None) -> dict:
     result: dict = {}
-    for label, job in (("billing", bill_due), ("holds", payment_holds), ("interest", interest_reminders)):
+    now = now or _now()
+    jobs = [("billing", bill_due), ("holds", payment_holds)]
+    if now.astimezone(BUSINESS_TZ).minute < 5:  # hourly is plenty, and saves reads
+        jobs.append(("interest", interest_reminders))
+    for label, job in jobs:
         try:
             result[label] = job(now)
         except Exception:

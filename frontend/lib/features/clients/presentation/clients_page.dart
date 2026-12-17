@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../core/services/mowing_service.dart';
+import '../../../models/internal_note.dart';
+import '../../../shared/widgets/internal_notes_section.dart';
 import '../../../models/client_profile.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'quick_add_client_dialog.dart';
@@ -242,7 +244,10 @@ class _EditClientDialogState extends State<_EditClientDialog> {
     _lastNameController = TextEditingController(text: widget.profile.lastName);
     _phoneController = TextEditingController(text: widget.profile.phoneNumber);
     _addressController = TextEditingController(text: widget.profile.address);
-    _emailController = TextEditingController(text: widget.profile.hasPassword ? widget.profile.email : '');
+    // a client with no login can still have a real email (for quotes and
+    // invoices); only the placeholder is hidden
+    _emailController = TextEditingController(
+        text: widget.profile.email.endsWith('@no-login.internal') ? '' : widget.profile.email);
   }
 
   @override
@@ -345,6 +350,12 @@ class _EditClientDialogState extends State<_EditClientDialog> {
                 controller: _emailController,
                 decoration: const InputDecoration(labelText: 'Email'),
                 keyboardType: TextInputType.emailAddress,
+              ),
+              const SizedBox(height: 16),
+              InternalNotesSection(
+                entityType: InternalNoteEntityType.client,
+                entityId: widget.profile.signupId,
+                role: 'owner',
               ),
               const SizedBox(height: 16),
               _MowingBillingSettings(clientId: widget.profile.signupId),

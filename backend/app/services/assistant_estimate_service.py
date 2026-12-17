@@ -293,11 +293,10 @@ def templates_details_field(key: str) -> Optional[str]:
 
 
 def _check_mowing(tpl: Any, rows: list, discount: Any) -> None:
-    """a mowing contract is priced per mow from its options only"""
+    """a mowing contract is priced per mow from its options; line items are
+    one-time work billed with the first mow"""
     if tpl.key != "mowing":
         return
-    if rows:
-        raise AnchorDataError("A mowing estimate has no line items; it's priced per mow from its options.")
     if discount:
         raise AnchorDataError("A mowing estimate doesn't take a discount.")
 

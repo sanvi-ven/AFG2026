@@ -453,6 +453,8 @@ class MowingTemplate:
         season = mowing_season_text(details)
         return {
             "totalLabel": "Per mow",
+            "linesOneTime": True,
+            "linesTitle": "One-time work (billed with your first mow)",
             "totalNote": ((f"Your season: {season}. " if season else "")
                           + "Billed after each mow. Your last mow of the season is free when you stay "
                             "with us the whole season."),
@@ -543,7 +545,9 @@ class MowingTemplate:
         return out
 
     def subtotal(self, services: list[dict], details: Optional[dict]) -> float:
-        return mowing_per_mow(details) + services_sum(services)
+        # the per-mow price. Line items ("One-Time Work") are billed once, with
+        # the first mow, and shown next to the per-mow price, never in it.
+        return mowing_per_mow(details)
 
     def has_subtotal(self, details: Optional[dict]) -> bool:
         return ((details or {}).get("selection") or {}).get("frequency") in MOWING_FREQUENCIES
@@ -594,8 +598,9 @@ def billable_services(estimate: dict) -> list[dict]:
         subtotal = sum(i["price"] for i in items) + services_sum(services)
     elif estimate.get("type") == "mowing":
         details = estimate.get("mowing") or {}
-        items = mowing_visit_items(details)
-        subtotal = sum(i["price"] for i in items) + services_sum(services)
+        # one mow; the one-time line items go on the first invoice only
+        # (mowing_service), so they aren't part of every visit
+        return mowing_visit_items(details)
     else:
         subtotal = services_sum(services)
     items.extend(services)

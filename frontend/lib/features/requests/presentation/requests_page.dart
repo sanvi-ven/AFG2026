@@ -4,9 +4,11 @@ import 'package:intl/intl.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/comms_log_service.dart';
 import '../../../core/services/request_service.dart';
+import '../../../models/internal_note.dart';
 import '../../../models/request.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/comms_log_dialog.dart';
+import '../../../shared/widgets/internal_notes_section.dart';
 import 'queued_messages_section.dart';
 
 /// owner-only inbox for triaging incoming work requests before they become estimates
@@ -183,6 +185,13 @@ class _RequestCard extends StatelessWidget {
                 ],
               ),
             ],
+            const SizedBox(height: 8),
+            // call notes etc.; copied onto the client made from this request
+            InternalNotesSection(
+              entityType: InternalNoteEntityType.request,
+              entityId: request.id,
+              role: 'owner',
+            ),
             if (request.isConverted) ...[
               const SizedBox(height: 8),
               Text('Converted to estimate', style: Theme.of(context).textTheme.bodySmall),

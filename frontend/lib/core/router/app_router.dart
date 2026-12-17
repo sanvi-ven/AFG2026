@@ -33,6 +33,7 @@ import '../../features/messages/presentation/messages_page.dart';
 import '../../features/notifications/presentation/notifications_page.dart';
 import '../../features/reports/presentation/owner_reports_page.dart';
 import '../../features/applicants/presentation/applicants_page.dart';
+import '../../features/feedback/presentation/feedback_page.dart';
 import '../../features/requests/presentation/request_form_page.dart';
 import '../../features/requests/presentation/requests_page.dart';
 import '../../features/time/presentation/my_hours_page.dart';
@@ -110,6 +111,7 @@ class AppRouter {
   static const legalDocumentEdit = '/legal/admin/edit';
   static const crewAvailability = '/crew-availability';
   static const crewPoints = '/crew-points';
+  static const feedback = '/admin/feedback';
   static const contractDetail = '/contracts/detail';
   // only ever reached via a cold external link (the emailed guardian link) —
   // see _resolveInitialHome() in app.dart, same shape as legalDocument's
@@ -256,6 +258,11 @@ class AppRouter {
       case applicants:
         return _NoAnimationPageRoute(
           builder: (_) => ApplicantsPage(role: role, authToken: authToken),
+          settings: settings,
+        );
+      case feedback:
+        return _NoAnimationPageRoute(
+          builder: (_) => FeedbackPage(role: role, authToken: authToken),
           settings: settings,
         );
       case requests:

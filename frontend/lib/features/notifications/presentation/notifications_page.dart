@@ -84,6 +84,7 @@ class NotificationsPage extends StatelessWidget {
       NotificationType.mowingProblem =>
         AppRouter.invoices,
       NotificationType.mowingInterest => AppRouter.clients,
+      NotificationType.appFeedback => AppRouter.feedback,
       NotificationType.mowingScheduleHeld ||
       NotificationType.estimateDraft ||
       NotificationType.quoteViewed ||

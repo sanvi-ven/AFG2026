@@ -80,4 +80,10 @@ class InternalNote {
 class InternalNoteEntityType {
   static const estimate = 'estimate';
   static const scheduledWork = 'scheduledWork';
+
+  /// a lead (Request), e.g. notes from the first phone call
+  static const request = 'request';
+
+  /// a client, before or after any estimate (ClientProfile.signupId)
+  static const client = 'client';
 }

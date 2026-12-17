@@ -277,10 +277,11 @@ def list_invoices(status: Optional[str] = None, overdue_only: bool = False, incl
 @mcp.tool()
 @_audited
 def add_internal_note(entity_type: str, entity_id: str, text: str) -> dict:
-    """Add a staff-only note to an estimate or a job. Clients never see these.
-    Shows in the app as written by "Claude (assistant)"; the owner can delete it.
+    """Add a staff-only note to an estimate, a job, a request (lead) or a
+    client. Clients never see these. Shows in the app as written by
+    "Claude (assistant)"; the owner can delete it.
 
-    entity_type: 'estimate' or 'scheduledWork' (a job)."""
+    entity_type: 'estimate', 'scheduledWork' (a job), 'request' or 'client'."""
     return data.add_internal_note(entity_type, entity_id, text)
 
 
@@ -379,7 +380,7 @@ def create_estimate_draft(client_id: str, template: str = "standard",
       "Additional Work" rows.
     fall_cleanup: for template 'fall_cleanup' only — see list_estimate_templates.
     mowing: for template 'mowing' only (per-mow prices, season dates) — see
-      list_estimate_templates. A mowing estimate takes no services or discount.
+      list_estimate_templates. A mowing estimate takes no discount; its services are one-time work billed with the first mow.
     discount: {type: 'flat'|'percent', value}.
     notes: shown to the client. terms: omit for the template's default.
     deposit_percent: 0-100, standard only. Omit for no deposit.
@@ -579,6 +580,15 @@ def get_crews(date: Optional[str] = None, season_id: Optional[str] = None) -> di
 def list_applicants(status: Optional[str] = None, limit: int = 50) -> list[dict]:
     """Job applicants, newest first. status: 'new', 'contacted', 'hired', 'declined'."""
     return ops.list_applicants(status, limit)
+
+
+@mcp.tool()
+@_audited
+def list_app_feedback(status: Optional[str] = "new", limit: int = 100) -> list[dict]:
+    """Feedback people sent from the app's "Send feedback" button (owner,
+    employees, clients): what was hard, missing or not possible. Newest
+    first. status: 'new' (default, still open), 'done', or empty for all."""
+    return ops.list_app_feedback(status or None, limit)
 
 
 @mcp.tool()

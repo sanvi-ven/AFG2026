@@ -534,7 +534,9 @@ def _lines_with_descriptions(estimate: dict) -> list[dict]:
                 if option["key"] in chosen:
                     lines.append({"name": option["name"], "description": option["description"],
                                   "price": option["price"], "group": group["title"]})
-    lines += [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    one_time = template.key == "mowing"
+    lines += [_line_out(s) | ({"oneTime": True} if one_time else {})
+              for s in (estimate.get("services") or []) if isinstance(s, dict)]
     return lines
 
 
@@ -560,6 +562,7 @@ def _summary(estimate: dict) -> dict:
         "total": templates.estimate_total(estimate), "uponRequest": any(l.get("price") is None for l in lines),
         "totalNote": "Billed 50% after each visit." if picks.get("package") == "both" else info.get("totalNote", ""),
         "totalLabel": info.get("totalLabel", ""), "interested": interested,
+        "oneTimeTotal": round(sum(float(l.get("price") or 0) for l in lines if l.get("oneTime")), 2),
     }
 
 
@@ -604,6 +607,7 @@ def public_view(token: str, preview: bool = False) -> dict:
                                     "subtotal": summary["subtotal"], "discountAmount": summary["discountAmount"],
                                     "discountLabel": summary["discountLabel"], "totalNote": summary["totalNote"],
                                     "totalLabel": summary["totalLabel"], "interested": summary["interested"],
+                                    "oneTimeTotal": summary["oneTimeTotal"],
                                     "depositText": _deposit_text(estimate, summary["total"])}}
 
     discount = estimate.get("discount") or None
@@ -612,7 +616,7 @@ def public_view(token: str, preview: bool = False) -> dict:
         "picks": template.public_picks(details) if details is not None else {},
         "lines": [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)],
         "linesTitle": "Additional work" if template.key == "fall_cleanup" else "Services",
-        **_public_info(template, details),
+        **_public_info(template, details),  # mowing overrides linesTitle
         "discount": {"type": discount.get("type"), "value": discount.get("value"),
                      "label": templates.discount_label(discount)} if discount else None,
         "policy": _policy(template),
@@ -925,7 +929,10 @@ def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
             upon_request = upon_request or add_prices.get(key) is None
             breakdown.append([f"Add-on: {templates.MOWING_NAMES[key]}", price(add_prices.get(key), "Upon Request")])
     season = templates.mowing_season_text(details)
+    one_time = round(sum(float(s.get("price") or 0) for s in (estimate.get("services") or [])
+                         if isinstance(s, dict)), 2)
     return {
+        "itemsTitle": "One-Time Work", "itemsHint": "Billed once, with your first mow",
         "cards": [{"title": "Mowing Frequency", "hint": "Choose one", "options": [
             {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
              "price": price(freq_prices.get(k), "Not offered") + (" / mow" if freq_prices.get(k) is not None else ""),
@@ -944,7 +951,9 @@ def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
         ],
         "breakdown": breakdown,
         "totalText": f"Per mow: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
-        "visitText": (f"Season: {season}. " if season else "") + "Last mow of the season free.",
+        "visitText": (f"Season: {season}. " if season else "") + "Last mow of the season free."
+                     + (f" One-time work: {quote_pdf.money(one_time)}, billed with your first mow."
+                        if estimate.get("services") else ""),
     }
 
 

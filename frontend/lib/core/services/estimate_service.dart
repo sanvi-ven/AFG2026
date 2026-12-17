@@ -25,7 +25,8 @@ class EstimateService {
   static double _totalFor(List<InvoiceServiceItem> services,
       FallCleanupDetails? fallCleanup, EstimateDiscount? discount,
       [MowingDetails? mowing]) {
-    // a mowing estimate's total is one mow: no line items, no discount
+    // a mowing estimate's total is one mow; its line items are one-time
+    // work billed with the first mow, and it takes no discount
     if (mowing != null) return mowing.perMow;
     final subtotal = fallCleanup != null
         ? fallCleanup.knownTotal(services)

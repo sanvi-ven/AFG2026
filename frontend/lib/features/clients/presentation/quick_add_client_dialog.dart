@@ -12,6 +12,7 @@ class QuickAddClientDialog extends StatefulWidget {
     this.initialLastName = '',
     this.initialPhone = '',
     this.initialAddress = '',
+    this.initialEmail = '',
     this.initialSmsOptIn = false,
     super.key,
   });
@@ -25,6 +26,7 @@ class QuickAddClientDialog extends StatefulWidget {
   final String initialLastName;
   final String initialPhone;
   final String initialAddress;
+  final String initialEmail;
   final bool initialSmsOptIn;
 
   @override
@@ -37,6 +39,7 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
   late final _lastNameController = TextEditingController(text: widget.initialLastName);
   late final _phoneController = TextEditingController(text: widget.initialPhone);
   late final _addressController = TextEditingController(text: widget.initialAddress);
+  late final _emailController = TextEditingController(text: widget.initialEmail);
   late bool _smsOptIn = widget.initialSmsOptIn;
   bool _isSaving = false;
   String? _error;
@@ -48,6 +51,7 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
     _lastNameController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
+    _emailController.dispose();
     super.dispose();
   }
 
@@ -76,6 +80,7 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
         lastName: _lastNameController.text.trim(),
         phoneNumber: _phoneController.text.trim(),
         address: _addressController.text.trim(),
+        email: _emailController.text.trim(),
         smsOptIn: _smsOptIn,
       );
       if (!mounted) return;
@@ -100,7 +105,7 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('No email needed — this client can claim a real login later.'),
+                const Text('The client gets no login now. They can claim one later with a code.'),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -136,6 +141,22 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
                   onChanged: _onAddressChanged,
                   validator: (value) =>
                       (value == null || value.trim().isEmpty) ? 'Address is required' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _emailController,
+                  decoration: const InputDecoration(
+                    labelText: 'Email (optional)',
+                    helperText: 'Saved for quotes and invoices. Not a login.',
+                  ),
+                  keyboardType: TextInputType.emailAddress,
+                  validator: (value) {
+                    final v = (value ?? '').trim();
+                    if (v.isEmpty) return null;
+                    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v)
+                        ? null
+                        : 'Enter a valid email';
+                  },
                 ),
                 const SizedBox(height: 8),
                 CheckboxListTile(
@@ -199,6 +220,7 @@ Future<ClientProfile?> showQuickAddClientDialog(
   String initialLastName = '',
   String initialPhone = '',
   String initialAddress = '',
+  String initialEmail = '',
   bool initialSmsOptIn = false,
 }) {
   return showDialog<ClientProfile>(
@@ -208,6 +230,7 @@ Future<ClientProfile?> showQuickAddClientDialog(
       initialLastName: initialLastName,
       initialPhone: initialPhone,
       initialAddress: initialAddress,
+      initialEmail: initialEmail,
       initialSmsOptIn: initialSmsOptIn,
     ),
   );
