@@ -36,6 +36,14 @@ class EstimateService {
     return subtotal - (discount?.amountFor(subtotal) ?? 0);
   }
 
+  /// the stored cleanup fields: a fall or spring cleanup's details go under
+  /// its own field (`fallCleanup` / `springCleanup`); the other is cleared
+  static Map<String, dynamic> _cleanupFields(FallCleanupDetails? details) => {
+        for (final season in CleanupSeason.all)
+          season.detailsField:
+              details?.season == season ? details!.toMap() : null,
+      };
+
   static String _formatEstimateNumber(int n) =>
       'EST-${n.toString().padLeft(4, '0')}';
 
@@ -126,7 +134,7 @@ class EstimateService {
         'notes': notes.trim(),
         'terms': terms.trim(),
         'depositPercent': depositPercent,
-        'fallCleanup': fallCleanup?.toMap(),
+        ..._cleanupFields(fallCleanup),
         'discount': discount?.toMap(),
         'status': InvoiceStatus.pending,
         'sentAt': now,
@@ -347,7 +355,7 @@ class EstimateService {
           ? EstimateType.mowing
           : fallCleanup == null
               ? EstimateType.standard
-              : EstimateType.fallCleanup,
+              : fallCleanup.season.type,
       fallCleanup: fallCleanup,
       mowing: mowing,
       discount: discount,
@@ -447,7 +455,7 @@ class EstimateService {
         'originalVersion': originalVersionPayload,
         'notes': (notes ?? estimate.notes).trim(),
         'terms': (terms ?? estimate.terms).trim(),
-        if (fallCleanup != null) 'fallCleanup': fallCleanup.toMap(),
+        if (fallCleanup != null) fallCleanup.season.detailsField: fallCleanup.toMap(),
         if (mowing != null) 'mowing': mowing.toMap(),
         'discount': discount?.toMap(),
       },
@@ -505,7 +513,9 @@ class EstimateService {
         'depositPercent': depositPercent,
         // a template switch (drafts only) also clears the old template's fields
         if (type != null) 'type': type,
-        if (type != null || fallCleanup != null) 'fallCleanup': fallCleanup?.toMap(),
+        if (type != null) ..._cleanupFields(fallCleanup)
+        else if (fallCleanup != null)
+          fallCleanup.season.detailsField: fallCleanup.toMap(),
         if (type != null || mowing != null) 'mowing': mowing?.toMap(),
         'discount': discount?.toMap(),
         'updatedAt': DateTime.now(),
@@ -523,13 +533,14 @@ class EstimateService {
     required String method,
     String note = '',
     FallCleanupSelection? fallCleanupSelection,
+    CleanupSeason cleanupSeason = CleanupSeason.fall,
     MowingDetails? mowing,
   }) async {
     await _collection.doc(estimateId).set(
       {
         'status': InvoiceStatus.approved,
         if (fallCleanupSelection != null)
-          'fallCleanup': {'selection': fallCleanupSelection.toMap()},
+          cleanupSeason.detailsField: {'selection': fallCleanupSelection.toMap()},
         if (mowing != null) ...{
           'mowing': {'selection': mowing.selection.toMap()},
           'total': mowing.perMow,
@@ -551,10 +562,11 @@ class EstimateService {
   static Future<void> approveFallCleanup({
     required String estimateId,
     required FallCleanupSelection selection,
+    CleanupSeason season = CleanupSeason.fall,
   }) async {
     await _collection.doc(estimateId).update({
       'status': InvoiceStatus.approved,
-      'fallCleanup.selection': selection.toMap(),
+      '${season.detailsField}.selection': selection.toMap(),
       'updatedAt': DateTime.now(),
     });
   }

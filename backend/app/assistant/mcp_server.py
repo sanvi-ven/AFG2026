@@ -338,7 +338,8 @@ def list_service_catalog() -> list[dict]:
 @mcp.tool()
 @_audited
 def list_estimate_templates() -> list[dict]:
-    """The estimate templates (e.g. 'standard', 'fall_cleanup', 'mowing'), what each is
+    """The estimate templates (e.g. 'standard', 'fall_cleanup', 'spring_cleanup',
+    'mowing'), what each is
     for, whether it takes a deposit, and the exact option keys and default
     prices a template like Fall Cleanup uses. Check this before drafting a
     non-standard estimate."""
@@ -376,9 +377,11 @@ def create_estimate_draft(client_id: str, template: str = "standard",
 
     services: line items [{name, price, description?, quantity?, unit?,
       unit_price?}] — price may be left out when quantity and unit_price are
-      given. Required for 'standard'; for 'fall_cleanup' these are optional
-      "Additional Work" rows.
-    fall_cleanup: for template 'fall_cleanup' only — see list_estimate_templates.
+      given. Required for 'standard'; for 'fall_cleanup' / 'spring_cleanup'
+      these are optional "Additional Work" rows.
+    fall_cleanup: the package/disposal/extra prices and selection, for
+      template 'fall_cleanup' OR 'spring_cleanup' (each has its own option
+      keys) — see list_estimate_templates.
     mowing: for template 'mowing' only (per-mow prices, season dates) — see
       list_estimate_templates. A mowing estimate takes no discount; its services are one-time work billed with the first mow.
     discount: {type: 'flat'|'percent', value}.
@@ -423,7 +426,7 @@ def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, tem
                           mowing: Optional[dict[str, Any]] = None) -> dict:
     """Change a draft that hasn't been sent yet. Only the fields you pass
     change; services, when given, replaces the whole list. fall_cleanup
-    prices you leave out keep their current values. Switching template
+    (used for both fall and spring cleanup) prices you leave out keep their current values. Switching template
     resets template options to that template's defaults. Use
     remove_discount / remove_deposit to clear those; notes="" clears notes."""
     kwargs: dict[str, Any] = {}

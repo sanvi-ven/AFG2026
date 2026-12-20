@@ -14,17 +14,20 @@ from app.services import estimate_templates as t  # noqa: E402
 DART = Path(__file__).resolve().parents[2] / "frontend/lib/models/fall_cleanup.dart"
 
 
-def _dart_section(source: str, name: str) -> dict:
+def _dart_section(source: str, name: str, cls: str = "FallCleanupCatalog") -> dict:
     """option key -> defaultPrice (None when absent) for one catalog list"""
+    source = source[source.index(f"class {cls} "):]
     match = re.search(rf"static const {name} = <FallCleanupOption>\[(.*?)\n  \];", source, re.S)
-    assert match, f"couldn't find FallCleanupCatalog.{name}"
+    assert match, f"couldn't find {cls}.{name}"
     options = {}
     for block in re.findall(r"FallCleanupOption\((.*?)\n    \)", match.group(1), re.S):
         key = re.search(r"key: '([^']+)'", block).group(1)
         name_ = re.search(r"name: '([^']+)'", block).group(1)
         price = re.search(r"defaultPrice: ([0-9.]+)", block)
-        desc = re.search(r"description:\s*((?:'[^']*'\s*)+),", block, re.S)
-        description = "".join(re.findall(r"'([^']*)'", desc.group(1))) if desc else ""
+        lit = r"'(?:[^'\\]|\\.)*'"
+        desc = re.search(rf"description:\s*((?:{lit}\s*)+),", block, re.S)
+        description = "".join(m.replace("\\'", "'") for m in re.findall(r"'((?:[^'\\]|\\.)*)'", desc.group(1))) \
+            if desc else ""
         options[key] = (name_, float(price.group(1)) if price else None, description)
     return options
 
@@ -39,6 +42,46 @@ def test_fall_cleanup_catalog_matches_app():
             assert backend[key] == dart_price, f"{key} default price differs"
             assert t.FALL_CLEANUP_NAMES[key] == dart_name, f"{key} name differs"
             assert t.FALL_CLEANUP_DESCRIPTIONS[key] == dart_desc, f"{key} description differs"
+
+
+def test_spring_cleanup_catalog_matches_app():
+    source = DART.read_text()
+    for name, backend in [("packages", t.SPRING_CLEANUP_PACKAGES), ("disposals", t.SPRING_CLEANUP_DISPOSALS),
+                          ("extras", t.SPRING_CLEANUP_EXTRAS)]:
+        dart = _dart_section(source, name, "SpringCleanupCatalog")
+        assert list(dart) == list(backend), f"{name} keys/order differ: app {list(dart)} vs backend {list(backend)}"
+        for key, (dart_name, dart_price, dart_desc) in dart.items():
+            assert backend[key] == dart_price, f"{key} default price differs"
+            assert t.SPRING_CLEANUP_NAMES[key] == dart_name, f"{key} name differs"
+            assert t.SPRING_CLEANUP_DESCRIPTIONS[key] == dart_desc, f"{key} description differs"
+    rules = (Path(__file__).resolve().parents[2] / "firestore.rules").read_text()
+    for key in list(t.SPRING_CLEANUP_PACKAGES) + list(t.SPRING_CLEANUP_EXTRAS):
+        assert f"'{key}'" in rules, f"{key} missing from firestore.rules"
+
+
+def test_spring_cleanup_math():
+    tpl = t.get_template("spring_cleanup")
+    details = tpl.build_details({"package_prices": {"essential": 180, "premium": 320},
+                                 "extra_prices": {"first_mow": 45},
+                                 "selection": {"package": "premium", "disposal": "bag_leave",
+                                               "extras": ["first_mow"]}})
+    est = {"type": "spring_cleanup", "services": [{"name": "Brush pile", "price": 40}],
+           "discount": {"type": "percent", "value": 10}, "springCleanup": details}
+    assert tpl.subtotal(est["services"], details) == 320 + 50 + 45 + 40
+    assert t.estimate_total(est) == 409.5
+    lines = t.billable_services(est)
+    assert [l["name"] for l in lines] == ["Spring Cleanup: Premium", "Debris Disposal: Bag & Leave On-Site",
+                                          "First Mow of the Season", "Brush pile", "Discount (10%)"]
+    assert round(sum(l["price"] for l in lines), 2) == 409.5
+    groups = tpl.public_groups(details)
+    assert groups[1]["title"] == "What should we do with the debris?"
+    assert all(o["note"] == "" for o in groups[0]["options"])  # no two-visit package
+    try:
+        tpl.selection_from_public({"package": "both", "disposal": "woods_curb"}, details)
+        raise AssertionError("'both' must not be a spring package")
+    except t.TemplateError:
+        pass
+    assert "Spring Cleanup Policy (2027)" in tpl.default_terms("RP Landscaping")
 
 
 def test_discount_math_matches_app():

@@ -90,6 +90,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// which estimate template the create form is using
   String _template = EstimateType.standard;
   final _fallCleanupForm = FallCleanupFormController();
+  final _springCleanupForm =
+      FallCleanupFormController(null, CleanupSeason.spring);
+
+  /// the cleanup form for the picked template (fall or spring)
+  FallCleanupFormController get _cleanupForm =>
+      _template == EstimateType.springCleanup ? _springCleanupForm : _fallCleanupForm;
   final _mowingForm = MowingFormController();
 
   /// the fall cleanup default Terms last auto-filled, so switching back to
@@ -209,6 +215,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _depositPercentController.dispose();
     _discount.dispose();
     _fallCleanupForm.dispose();
+    _springCleanupForm.dispose();
     _mowingForm.dispose();
     for (final row in _serviceRows) {
       row.dispose();
@@ -216,7 +223,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     super.dispose();
   }
 
-  bool get _isFallCleanupTemplate => _template == EstimateType.fallCleanup;
+  bool get _isCleanupTemplate => EstimateType.isCleanup(_template);
 
   /// switching to Fall Cleanup fills in its default Terms (from the Fall
   /// Cleanup Policy) when Terms is empty; switching back clears them again
@@ -245,7 +252,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
     if (_termsController.text.trim().isNotEmpty) return;
     final terms = template == EstimateType.mowing
         ? MowingCatalog.defaultTerms(companyName)
-        : FallCleanupCatalog.defaultTerms(companyName);
+        : (CleanupSeason.forType(template) ?? CleanupSeason.fall)
+            .defaultTerms(companyName);
     _autoFilledTerms = terms;
     _termsController.text = terms;
   }
@@ -377,7 +385,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     // a fall cleanup approval records which package/disposal/extras the
     // client chose, so the policy's confirmation fields fill in
     FallCleanupSelection? selection;
-    if (estimate.isFallCleanup) {
+    if (estimate.isCleanup) {
       selection = await showFallCleanupSelectionDialog(
         context,
         details: estimate.fallCleanup!,
@@ -408,6 +416,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         method: result.method,
         note: result.note,
         fallCleanupSelection: selection,
+        cleanupSeason: estimate.fallCleanup?.season ?? CleanupSeason.fall,
         mowing: mowing,
       );
       if (!mounted) return;
@@ -448,7 +457,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       }
       return;
     }
-    if (!estimate.isFallCleanup) {
+    if (!estimate.isCleanup) {
       await _setEstimateStatus(estimate.id, InvoiceStatus.approved);
       return;
     }
@@ -460,7 +469,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
     if (selection == null || !mounted) return;
     try {
       await EstimateService.approveFallCleanup(
-          estimateId: estimate.id, selection: selection);
+          estimateId: estimate.id,
+          selection: selection,
+          season: estimate.fallCleanup!.season);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Estimate approved. Thank you!')),
@@ -483,17 +494,17 @@ class _EstimatesPageState extends State<EstimatesPage> {
       return;
     }
 
-    final isFallCleanup = _isFallCleanupTemplate;
+    final isCleanup = _isCleanupTemplate;
     final isMowing = _template == EstimateType.mowing;
     final services = <InvoiceServiceItem>[];
     for (final row in _serviceRows) {
       // Additional Work (fall cleanup) / One-Time Work (mowing) is optional
-      if ((isFallCleanup || isMowing) && row.isBlank) continue;
+      if ((isCleanup || isMowing) && row.isBlank) continue;
       final item = row.toServiceItem();
       if (item == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text(isFallCleanup || isMowing
+              content: Text(isCleanup || isMowing
                   ? 'Each additional work row needs a name and a price (0 or more).'
                   : 'Each service needs a name and a price (0 or more).')),
         );
@@ -504,8 +515,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
 
     FallCleanupDetails? fallCleanup;
     EstimateDiscount? discount;
-    if (isFallCleanup) {
-      fallCleanup = _fallCleanupForm.toDetails(
+    if (isCleanup) {
+      fallCleanup = _cleanupForm.toDetails(
         onError: (error) => ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error))),
       );
@@ -556,7 +567,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         services: services,
         notes: _notesController.text.trim(),
         terms: _termsController.text.trim(),
-        depositPercent: _requireDeposit && !isFallCleanup && !isMowing
+        depositPercent: _requireDeposit && !isCleanup && !isMowing
             ? double.tryParse(_depositPercentController.text.trim())
             : null,
         fallCleanup: fallCleanup,
@@ -607,6 +618,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       _notifyClientBySms = false;
       _autoFilledTerms = null;
       _fallCleanupForm.reset();
+      _springCleanupForm.reset();
       _mowingForm.reset();
       for (final row in _serviceRows) {
         row.dispose();
@@ -622,7 +634,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         _selectedClient = null;
         _clientSuggestions = const [];
       });
-      if (isFallCleanup || isMowing) await _fillFallCleanupTerms();
+      if (isCleanup || isMowing) await _fillFallCleanupTerms();
       if (!mounted) return;
 
       final message = switch (smsResult) {
@@ -1377,7 +1389,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     }
 
     final fallCleanup = estimate.fallCleanup;
-    if (estimate.isFallCleanup) {
+    if (estimate.isCleanup) {
       final problem = !fallCleanup!.hasPackage
           ? 'No package is selected on this estimate yet.'
           : fallCleanup.hasUponRequestSelected
@@ -1389,7 +1401,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         return;
       }
     }
-    final isTwoVisit = estimate.isFallCleanup && fallCleanup!.isTwoVisit;
+    final isTwoVisit = estimate.isCleanup && fallCleanup!.isTwoVisit;
 
     setState(() => _convertingEstimateId = estimate.id);
     try {
@@ -1585,7 +1597,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
               catalog: _knownCatalog,
               template: _template,
               onTemplateChanged: _onTemplateChanged,
-              fallCleanupForm: _fallCleanupForm,
+              fallCleanupForm: _cleanupForm,
               mowingForm: _mowingForm,
               notesController: _notesController,
               termsController: _termsController,
@@ -1645,7 +1657,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                       e.estimateNumber,
                       e.status,
                       e.notes,
-                      if (e.isFallCleanup) 'fall cleanup',
+                      if (e.isCleanup) e.fallCleanup!.season.title.toLowerCase(),
                       if (e.isMowing) 'mowing',
                       ...clientSearchFields(
                           ClientProfileService.findIn(
@@ -2015,8 +2027,9 @@ class _OwnerEstimateForm extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            if (template == EstimateType.fallCleanup) ...[
-              FallCleanupEditor(controller: fallCleanupForm),
+            if (EstimateType.isCleanup(template)) ...[
+              FallCleanupEditor(
+                  key: ValueKey(template), controller: fallCleanupForm),
               const SizedBox(height: 12),
             ],
             if (template == EstimateType.mowing) ...[
@@ -2025,13 +2038,13 @@ class _OwnerEstimateForm extends StatelessWidget {
             ],
             ...[
               Text(
-                  template == EstimateType.fallCleanup
+                  EstimateType.isCleanup(template)
                       ? 'Additional Work (optional)'
                       : template == EstimateType.mowing
                           ? 'One-Time Work (optional)'
                           : 'Services',
                   style: Theme.of(context).textTheme.titleSmall),
-              if (template == EstimateType.fallCleanup)
+              if (EstimateType.isCleanup(template))
                 Text(
                   'One-off work on the same job (hedge trim, tree cuts). Leave blank for none.',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -2112,7 +2125,7 @@ class _OwnerEstimateForm extends StatelessWidget {
             _LiveEstimateTotal(
               rows: serviceRows,
               fallCleanupForm:
-                  template == EstimateType.fallCleanup ? fallCleanupForm : null,
+                  EstimateType.isCleanup(template) ? fallCleanupForm : null,
               mowingForm: template == EstimateType.mowing ? mowingForm : null,
               depositPercentController: depositPercentController,
               requireDeposit:
@@ -2367,11 +2380,11 @@ class _EstimateCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              if (estimate.isFallCleanup || estimate.isMowing)
+              if (estimate.isCleanup || estimate.isMowing)
                 Text(
                     estimate.isMowing
                         ? 'Lawn Mowing Estimate'
-                        : 'Fall Cleanup Estimate',
+                        : '${estimate.fallCleanup!.season.title} Estimate',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
                         fontWeight: FontWeight.w700)),
@@ -2427,7 +2440,7 @@ class _EstimateCard extends StatelessWidget {
               if (estimate.isMowing)
                 MowingSummary(
                     details: estimate.mowing!, oneTimeWork: estimate.services)
-              else if (estimate.isFallCleanup)
+              else if (estimate.isCleanup)
                 FallCleanupSummary(
                   details: estimate.fallCleanup!,
                   additionalWork: estimate.services,
@@ -2649,12 +2662,12 @@ class _EstimateCard extends StatelessWidget {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.download_outlined),
-                        label: Text(estimate.isFallCleanup &&
+                        label: Text(estimate.isCleanup &&
                                 estimate.fallCleanup!.isTwoVisit
                             ? 'Download Visit 1 Invoice PDF'
                             : 'Download Invoice PDF'),
                       ),
-                      if (estimate.isFallCleanup &&
+                      if (estimate.isCleanup &&
                           estimate.fallCleanup!.isTwoVisit) ...[
                         const SizedBox(height: 8),
                         if (estimate.secondVisitInvoiceId == null)
@@ -3247,7 +3260,9 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_fallCleanupForm != null) ...[
-                    FallCleanupEditor(controller: _fallCleanupForm!),
+                    FallCleanupEditor(
+                        key: ValueKey(_fallCleanupForm!.season),
+                        controller: _fallCleanupForm!),
                     const SizedBox(height: 12),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -3380,8 +3395,8 @@ class _EditPendingEstimateDialogState
       text: widget.estimate.depositPercent?.toStringAsFixed(0) ?? '');
   late bool _requireDeposit = widget.estimate.depositPercent != null;
   late final _discount = _DiscountController(widget.estimate.discount);
-  late String _type = widget.estimate.isFallCleanup
-      ? EstimateType.fallCleanup
+  late String _type = widget.estimate.isCleanup
+      ? widget.estimate.fallCleanup!.season.type
       : widget.estimate.isMowing
           ? EstimateType.mowing
           : EstimateType.standard;
@@ -3389,7 +3404,7 @@ class _EditPendingEstimateDialogState
       ? MowingFormController(widget.estimate.mowing)
       : null;
   late FallCleanupFormController? _fallCleanupForm =
-      widget.estimate.isFallCleanup
+      widget.estimate.isCleanup
           ? FallCleanupFormController(widget.estimate.fallCleanup)
           : null;
   bool _notifySms = false;
@@ -3404,8 +3419,8 @@ class _EditPendingEstimateDialogState
     setState(() {
       _type = type;
       _fallCleanupForm?.dispose();
-      _fallCleanupForm = type == EstimateType.fallCleanup
-          ? FallCleanupFormController()
+      _fallCleanupForm = EstimateType.isCleanup(type)
+          ? FallCleanupFormController(null, CleanupSeason.forType(type))
           : null;
       _mowingForm?.dispose();
       _mowingForm =
@@ -3417,7 +3432,9 @@ class _EditPendingEstimateDialogState
     } catch (_) {}
     if (!mounted) return;
     String? policyTermsFor(String t) => switch (t) {
-          EstimateType.fallCleanup => FallCleanupCatalog.defaultTerms(companyName),
+          EstimateType.fallCleanup ||
+          EstimateType.springCleanup =>
+            CleanupSeason.forType(t)!.defaultTerms(companyName),
           EstimateType.mowing => MowingCatalog.defaultTerms(companyName),
           _ => null,
         };
@@ -3603,7 +3620,9 @@ class _EditPendingEstimateDialogState
                     const SizedBox(height: 12),
                   ],
                   if (_fallCleanupForm != null) ...[
-                    FallCleanupEditor(controller: _fallCleanupForm!),
+                    FallCleanupEditor(
+                        key: ValueKey(_fallCleanupForm!.season),
+                        controller: _fallCleanupForm!),
                     const SizedBox(height: 12),
                     Text('Additional Work (optional)',
                         style: Theme.of(context).textTheme.titleSmall),
@@ -3782,7 +3801,7 @@ class _DraftEstimateCard extends StatelessWidget {
                       : '+${money.format(mowing.addOnPrices[o.key])}'),
             for (final s in estimate.services) ('${s.name} (one-time)', s.priceLabel),
           ]
-        : estimate.isFallCleanup
+        : estimate.isCleanup
         ? [
             for (final line in fallCleanup!.selectedLines)
               (line.option.name,
@@ -3836,7 +3855,7 @@ class _DraftEstimateCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(clientName, style: theme.textTheme.bodyLarge),
               const SizedBox(height: 8),
-              if (estimate.isFallCleanup && !fallCleanup!.hasPackage)
+              if (estimate.isCleanup && !fallCleanup!.hasPackage)
                 Text('Menu: the client picks a package when approving.',
                     style: theme.textTheme.bodySmall),
               for (final (name, price) in lines.take(8))

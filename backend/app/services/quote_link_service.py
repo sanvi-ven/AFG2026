@@ -205,7 +205,8 @@ def _notify(kind: str, title: str, body: str, estimate_id: str) -> None:
 
 
 def _template_label(estimate: dict) -> str:
-    return {"fall_cleanup": "fall cleanup ", "mowing": "mowing "}.get(estimate.get("type") or "", "")
+    return {"fall_cleanup": "fall cleanup ", "spring_cleanup": "spring cleanup ",
+            "mowing": "mowing "}.get(estimate.get("type") or "", "")
 
 
 def _public_info(template, details: Optional[dict]) -> dict:
@@ -615,7 +616,7 @@ def public_view(token: str, preview: bool = False) -> dict:
         "groups": template.public_groups(details),
         "picks": template.public_picks(details) if details is not None else {},
         "lines": [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)],
-        "linesTitle": "Additional work" if template.key == "fall_cleanup" else "Services",
+        "linesTitle": "Additional work" if template.key in templates.CLEANUPS else "Services",
         **_public_info(template, details),  # mowing overrides linesTitle
         "discount": {"type": discount.get("type"), "value": discount.get("value"),
                      "label": templates.discount_label(discount)} if discount else None,
@@ -857,7 +858,8 @@ def _item_rows(services: list) -> list[dict]:
 
 
 def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
-    """EstimateFallCleanupPdf.body's content"""
+    """EstimateFallCleanupPdf.body's content (fall or spring cleanup)"""
+    c = templates.CLEANUPS[estimate.get("type")]
     selection = details.get("selection") or {}
     picked_extras = set(selection.get("extras") or [])
 
@@ -871,22 +873,22 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
     def card(title: str, catalog: dict, prices_key: str, picked: Any, zero_included: bool = False) -> dict:
         prices = details.get(prices_key) or {}
         return {"title": title, "hint": "Choose one", "options": [
-            {"name": templates.FALL_CLEANUP_NAMES[k], "description": templates.FALL_CLEANUP_DESCRIPTIONS[k],
+            {"name": c.names[k], "description": c.descriptions[k],
              "price": price(prices.get(k), zero_included), "selected": k == picked} for k in catalog]}
 
     extra_prices = details.get("extraPrices") or {}
     breakdown, upon_request = [], False
     for category, catalog, prices_key, keys in (
-            ("Package", templates.FALL_CLEANUP_PACKAGES, "packagePrices", [selection.get("package")]),
-            ("Disposal", templates.FALL_CLEANUP_DISPOSALS, "disposalPrices", [selection.get("disposal")]),
-            ("Extra", templates.FALL_CLEANUP_EXTRAS, "extraPrices",
-             [k for k in templates.FALL_CLEANUP_EXTRAS if k in picked_extras])):
+            ("Package", c.packages, "packagePrices", [selection.get("package")]),
+            ("Disposal", c.disposals, "disposalPrices", [selection.get("disposal")]),
+            ("Extra", c.extras, "extraPrices",
+             [k for k in c.extras if k in picked_extras])):
         for key in keys:
             if key not in catalog:
                 continue
             value = (details.get(prices_key) or {}).get(key)
             upon_request = upon_request or value is None
-            breakdown.append([f"{category}: {templates.FALL_CLEANUP_NAMES[key]}",
+            breakdown.append([f"{category}: {c.names[key]}",
                               price(value, category == "Disposal")])
     services = [x for x in (estimate.get("services") or []) if isinstance(x, dict)]
     if services:
@@ -894,14 +896,14 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
     summary = _summary(estimate)
     if summary["discountAmount"]:
         breakdown.append([summary["discountLabel"], f"-{quote_pdf.money(summary['discountAmount'])}"])
-    two_visit = selection.get("package") == "both"
+    two_visit = c.two_visit_key is not None and selection.get("package") == c.two_visit_key
     return {
-        "cards": [card("Cleanup Package", templates.FALL_CLEANUP_PACKAGES, "packagePrices", selection.get("package")),
-                  card("Leaf Removal & Disposal", templates.FALL_CLEANUP_DISPOSALS, "disposalPrices",
+        "cards": [card("Cleanup Package", c.packages, "packagePrices", selection.get("package")),
+                  card(c.disposal_heading, c.disposals, "disposalPrices",
                        selection.get("disposal"), zero_included=True)],
-        "extras": [{"name": templates.FALL_CLEANUP_NAMES[k], "description": templates.FALL_CLEANUP_DESCRIPTIONS[k],
+        "extras": [{"name": c.names[k], "description": c.descriptions[k],
                     "price": price(extra_prices.get(k)), "checked": k in picked_extras}
-                   for k in templates.FALL_CLEANUP_EXTRAS],
+                   for k in c.extras],
         "breakdown": breakdown,
         "totalText": f"Total: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
         "visitText": f"Billed 50% after each visit ({quote_pdf.money(total / 2)} per visit)"
@@ -988,7 +990,7 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     client = contact["client"] or {}
     template = templates.get_template(estimate.get("type"))
     details = templates.details_of(estimate)
-    fall_cleanup = template.key == "fall_cleanup" and details is not None
+    fall_cleanup = template.key in templates.CLEANUPS and details is not None
     mowing = template.key == "mowing" and details is not None
     summary = _summary(estimate)
     total = float(approval.get("total", summary["total"]))
@@ -1015,7 +1017,7 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     return quote_pdf.build({
         "business": _business(), "logoBase64": _str(owner.get("logo_base64")),
         "kind": "fall_cleanup" if fall_cleanup else "mowing" if mowing else "standard",
-        "title": "FALL CLEANUP ESTIMATE" if fall_cleanup else "MOWING ESTIMATE" if mowing else "ESTIMATE",
+        "title": f"{template.name.upper()} ESTIMATE" if fall_cleanup else "MOWING ESTIMATE" if mowing else "ESTIMATE",
         "stamp": "APPROVED" if status == "approved" else None,
         "number": _str(estimate.get("estimateNumber")),
         "issued": _pdf_date(created), "validUntil": _pdf_date(created + timedelta(days=30)) if created else "",

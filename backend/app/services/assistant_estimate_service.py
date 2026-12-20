@@ -377,6 +377,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         "depositPercent": deposit,
         "type": tpl.key,
         "fallCleanup": details if tpl.key == "fall_cleanup" else None,
+        "springCleanup": details if tpl.key == "spring_cleanup" else None,
         "mowing": details if tpl.key == "mowing" else None,
         "secondVisitInvoiceId": None,
         "discount": disc,
@@ -459,6 +460,7 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
     changes.update({
         "type": tpl.key,
         "fallCleanup": details if tpl.key == "fall_cleanup" else None,
+        "springCleanup": details if tpl.key == "spring_cleanup" else None,
         "mowing": details if tpl.key == "mowing" else None,
         "services": rows,
         "discount": disc,

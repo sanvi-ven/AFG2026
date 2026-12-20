@@ -177,28 +177,134 @@ FALL_CLEANUP_DESCRIPTIONS = {
 }
 
 
-class FallCleanupTemplate:
-    key = "fall_cleanup"
-    name = "Fall Cleanup"
-    allows_deposit = False  # the app never takes a deposit on a fall cleanup
-    policy_document_id = "fall_cleanup_policy"
+# Spring Cleanup's option list, same shape as fall's. MUST match
+# frontend/lib/models/fall_cleanup.dart (SpringCleanupCatalog); the same test
+# checks it.
+SPRING_CLEANUP_PACKAGES = {"essential": None, "premium": None}
+SPRING_CLEANUP_DISPOSALS = {"woods_curb": 0.0, "bag_leave": 50.0, "haul_away": 75.0}
+SPRING_CLEANUP_EXTRAS = {"first_mow": None, "bed_edging": None, "mulch_installation": None,
+                         "shrub_pruning": None, "dethatching": None, "overseeding": None,
+                         "gutter_cleaning": None, "hardscape_weed_removal": None, "asap_service": None}
+SPRING_CLEANUP_NAMES = {
+    "essential": "Essential", "premium": "Premium",
+    "woods_curb": "Blow to Woods or Curb", "bag_leave": "Bag & Leave On-Site", "haul_away": "Full Haul-Away",
+    "first_mow": "First Mow of the Season", "bed_edging": "Bed Edging",
+    "mulch_installation": "Mulch Installation", "shrub_pruning": "Shrub Pruning & Hedge Trim",
+    "dethatching": "Dethatching", "overseeding": "Overseeding", "gutter_cleaning": "Gutter Cleaning",
+    "hardscape_weed_removal": "Hardscape Weed Removal", "asap_service": "ASAP Service",
+}
+SPRING_CLEANUP_POLICY_URL = "rplandscaping.org/spring2027policy"
+SPRING_CLEANUP_DESCRIPTIONS = {
+    "essential": (
+        "A quick reset after winter. We blow leaves, sticks, and pine needles "
+        "off the lawn and hard surfaces and out of the beds to the best of our "
+        "ability, and pick up sticks and small branches. A little debris may "
+        "remain deep in low-visibility beds."),
+    "premium": (
+        "A full spring cleanup. Everything in Essential, plus garden beds "
+        "cleaned out by hand (raked and vacuumed), last year's perennials and "
+        "ornamental grasses cut back, the lawn lightly raked to lift matted "
+        "grass and snow mold, and a final detail pass on beds, lawn, walkways, "
+        "driveway, and street."),
+    "woods_curb": "Included in base pricing (where allowed by local ordinance).",
+    "bag_leave": "Debris is bagged and left at designated areas on your property.",
+    "haul_away": "We remove all debris from the property.",
+    "first_mow": (
+        "The first mow of the year, with string trimming, edging, and blowing "
+        "off hard surfaces."),
+    "bed_edging": "A fresh, crisp spade edge cut along your garden beds.",
+    "mulch_installation": (
+        "Fresh mulch spread in your garden beds, priced by the amount your "
+        "beds need."),
+    "shrub_pruning": "Shape and trim shrubs and hedges for clean spring growth.",
+    "dethatching": (
+        "Rake out the layer of dead grass that builds up over winter so air, "
+        "water, and nutrients reach the soil."),
+    "overseeding": "Spread new grass seed over thin or bare areas to thicken the lawn.",
+    "gutter_cleaning": (
+        "Remove leaves and debris left in the gutters over winter so spring "
+        "rain drains properly."),
+    "hardscape_weed_removal": FALL_CLEANUP_DESCRIPTIONS["hardscape_weed_removal"],
+    "asap_service": FALL_CLEANUP_DESCRIPTIONS["asap_service"],
+}
+
+
+class CleanupCatalog:
+    """one season's cleanup menu (CleanupSeason in the app)"""
+
+    def __init__(self, *, key: str, field: str, name: str, packages: dict, disposals: dict, extras: dict,
+                 names: dict, descriptions: dict, policy_document_id: str, two_visit_key: Optional[str],
+                 disposal_label: str, disposal_heading: str, disposal_noun: str, terms) -> None:
+        self.key, self.field, self.name = key, field, name
+        self.packages, self.disposals, self.extras = packages, disposals, extras
+        self.names, self.descriptions = names, descriptions
+        self.policy_document_id, self.two_visit_key = policy_document_id, two_visit_key
+        self.disposal_label, self.disposal_heading, self.disposal_noun = disposal_label, disposal_heading, disposal_noun
+        self.terms = terms
+
+
+def _fall_terms(company_name: str) -> str:
+    """FallCleanupCatalog.defaultTerms"""
+    business = f"the {company_name.strip()}" if company_name.strip() else "our"
+    return ("Payment is due upon completion of service. For two-visit packages, "
+            "50% is billed after each visit. Invoices unpaid after 72 hours incur a "
+            "one-time 10% late fee. By approving this estimate, you agree to "
+            f"{business} Fall Cleanup Policy (2026), which is provided with this "
+            f"estimate and can also be found at {FALL_CLEANUP_POLICY_URL}.")
+
+
+def _spring_terms(company_name: str) -> str:
+    """SpringCleanupCatalog.defaultTerms"""
+    business = f"the {company_name.strip()}" if company_name.strip() else "our"
+    return ("Payment is due within 7 days of the invoice. Invoices unpaid after "
+            "7 days, without a payment arrangement made ahead of time, incur a "
+            "one-time 10% late fee. By approving this estimate, you agree to "
+            f"{business} Spring Cleanup Policy (2027), which is provided with this "
+            f"estimate and can also be found at {SPRING_CLEANUP_POLICY_URL}.")
+
+
+FALL_CLEANUP = CleanupCatalog(
+    key="fall_cleanup", field="fallCleanup", name="Fall Cleanup",
+    packages=FALL_CLEANUP_PACKAGES, disposals=FALL_CLEANUP_DISPOSALS, extras=FALL_CLEANUP_EXTRAS,
+    names=FALL_CLEANUP_NAMES, descriptions=FALL_CLEANUP_DESCRIPTIONS,
+    policy_document_id="fall_cleanup_policy", two_visit_key="both",
+    disposal_label="Leaf Disposal", disposal_heading="Leaf Removal & Disposal", disposal_noun="leaves",
+    terms=_fall_terms)
+SPRING_CLEANUP = CleanupCatalog(
+    key="spring_cleanup", field="springCleanup", name="Spring Cleanup",
+    packages=SPRING_CLEANUP_PACKAGES, disposals=SPRING_CLEANUP_DISPOSALS, extras=SPRING_CLEANUP_EXTRAS,
+    names=SPRING_CLEANUP_NAMES, descriptions=SPRING_CLEANUP_DESCRIPTIONS,
+    policy_document_id="spring_cleanup_policy", two_visit_key=None,
+    disposal_label="Debris Disposal", disposal_heading="Debris Removal & Disposal", disposal_noun="debris",
+    terms=_spring_terms)
+CLEANUPS = {c.key: c for c in (FALL_CLEANUP, SPRING_CLEANUP)}
+
+
+class CleanupTemplate:
+    """Fall or Spring Cleanup: a package, a disposal choice and extras"""
+    allows_deposit = False  # the app never takes a deposit on a cleanup
+
+    def __init__(self, catalog: CleanupCatalog) -> None:
+        self.c = catalog
+        self.key, self.name = catalog.key, catalog.name
+        self.policy_document_id = catalog.policy_document_id
 
     def public_groups(self, details: Optional[dict]) -> list[dict]:
         details = details or {}
 
         def options(catalog: dict, prices: Optional[dict]) -> list[dict]:
             prices = prices or {}
-            return [{"key": k, "name": FALL_CLEANUP_NAMES[k], "description": FALL_CLEANUP_DESCRIPTIONS[k],
-                     "price": prices.get(k), "note": ("Billed 50% after each visit." if k == "both" else "")}
+            return [{"key": k, "name": self.c.names[k], "description": self.c.descriptions[k],
+                     "price": prices.get(k), "note": ("Billed 50% after each visit." if k == self.c.two_visit_key else "")}
                     for k in catalog]
 
         return [
             {"key": "package", "title": "Choose your cleanup", "mode": "one", "required": True,
-             "options": options(FALL_CLEANUP_PACKAGES, details.get("packagePrices"))},
-            {"key": "disposal", "title": "What should we do with the leaves?", "mode": "one", "required": True,
-             "options": options(FALL_CLEANUP_DISPOSALS, details.get("disposalPrices"))},
+             "options": options(self.c.packages, details.get("packagePrices"))},
+            {"key": "disposal", "title": f"What should we do with the {self.c.disposal_noun}?", "mode": "one", "required": True,
+             "options": options(self.c.disposals, details.get("disposalPrices"))},
             {"key": "extras", "title": "Add-ons (optional)", "mode": "many", "required": False,
-             "options": options(FALL_CLEANUP_EXTRAS, details.get("extraPrices"))},
+             "options": options(self.c.extras, details.get("extraPrices"))},
         ]
 
     def public_picks(self, details: Optional[dict]) -> dict:
@@ -212,35 +318,37 @@ class FallCleanupTemplate:
             raise TemplateError("Pick your options first.")
         package, disposal = picks.get("package"), picks.get("disposal")
         extras = picks.get("extras") or []
-        if package not in FALL_CLEANUP_PACKAGES:
+        if package not in self.c.packages:
             raise TemplateError("Choose a cleanup package.")
-        if disposal not in FALL_CLEANUP_DISPOSALS:
-            raise TemplateError("Choose what we should do with the leaves.")
-        if not isinstance(extras, list) or any(e not in FALL_CLEANUP_EXTRAS for e in extras):
+        if disposal not in self.c.disposals:
+            raise TemplateError(f"Choose what we should do with the {self.c.disposal_noun}.")
+        if not isinstance(extras, list) or any(e not in self.c.extras for e in extras):
             raise TemplateError("Unknown add-on.")
         return {"package": package, "disposal": disposal,
-                "extras": [e for e in FALL_CLEANUP_EXTRAS if e in extras]}
+                "extras": [e for e in self.c.extras if e in extras]}
 
     def with_selection(self, details: Optional[dict], selection: Optional[dict]) -> dict:
         return {**(details or {}), "selection": selection or {"package": None, "disposal": None, "extras": []}}
 
     def describe(self) -> dict:
         def opts(defaults: dict) -> list[dict]:
-            return [{"key": k, "name": FALL_CLEANUP_NAMES[k], "defaultPrice": v} for k, v in defaults.items()]
+            return [{"key": k, "name": self.c.names[k], "defaultPrice": v} for k, v in defaults.items()]
         return {
             "key": self.key,
             "name": self.name,
             "description": (
-                "A menu the client picks from: one package, one leaf-disposal choice, and any extras, "
+                "A menu the client picks from: one package, one disposal choice, and any extras, "
                 "each with its own price (null = 'Upon Request'). services[] holds optional "
-                "'Additional Work' rows. 'both' is billed 50/50 over two visits. Pre-select options "
+                "'Additional Work' rows. "
+                + ("'both' is billed 50/50 over two visits. " if self.c.two_visit_key else "")
+                + "Pre-select options "
                 "with selection if the owner already knows what the client wants; otherwise leave it "
                 "empty and the client picks when approving. No deposit. A discount applies to whatever "
                 "the client picks."),
             "options": {
-                "packages": opts(FALL_CLEANUP_PACKAGES),
-                "disposals": opts(FALL_CLEANUP_DISPOSALS),
-                "extras": opts(FALL_CLEANUP_EXTRAS),
+                "packages": opts(self.c.packages),
+                "disposals": opts(self.c.disposals),
+                "extras": opts(self.c.extras),
             },
             "detailsField": {
                 "package_prices": "{package key: price or null}",
@@ -267,16 +375,16 @@ class FallCleanupTemplate:
     def build_details(self, details: Optional[dict], existing: Optional[dict] = None) -> dict:
         details = details or {}
         if not isinstance(details, dict):
-            raise TemplateError("fall_cleanup must be an object.")
+            raise TemplateError(f"{self.key} must be an object.")
         unknown = set(details) - {"package_prices", "disposal_prices", "extra_prices", "selection"}
         if unknown:
-            raise TemplateError(f"Unknown fall_cleanup fields: {', '.join(sorted(unknown))}.")
+            raise TemplateError(f"Unknown {self.key} fields: {', '.join(sorted(unknown))}.")
         existing = existing or {}
-        package_prices = self._prices(details.get("package_prices"), FALL_CLEANUP_PACKAGES,
+        package_prices = self._prices(details.get("package_prices"), self.c.packages,
                                       existing.get("packagePrices"), "package")
-        disposal_prices = self._prices(details.get("disposal_prices"), FALL_CLEANUP_DISPOSALS,
+        disposal_prices = self._prices(details.get("disposal_prices"), self.c.disposals,
                                        existing.get("disposalPrices"), "disposal")
-        extra_prices = self._prices(details.get("extra_prices"), FALL_CLEANUP_EXTRAS,
+        extra_prices = self._prices(details.get("extra_prices"), self.c.extras,
                                     existing.get("extraPrices"), "extra")
 
         selection = existing.get("selection") or {"package": None, "disposal": None, "extras": []}
@@ -286,14 +394,14 @@ class FallCleanupTemplate:
                 raise TemplateError("selection must be an object.")
             package, disposal = given.get("package"), given.get("disposal")
             extras = given.get("extras") or []
-            if package is not None and package not in FALL_CLEANUP_PACKAGES:
+            if package is not None and package not in self.c.packages:
                 raise TemplateError(f"Unknown package {package!r}.")
-            if disposal is not None and disposal not in FALL_CLEANUP_DISPOSALS:
+            if disposal is not None and disposal not in self.c.disposals:
                 raise TemplateError(f"Unknown disposal {disposal!r}.")
-            if not isinstance(extras, list) or any(e not in FALL_CLEANUP_EXTRAS for e in extras):
-                raise TemplateError(f"extras must be a list of: {', '.join(FALL_CLEANUP_EXTRAS)}.")
+            if not isinstance(extras, list) or any(e not in self.c.extras for e in extras):
+                raise TemplateError(f"extras must be a list of: {', '.join(self.c.extras)}.")
             selection = {"package": package, "disposal": disposal,
-                         "extras": [e for e in FALL_CLEANUP_EXTRAS if e in extras]}
+                         "extras": [e for e in self.c.extras if e in extras]}
 
         return {"packagePrices": package_prices, "disposalPrices": disposal_prices,
                 "extraPrices": extra_prices, "selection": selection}
@@ -304,12 +412,12 @@ class FallCleanupTemplate:
         selection = details.get("selection") or {}
         total = 0.0
         package = selection.get("package")
-        if package in FALL_CLEANUP_PACKAGES:
+        if package in self.c.packages:
             total += (details.get("packagePrices") or {}).get(package) or 0
         disposal = selection.get("disposal")
-        if disposal in FALL_CLEANUP_DISPOSALS:
+        if disposal in self.c.disposals:
             total += (details.get("disposalPrices") or {}).get(disposal) or 0
-        for extra in FALL_CLEANUP_EXTRAS:
+        for extra in self.c.extras:
             if extra in (selection.get("extras") or []):
                 total += (details.get("extraPrices") or {}).get(extra) or 0
         return total + services_sum(services)
@@ -317,16 +425,10 @@ class FallCleanupTemplate:
     def has_subtotal(self, details: Optional[dict]) -> bool:
         """a flat discount is only checked against a total once a package is
         picked (the app's _discountCap)"""
-        return ((details or {}).get("selection") or {}).get("package") in FALL_CLEANUP_PACKAGES
+        return ((details or {}).get("selection") or {}).get("package") in self.c.packages
 
     def default_terms(self, company_name: str) -> str:
-        """FallCleanupCatalog.defaultTerms"""
-        business = f"the {company_name.strip()}" if company_name.strip() else "our"
-        return ("Payment is due upon completion of service. For two-visit packages, "
-                "50% is billed after each visit. Invoices unpaid after 72 hours incur a "
-                "one-time 10% late fee. By approving this estimate, you agree to "
-                f"{business} Fall Cleanup Policy (2026), which is provided with this "
-                f"estimate and can also be found at {FALL_CLEANUP_POLICY_URL}.")
+        return self.c.terms(company_name)
 
 
 # Mowing's option list. MUST match frontend/lib/models/mowing.dart
@@ -523,7 +625,7 @@ class MowingTemplate:
         if unknown:
             raise TemplateError(f"Unknown mowing fields: {', '.join(sorted(unknown))}.")
         existing = existing or {}
-        prices = FallCleanupTemplate._prices
+        prices = CleanupTemplate._prices
         freq = prices(details.get("frequency_prices"), MOWING_FREQUENCIES, existing.get("frequencyPrices"),
                       "frequency")
         add_ons = prices(details.get("add_on_prices"), MOWING_ADD_ONS, existing.get("addOnPrices"), "add-on")
@@ -580,20 +682,21 @@ def billable_services(estimate: dict) -> list[dict]:
     trailing negative line."""
     services = [s for s in (estimate.get("services") or []) if isinstance(s, dict)]
     items: list[dict] = []
-    if estimate.get("type") == "fall_cleanup":
-        details = estimate.get("fallCleanup") or {}
+    cleanup = CLEANUPS.get(estimate.get("type") or "")
+    if cleanup is not None:
+        details = estimate.get(cleanup.field) or {}
         selection = details.get("selection") or {}
         picks = []
-        if selection.get("package") in FALL_CLEANUP_PACKAGES:
-            picks.append(("Fall Cleanup: ", selection["package"], (details.get("packagePrices") or {})))
-        if selection.get("disposal") in FALL_CLEANUP_DISPOSALS:
-            picks.append(("Leaf Disposal: ", selection["disposal"], (details.get("disposalPrices") or {})))
-        for extra in FALL_CLEANUP_EXTRAS:
+        if selection.get("package") in cleanup.packages:
+            picks.append((f"{cleanup.name}: ", selection["package"], (details.get("packagePrices") or {})))
+        if selection.get("disposal") in cleanup.disposals:
+            picks.append((f"{cleanup.disposal_label}: ", selection["disposal"], (details.get("disposalPrices") or {})))
+        for extra in cleanup.extras:
             if extra in (selection.get("extras") or []):
                 picks.append(("", extra, (details.get("extraPrices") or {})))
         for prefix, key, prices in picks:
             if prices.get(key) is not None:
-                items.append({"name": prefix + FALL_CLEANUP_NAMES[key], "price": float(prices[key]),
+                items.append({"name": prefix + cleanup.names[key], "price": float(prices[key]),
                               "description": "", "unitPrice": None, "quantity": None, "unit": None})
         subtotal = sum(i["price"] for i in items) + services_sum(services)
     elif estimate.get("type") == "mowing":
@@ -656,11 +759,12 @@ def mowing_visit_items(details: Optional[dict], after_skip: bool = False,
 
 TEMPLATES: dict[str, Any] = {
     "standard": StandardLikeTemplate(key="standard", name="Standard"),
-    "fall_cleanup": FallCleanupTemplate(),
+    "fall_cleanup": CleanupTemplate(FALL_CLEANUP),
+    "spring_cleanup": CleanupTemplate(SPRING_CLEANUP),
     "mowing": MowingTemplate(),
 }
 
-DETAILS_FIELDS = {"fall_cleanup": "fallCleanup", "mowing": "mowing"}
+DETAILS_FIELDS = {"fall_cleanup": "fallCleanup", "spring_cleanup": "springCleanup", "mowing": "mowing"}
 
 
 def details_of(estimate: dict) -> Optional[dict]:

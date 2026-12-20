@@ -111,12 +111,13 @@ class EstimatePdfService {
         depositPercent != null ? estimate.total * depositPercent / 100 : null;
 
     LegalDocument? policy;
-    if (estimate.isFallCleanup || estimate.isMowing) {
-      final policyName =
-          estimate.isMowing ? 'Lawn Mowing Policy' : 'Fall Cleanup Policy';
+    if (estimate.isCleanup || estimate.isMowing) {
+      final policyName = estimate.isMowing
+          ? 'Lawn Mowing Policy'
+          : estimate.fallCleanup!.season.policyTitle;
       policy = await LegalDocumentService.fetchDocument(estimate.isMowing
           ? LegalDocumentIds.mowingPolicy
-          : LegalDocumentIds.fallCleanupPolicy);
+          : estimate.fallCleanup!.season.policyDocumentId);
       if (policy == null || policy.content.trim().isEmpty) {
         throw Exception(
             'The $policyName could not be loaded, so it could not be '
@@ -140,8 +141,8 @@ class EstimatePdfService {
               ownerSettings: ownerSettings, logoBytes: logoBytes),
           pw.SizedBox(height: 18),
           pw.Text(
-            estimate.isFallCleanup
-                ? 'FALL CLEANUP ESTIMATE'
+            estimate.isCleanup
+                ? '${estimate.fallCleanup!.season.title.toUpperCase()} ESTIMATE'
                 : estimate.isMowing
                     ? 'MOWING ESTIMATE'
                     : 'ESTIMATE',
@@ -155,7 +156,7 @@ class EstimatePdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Expanded(
-                  child: estimate.isFallCleanup || estimate.isMowing
+                  child: estimate.isCleanup || estimate.isMowing
                       ? EstimateFallCleanupPdf.billTo(
                           client: client, fallbackClientId: estimate.clientId)
                       : PdfLayoutHelpers.buildBillTo(
@@ -176,7 +177,7 @@ class EstimatePdfService {
           pw.SizedBox(height: 18),
           if (estimate.isMowing)
             ...EstimateMowingPdf.body(estimate)
-          else if (estimate.isFallCleanup)
+          else if (estimate.isCleanup)
             ...EstimateFallCleanupPdf.body(estimate)
           else ...[
             PdfLayoutHelpers.buildItemsTable(

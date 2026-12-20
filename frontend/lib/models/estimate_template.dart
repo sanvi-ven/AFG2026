@@ -38,6 +38,12 @@ class EstimateTemplate {
       allowsDeposit: false,
     ),
     EstimateTemplate(
+      key: EstimateType.springCleanup,
+      label: 'Spring Cleanup',
+      icon: Icons.local_florist_outlined,
+      allowsDeposit: false,
+    ),
+    EstimateTemplate(
       key: EstimateType.mowing,
       label: 'Mowing',
       icon: Icons.grass_outlined,

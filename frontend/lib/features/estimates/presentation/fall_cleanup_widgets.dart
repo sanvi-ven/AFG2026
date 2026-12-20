@@ -10,7 +10,6 @@ import '../../../core/router/app_router.dart';
 import '../../../models/estimate.dart';
 import '../../../models/fall_cleanup.dart';
 import '../../../models/invoice.dart';
-import '../../../models/legal_document.dart';
 
 String _formatPrice(double? price, {bool zeroIsIncluded = false}) {
   if (price == null) return 'Upon Request';
@@ -21,18 +20,20 @@ String _formatPrice(double? price, {bool zeroIsIncluded = false}) {
 /// owner-side form state for a fall cleanup estimate: one price field per
 /// option (blank = Upon Request) plus the current selection
 class FallCleanupFormController extends ChangeNotifier {
-  FallCleanupFormController([FallCleanupDetails? initial]) {
-    final details = initial ?? FallCleanupDetails.defaults();
+  FallCleanupFormController(
+      [FallCleanupDetails? initial, CleanupSeason? season])
+      : season = initial?.season ?? season ?? CleanupSeason.fall {
+    final details = initial ?? FallCleanupDetails.defaults(this.season);
     String text(double? price) => price == null ? '' : price.toStringAsFixed(2);
-    for (final option in FallCleanupCatalog.packages) {
+    for (final option in this.season.packages) {
       packagePrices[option.key] =
           TextEditingController(text: text(details.packagePrices[option.key]));
     }
-    for (final option in FallCleanupCatalog.disposals) {
+    for (final option in this.season.disposals) {
       disposalPrices[option.key] =
           TextEditingController(text: text(details.disposalPrices[option.key]));
     }
-    for (final option in FallCleanupCatalog.extras) {
+    for (final option in this.season.extras) {
       extraPrices[option.key] =
           TextEditingController(text: text(details.extraPrices[option.key]));
     }
@@ -40,6 +41,9 @@ class FallCleanupFormController extends ChangeNotifier {
     disposal = details.selection.disposal;
     extras = details.selection.extras.toSet();
   }
+
+  /// fall or spring: which options this form shows
+  final CleanupSeason season;
 
   final Map<String, TextEditingController> packagePrices = {};
   final Map<String, TextEditingController> disposalPrices = {};
@@ -50,7 +54,7 @@ class FallCleanupFormController extends ChangeNotifier {
 
   /// back to season defaults, nothing selected (after an estimate is sent)
   void reset() {
-    final fresh = FallCleanupFormController();
+    final fresh = FallCleanupFormController(null, season);
     void copy(Map<String, TextEditingController> to,
         Map<String, TextEditingController> from) {
       from.forEach((key, controller) => to[key]!.text = controller.text);
@@ -95,6 +99,7 @@ class FallCleanupFormController extends ChangeNotifier {
         disposal: disposal,
         extras: extras.toList(),
       ),
+      season: season,
     );
   }
 
@@ -121,11 +126,11 @@ class FallCleanupFormController extends ChangeNotifier {
       return prices;
     }
 
-    final packages = read(FallCleanupCatalog.packages, packagePrices);
+    final packages = read(season.packages, packagePrices);
     if (packages == null) return null;
-    final disposals = read(FallCleanupCatalog.disposals, disposalPrices);
+    final disposals = read(season.disposals, disposalPrices);
     if (disposals == null) return null;
-    final extraMap = read(FallCleanupCatalog.extras, extraPrices);
+    final extraMap = read(season.extras, extraPrices);
     if (extraMap == null) return null;
 
     return FallCleanupDetails(
@@ -136,10 +141,11 @@ class FallCleanupFormController extends ChangeNotifier {
         package: package,
         disposal: disposal,
         extras: [
-          for (final option in FallCleanupCatalog.extras)
+          for (final option in season.extras)
             if (extras.contains(option.key)) option.key,
         ],
       ),
+      season: season,
     );
   }
 
@@ -170,6 +176,7 @@ class FallCleanupEditor extends StatefulWidget {
 
 class _FallCleanupEditorState extends State<FallCleanupEditor> {
   FallCleanupFormController get _c => widget.controller;
+  CleanupSeason get _season => _c.season;
 
   Widget _row({
     required FallCleanupOption option,
@@ -244,15 +251,15 @@ class _FallCleanupEditorState extends State<FallCleanupEditor> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         _heading(context, 'Cleanup Package', 'Choose one'),
-        for (final option in FallCleanupCatalog.packages)
+        for (final option in _season.packages)
           _row(
             option: option,
             selected: _c.package == option.key,
             onSelected: (value) => _c.package = value ? option.key : null,
             priceController: _c.packagePrices[option.key]!,
           ),
-        _heading(context, 'Leaf Removal & Disposal', 'Choose one'),
-        for (final option in FallCleanupCatalog.disposals)
+        _heading(context, _season.disposalHeading, 'Choose one'),
+        for (final option in _season.disposals)
           _row(
             option: option,
             selected: _c.disposal == option.key,
@@ -261,7 +268,7 @@ class _FallCleanupEditorState extends State<FallCleanupEditor> {
             zeroHint: option.defaultPrice == 0 ? '\$0 prints "Included"' : null,
           ),
         _heading(context, 'Optional Extras', 'Add any'),
-        for (final option in FallCleanupCatalog.extras)
+        for (final option in _season.extras)
           _row(
             option: option,
             selected: _c.extras.contains(option.key),
@@ -290,6 +297,7 @@ class FallCleanupSummary extends StatelessWidget {
 
   final FallCleanupDetails details;
   final List<InvoiceServiceItem> additionalWork;
+  CleanupSeason get _season => details.season;
 
   /// already discounted
   final double total;
@@ -338,15 +346,15 @@ class FallCleanupSummary extends StatelessWidget {
       children: [
         Text('Cleanup Package', style: titleStyle),
         const SizedBox(height: 6),
-        for (final option in FallCleanupCatalog.packages)
+        for (final option in _season.packages)
           _option(context,
               option: option,
               price: details.packagePrices[option.key],
               selected: details.selection.package == option.key),
         const SizedBox(height: 8),
-        Text('Leaf Removal & Disposal', style: titleStyle),
+        Text(_season.disposalHeading, style: titleStyle),
         const SizedBox(height: 6),
-        for (final option in FallCleanupCatalog.disposals)
+        for (final option in _season.disposals)
           _option(context,
               option: option,
               price: details.disposalPrices[option.key],
@@ -355,7 +363,7 @@ class FallCleanupSummary extends StatelessWidget {
         const SizedBox(height: 8),
         Text('Optional Extras', style: titleStyle),
         const SizedBox(height: 6),
-        for (final option in FallCleanupCatalog.extras)
+        for (final option in _season.extras)
           _option(context,
               option: option,
               price: details.extraPrices[option.key],
@@ -441,10 +449,10 @@ class FallCleanupSummary extends StatelessWidget {
             onPressed: () => Navigator.pushNamed(
               context,
               AppRouter.legalDocument,
-              arguments: {'documentId': LegalDocumentIds.fallCleanupPolicy},
+              arguments: {'documentId': _season.policyDocumentId},
             ),
             icon: const Icon(Icons.description_outlined, size: 18),
-            label: const Text('View Fall Cleanup Policy'),
+            label: Text('View ${_season.policyTitle}'),
           ),
         ),
       ],
@@ -485,6 +493,7 @@ class _FallCleanupSelectionDialogState
   late String? _package = widget.details.selection.package;
   late String? _disposal = widget.details.selection.disposal;
   late final Set<String> _extras = widget.details.selection.extras.toSet();
+  CleanupSeason get _season => widget.details.season;
 
   Widget _choice({
     required FallCleanupOption option,
@@ -516,7 +525,7 @@ class _FallCleanupSelectionDialogState
     final canConfirm = _package != null && _disposal != null;
     final titleStyle = Theme.of(context).textTheme.titleSmall;
     return AlertDialog(
-      title: const Text('Choose your fall cleanup'),
+      title: Text('Choose your ${_season.title.toLowerCase()}'),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -525,7 +534,7 @@ class _FallCleanupSelectionDialogState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Cleanup Package (choose one)', style: titleStyle),
-              for (final option in FallCleanupCatalog.packages)
+              for (final option in _season.packages)
                 _choice(
                   option: option,
                   price: details.packagePrices[option.key],
@@ -533,8 +542,8 @@ class _FallCleanupSelectionDialogState
                   onChanged: (value) => _package = value ? option.key : null,
                 ),
               const SizedBox(height: 8),
-              Text('Leaf Removal & Disposal (choose one)', style: titleStyle),
-              for (final option in FallCleanupCatalog.disposals)
+              Text('${_season.disposalHeading} (choose one)', style: titleStyle),
+              for (final option in _season.disposals)
                 _choice(
                   option: option,
                   price: details.disposalPrices[option.key],
@@ -544,7 +553,7 @@ class _FallCleanupSelectionDialogState
                 ),
               const SizedBox(height: 8),
               Text('Optional Extras (add any)', style: titleStyle),
-              for (final option in FallCleanupCatalog.extras)
+              for (final option in _season.extras)
                 _choice(
                   option: option,
                   price: details.extraPrices[option.key],
@@ -557,7 +566,7 @@ class _FallCleanupSelectionDialogState
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    'Pick a package and a leaf disposal option to continue.',
+                    'Pick a package and a ${_season.disposalNoun == 'leaves' ? 'leaf' : 'debris'} disposal option to continue.',
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
@@ -577,7 +586,7 @@ class _FallCleanupSelectionDialogState
                     package: _package,
                     disposal: _disposal,
                     extras: [
-                      for (final option in FallCleanupCatalog.extras)
+                      for (final option in _season.extras)
                         if (_extras.contains(option.key)) option.key,
                     ],
                   ))

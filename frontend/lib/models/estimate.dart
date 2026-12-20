@@ -82,8 +82,9 @@ class Estimate {
   /// [EstimateType.standard] or [EstimateType.fallCleanup]
   final String type;
 
-  /// package/disposal/extras prices and selection; set only when [type] is
-  /// [EstimateType.fallCleanup]. [services] then holds the "Additional Work"
+  /// package/disposal/extras prices and selection; set only for a seasonal
+  /// cleanup ([EstimateType.fallCleanup] or [EstimateType.springCleanup];
+  /// `fallCleanup.season` says which, stored under its own field). [services] then holds the "Additional Work"
   /// rows, and [total] is derived from both (see [FallCleanupDetails.knownTotal]).
   final FallCleanupDetails? fallCleanup;
 
@@ -130,7 +131,7 @@ class Estimate {
 
   /// total before any discount: the line items, or for a fall cleanup the
   /// priced selected options plus additional work
-  double get subtotal => isFallCleanup
+  double get subtotal => isCleanup
       ? fallCleanup!.knownTotal(services)
       : isMowing
           ? mowing!.perMow
@@ -140,8 +141,8 @@ class Estimate {
   /// dollar amount taken off by [discount]; 0 when there's none
   double get discountAmount => discount?.amountFor(subtotal) ?? 0;
 
-  bool get isFallCleanup =>
-      type == EstimateType.fallCleanup && fallCleanup != null;
+  /// a fall or spring cleanup (see `fallCleanup.season`)
+  bool get isCleanup => EstimateType.isCleanup(type) && fallCleanup != null;
 
   bool get isMowing => type == EstimateType.mowing && mowing != null;
 
@@ -150,7 +151,7 @@ class Estimate {
   /// A discount is carried as a trailing negative line, so an invoice or job
   /// built from these items totals to exactly the discounted [total].
   List<InvoiceServiceItem> get billableServices {
-    final items = isFallCleanup
+    final items = isCleanup
         ? fallCleanup!.billableItems(services)
         : isMowing
             ? mowing!.visitItems()
@@ -201,11 +202,12 @@ class Estimate {
 
     final type = (map['type'] as String? ?? EstimateType.standard).trim();
     final discount = EstimateDiscount.fromMapOrNull(map['discount']);
-    final fallCleanupMap = map['fallCleanup'];
-    final fallCleanup = type == EstimateType.fallCleanup &&
-            fallCleanupMap is Map
+    final season = CleanupSeason.forType(type);
+    final fallCleanupMap = season == null ? null : map[season.detailsField];
+    final fallCleanup = season != null && fallCleanupMap is Map
         ? FallCleanupDetails.fromMap(
-            fallCleanupMap.map((key, value) => MapEntry(key.toString(), value)))
+            fallCleanupMap.map((key, value) => MapEntry(key.toString(), value)),
+            season)
         : null;
     final mowingMap = map['mowing'];
     final mowing = type == EstimateType.mowing && mowingMap is Map
@@ -298,7 +300,9 @@ class Estimate {
       'terms': terms,
       'depositPercent': depositPercent,
       'type': type,
-      'fallCleanup': fallCleanup?.toMap(),
+      'fallCleanup': fallCleanup?.season == CleanupSeason.fall ? fallCleanup!.toMap() : null,
+      'springCleanup':
+          fallCleanup?.season == CleanupSeason.spring ? fallCleanup!.toMap() : null,
       'mowing': mowing?.toMap(),
       'secondVisitInvoiceId': secondVisitInvoiceId,
       'discount': discount?.toMap(),

@@ -139,6 +139,215 @@ class FallCleanupCatalog {
   }
 }
 
+/// the spring cleanup season config, same shape as [FallCleanupCatalog]
+/// (no two-visit package). Keys are stored on estimates and validated in
+/// firestore.rules and backend estimate_templates.py: never rename one.
+class SpringCleanupCatalog {
+  SpringCleanupCatalog._();
+
+  static const packages = <FallCleanupOption>[
+    FallCleanupOption(
+      key: 'essential',
+      name: 'Essential',
+      description:
+          'A quick reset after winter. We blow leaves, sticks, and pine needles '
+          'off the lawn and hard surfaces and out of the beds to the best of our '
+          'ability, and pick up sticks and small branches. A little debris may '
+          'remain deep in low-visibility beds.',
+    ),
+    FallCleanupOption(
+      key: 'premium',
+      name: 'Premium',
+      description:
+          'A full spring cleanup. Everything in Essential, plus garden beds '
+          'cleaned out by hand (raked and vacuumed), last year\'s perennials and '
+          'ornamental grasses cut back, the lawn lightly raked to lift matted '
+          'grass and snow mold, and a final detail pass on beds, lawn, walkways, '
+          'driveway, and street.',
+    ),
+  ];
+
+  static const disposals = <FallCleanupOption>[
+    FallCleanupOption(
+      key: 'woods_curb',
+      name: 'Blow to Woods or Curb',
+      description: 'Included in base pricing (where allowed by local ordinance).',
+      defaultPrice: 0,
+    ),
+    FallCleanupOption(
+      key: 'bag_leave',
+      name: 'Bag & Leave On-Site',
+      description: 'Debris is bagged and left at designated areas on your property.',
+      defaultPrice: 50,
+    ),
+    FallCleanupOption(
+      key: 'haul_away',
+      name: 'Full Haul-Away',
+      description: 'We remove all debris from the property.',
+      defaultPrice: 75,
+    ),
+  ];
+
+  static const extras = <FallCleanupOption>[
+    FallCleanupOption(
+      key: 'first_mow',
+      name: 'First Mow of the Season',
+      description:
+          'The first mow of the year, with string trimming, edging, and blowing '
+          'off hard surfaces.',
+    ),
+    FallCleanupOption(
+      key: 'bed_edging',
+      name: 'Bed Edging',
+      description: 'A fresh, crisp spade edge cut along your garden beds.',
+    ),
+    FallCleanupOption(
+      key: 'mulch_installation',
+      name: 'Mulch Installation',
+      description:
+          'Fresh mulch spread in your garden beds, priced by the amount your '
+          'beds need.',
+    ),
+    FallCleanupOption(
+      key: 'shrub_pruning',
+      name: 'Shrub Pruning & Hedge Trim',
+      description: 'Shape and trim shrubs and hedges for clean spring growth.',
+    ),
+    FallCleanupOption(
+      key: 'dethatching',
+      name: 'Dethatching',
+      description:
+          'Rake out the layer of dead grass that builds up over winter so air, '
+          'water, and nutrients reach the soil.',
+    ),
+    FallCleanupOption(
+      key: 'overseeding',
+      name: 'Overseeding',
+      description:
+          'Spread new grass seed over thin or bare areas to thicken the lawn.',
+    ),
+    FallCleanupOption(
+      key: 'gutter_cleaning',
+      name: 'Gutter Cleaning',
+      description:
+          'Remove leaves and debris left in the gutters over winter so spring '
+          'rain drains properly.',
+    ),
+    FallCleanupOption(
+      key: 'hardscape_weed_removal',
+      name: 'Hardscape Weed Removal',
+      description:
+          'Remove weeds and grass from cracks in hardscapes such as driveways, '
+          'patios, and walkways. After removal, torch the dirt to kill roots and '
+          'slow regrowth.',
+    ),
+    FallCleanupOption(
+      key: 'asap_service',
+      name: 'ASAP Service',
+      description:
+          'If booking late in the season, paying this additional fee will have '
+          'our team work overtime in order to fit in your cleanup as soon as '
+          'possible.',
+    ),
+  ];
+
+  static const policyUrl = 'rplandscaping.org/spring2027policy';
+
+  static String defaultTerms(String companyName) {
+    final business =
+        companyName.trim().isEmpty ? 'our' : 'the ${companyName.trim()}';
+    return 'Payment is due within 7 days of the invoice. Invoices unpaid after '
+        '7 days, without a payment arrangement made ahead of time, incur a '
+        'one-time 10% late fee. By approving this estimate, you agree to '
+        '$business Spring Cleanup Policy (2027), which is provided with this '
+        'estimate and can also be found at $policyUrl.';
+  }
+}
+
+/// which seasonal cleanup an estimate is: Fall or Spring. Both share
+/// [FallCleanupDetails] (packages, disposal, extras, a client selection);
+/// this says which catalog, labels and stored field apply.
+class CleanupSeason {
+  const CleanupSeason._({
+    required this.type,
+    required this.detailsField,
+    required this.title,
+    required this.packages,
+    required this.disposals,
+    required this.extras,
+    required this.disposalLabel,
+    required this.policyTitle,
+    required this.policyDocumentId,
+    this.twoVisitPackageKey,
+  });
+
+  /// the estimate `type` value
+  final String type;
+
+  /// the estimate field holding the details map
+  final String detailsField;
+
+  /// e.g. 'Fall Cleanup'
+  final String title;
+  final List<FallCleanupOption> packages;
+  final List<FallCleanupOption> disposals;
+  final List<FallCleanupOption> extras;
+
+  /// e.g. 'Leaf Disposal'
+  final String disposalLabel;
+  final String policyTitle;
+  final String policyDocumentId;
+
+  /// the package billed 50/50 over two visits (fall's 'both'), if any
+  final String? twoVisitPackageKey;
+
+  static const fall = CleanupSeason._(
+    type: 'fall_cleanup',
+    detailsField: 'fallCleanup',
+    title: 'Fall Cleanup',
+    packages: FallCleanupCatalog.packages,
+    disposals: FallCleanupCatalog.disposals,
+    extras: FallCleanupCatalog.extras,
+    disposalLabel: 'Leaf Disposal',
+    policyTitle: 'Fall Cleanup Policy',
+    policyDocumentId: 'fall_cleanup_policy',
+    twoVisitPackageKey: FallCleanupCatalog.twoVisitPackageKey,
+  );
+
+  static const spring = CleanupSeason._(
+    type: 'spring_cleanup',
+    detailsField: 'springCleanup',
+    title: 'Spring Cleanup',
+    packages: SpringCleanupCatalog.packages,
+    disposals: SpringCleanupCatalog.disposals,
+    extras: SpringCleanupCatalog.extras,
+    disposalLabel: 'Debris Disposal',
+    policyTitle: 'Spring Cleanup Policy',
+    policyDocumentId: 'spring_cleanup_policy',
+  );
+
+  static const all = [fall, spring];
+
+  /// the season for an estimate type, or null for non-cleanup types
+  static CleanupSeason? forType(String? type) {
+    for (final season in all) {
+      if (season.type == type) return season;
+    }
+    return null;
+  }
+
+  String defaultTerms(String companyName) => this == spring
+      ? SpringCleanupCatalog.defaultTerms(companyName)
+      : FallCleanupCatalog.defaultTerms(companyName);
+
+  /// 'Leaf Removal & Disposal' / 'Debris Removal & Disposal'
+  String get disposalHeading =>
+      this == spring ? 'Debris Removal & Disposal' : 'Leaf Removal & Disposal';
+
+  /// "What should we do with the leaves?" vs "... the debris?"
+  String get disposalNoun => this == spring ? 'debris' : 'leaves';
+}
+
 /// what the client picked (or the owner pre-selected): at most one package,
 /// at most one disposal choice, any number of extras. Kept in its own map so
 /// Firestore rules can let a client write only this part on approval, never
@@ -201,7 +410,11 @@ class FallCleanupDetails {
     required this.disposalPrices,
     required this.extraPrices,
     this.selection = const FallCleanupSelection(),
+    this.season = CleanupSeason.fall,
   });
+
+  /// fall or spring: which catalog these prices and picks belong to
+  final CleanupSeason season;
 
   /// option key -> price; a null (or missing) price means Upon Request
   final Map<String, double?> packagePrices;
@@ -210,18 +423,20 @@ class FallCleanupDetails {
   final FallCleanupSelection selection;
 
   /// a new estimate: season default prices, nothing selected
-  factory FallCleanupDetails.defaults() {
+  factory FallCleanupDetails.defaults([CleanupSeason season = CleanupSeason.fall]) {
     Map<String, double?> defaultsFor(List<FallCleanupOption> options) => {
           for (final option in options) option.key: option.defaultPrice,
         };
     return FallCleanupDetails(
-      packagePrices: defaultsFor(FallCleanupCatalog.packages),
-      disposalPrices: defaultsFor(FallCleanupCatalog.disposals),
-      extraPrices: defaultsFor(FallCleanupCatalog.extras),
+      packagePrices: defaultsFor(season.packages),
+      disposalPrices: defaultsFor(season.disposals),
+      extraPrices: defaultsFor(season.extras),
+      season: season,
     );
   }
 
-  factory FallCleanupDetails.fromMap(Map<String, dynamic> map) {
+  factory FallCleanupDetails.fromMap(Map<String, dynamic> map,
+      [CleanupSeason season = CleanupSeason.fall]) {
     Map<String, double?> readPrices(dynamic value) {
       if (value is! Map) return <String, double?>{};
       return value.map((key, price) =>
@@ -237,6 +452,7 @@ class FallCleanupDetails {
           ? FallCleanupSelection.fromMap(
               selection.map((key, value) => MapEntry(key.toString(), value)))
           : const FallCleanupSelection(),
+      season: season,
     );
   }
 
@@ -253,36 +469,37 @@ class FallCleanupDetails {
       disposalPrices: disposalPrices,
       extraPrices: extraPrices,
       selection: selection ?? this.selection,
+      season: season,
     );
   }
 
   bool get hasPackage =>
-      FallCleanupCatalog.find(FallCleanupCatalog.packages, selection.package) !=
-      null;
+      FallCleanupCatalog.find(season.packages, selection.package) != null;
 
   bool get isTwoVisit =>
-      selection.package == FallCleanupCatalog.twoVisitPackageKey;
+      season.twoVisitPackageKey != null &&
+      selection.package == season.twoVisitPackageKey;
 
   /// selected items in print order: package, disposal, then checked extras
   List<FallCleanupLine> get selectedLines {
     final lines = <FallCleanupLine>[];
     final package =
-        FallCleanupCatalog.find(FallCleanupCatalog.packages, selection.package);
+        FallCleanupCatalog.find(season.packages, selection.package);
     if (package != null) {
       lines.add(FallCleanupLine(
           category: 'Package',
           option: package,
           price: packagePrices[package.key]));
     }
-    final disposal = FallCleanupCatalog.find(
-        FallCleanupCatalog.disposals, selection.disposal);
+    final disposal =
+        FallCleanupCatalog.find(season.disposals, selection.disposal);
     if (disposal != null) {
       lines.add(FallCleanupLine(
           category: 'Disposal',
           option: disposal,
           price: disposalPrices[disposal.key]));
     }
-    for (final extra in FallCleanupCatalog.extras) {
+    for (final extra in season.extras) {
       if (selection.extras.contains(extra.key)) {
         lines.add(FallCleanupLine(
             category: 'Extra', option: extra, price: extraPrices[extra.key]));
@@ -316,8 +533,8 @@ class FallCleanupDetails {
         if (line.price != null)
           InvoiceServiceItem(
             name: switch (line.category) {
-              'Package' => 'Fall Cleanup: ${line.option.name}',
-              'Disposal' => 'Leaf Disposal: ${line.option.name}',
+              'Package' => '${season.title}: ${line.option.name}',
+              'Disposal' => '${season.disposalLabel}: ${line.option.name}',
               _ => line.option.name,
             },
             description: line.option.description,
@@ -334,5 +551,9 @@ class EstimateType {
 
   static const standard = 'standard';
   static const fallCleanup = 'fall_cleanup';
+  static const springCleanup = 'spring_cleanup';
+
+  /// fall or spring cleanup (both use FallCleanupDetails)
+  static bool isCleanup(String? type) => CleanupSeason.forType(type) != null;
   static const mowing = 'mowing';
 }

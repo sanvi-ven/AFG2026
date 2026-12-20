@@ -102,4 +102,7 @@ class LegalDocumentIds {
   /// the owner-editable lawn mowing policy, the same way: appended to every
   /// Mowing template estimate's PDF and agreed to on the online quote page.
   static const mowingPolicy = 'mowing_policy';
+
+  /// the spring cleanup policy, same as the fall one
+  static const springCleanupPolicy = 'spring_cleanup_policy';
 }

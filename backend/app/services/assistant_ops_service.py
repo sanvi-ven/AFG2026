@@ -41,7 +41,7 @@ from app.services.anchor_data_service import (
     _where,
     parse_day,
 )
-from app.services.estimate_templates import billable_services, services_sum
+from app.services.estimate_templates import CLEANUPS, billable_services, services_sum
 
 MAX_OCCURRENCES = 52
 REPEAT_DAYS = {"weekly": 7, "biweekly": 14}
@@ -274,10 +274,11 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
         if estimate.get("isScheduled"):
             raise AnchorDataError("That estimate is already scheduled. Use reschedule_job, or create a quick job "
                                   "for extra visits.")
-        if estimate.get("type") == "fall_cleanup":
-            selection = (estimate.get("fallCleanup") or {}).get("selection") or {}
+        cleanup = CLEANUPS.get(_str(estimate.get("type")))
+        if cleanup is not None:
+            selection = (estimate.get(cleanup.field) or {}).get("selection") or {}
             if not selection.get("package"):
-                raise AnchorDataError("No fall cleanup package is picked on that estimate yet.")
+                raise AnchorDataError(f"No {cleanup.name.lower()} package is picked on that estimate yet.")
         if estimate.get("type") == "mowing":
             selection = (estimate.get("mowing") or {}).get("selection") or {}
             if not selection.get("frequency"):

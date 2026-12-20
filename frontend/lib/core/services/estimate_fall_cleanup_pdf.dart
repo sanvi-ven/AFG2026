@@ -226,7 +226,7 @@ class EstimateFallCleanupPdf {
   /// table styling. Checked rows count toward the total.
   static pw.Widget _extrasTable(FallCleanupDetails details) {
     return checkTable(title: 'Optional Extras', hint: 'Add any', header: 'Extra', rows: [
-      for (final option in FallCleanupCatalog.extras)
+      for (final option in details.season.extras)
         (
           name: option.name,
           description: option.description,
@@ -456,15 +456,15 @@ class EstimateFallCleanupPdf {
       _cardRow(
         title: 'Cleanup Package',
         hint: 'Choose one',
-        options: FallCleanupCatalog.packages,
+        options: details.season.packages,
         prices: details.packagePrices,
         selectedKey: details.selection.package,
       ),
       pw.SizedBox(height: 16),
       _cardRow(
-        title: 'Leaf Removal & Disposal',
+        title: details.season.disposalHeading,
         hint: 'Choose one',
-        options: FallCleanupCatalog.disposals,
+        options: details.season.disposals,
         prices: details.disposalPrices,
         selectedKey: details.selection.disposal,
         zeroIsIncluded: true,

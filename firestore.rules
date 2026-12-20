@@ -130,6 +130,18 @@ service cloud.firestore {
            request.resource.data.fallCleanup.selection.extras is list &&
            request.resource.data.fallCleanup.selection.extras.hasOnly(
              ['gutter_cleaning', 'aeration_overseeding', 'hardscape_weed_removal', 'asap_service'])) ||
+          // a Spring Cleanup estimate: the same, on `springCleanup`
+          (request.resource.data.status == 'approved' &&
+           resource.data.get('type', 'standard') == 'spring_cleanup' &&
+           onlyChanged(['status', 'springCleanup', 'updatedAt']) &&
+           request.resource.data.springCleanup.diff(resource.data.springCleanup).affectedKeys().hasOnly(['selection']) &&
+           request.resource.data.springCleanup.selection.keys().hasOnly(['package', 'disposal', 'extras']) &&
+           request.resource.data.springCleanup.selection.package in ['essential', 'premium'] &&
+           request.resource.data.springCleanup.selection.disposal in ['woods_curb', 'bag_leave', 'haul_away'] &&
+           request.resource.data.springCleanup.selection.extras is list &&
+           request.resource.data.springCleanup.selection.extras.hasOnly(
+             ['first_mow', 'bed_edging', 'mulch_installation', 'shrub_pruning', 'dethatching',
+              'overseeding', 'gutter_cleaning', 'hardscape_weed_removal', 'asap_service'])) ||
           // a Mowing estimate: likewise only `mowing.selection`, valid keys only
           (request.resource.data.status == 'approved' &&
            resource.data.get('type', 'standard') == 'mowing' &&

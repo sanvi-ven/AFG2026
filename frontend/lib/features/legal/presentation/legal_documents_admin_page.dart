@@ -22,6 +22,7 @@ class LegalDocumentsAdminPage extends StatelessWidget {
     (id: LegalDocumentIds.employmentContractTemplate, title: 'Employment Contract Template'),
     (id: LegalDocumentIds.fallCleanupPolicy, title: 'Fall Cleanup Policy'),
     (id: LegalDocumentIds.mowingPolicy, title: 'Lawn Mowing Policy'),
+    (id: LegalDocumentIds.springCleanupPolicy, title: 'Spring Cleanup Policy'),
   ];
 
   @override

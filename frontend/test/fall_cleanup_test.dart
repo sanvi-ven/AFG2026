@@ -38,7 +38,7 @@ void main() {
         {'name': 'Hedge trim', 'price': 120},
       ],
     );
-    expect(estimate.isFallCleanup, isTrue);
+    expect(estimate.isCleanup, isTrue);
     expect(estimate.total, 620);
     expect(estimate.fallCleanup!.hasUponRequestSelected, isFalse);
     expect(estimate.billableServices.map((item) => item.price),
@@ -71,7 +71,43 @@ void main() {
       ],
       'total': 50,
     });
-    expect(estimate.isFallCleanup, isFalse);
+    expect(estimate.isCleanup, isFalse);
     expect(estimate.billableServices.single.name, 'Mow');
+  });
+
+  test('a spring cleanup estimate reads springCleanup and bills with spring names', () {
+    final estimate = Estimate.fromMap({
+      'id': 'e2',
+      'estimateNumber': 'EST-0002',
+      'clientId': 'c1',
+      'type': 'spring_cleanup',
+      'services': [
+        {'name': 'Brush pile', 'price': 40}
+      ],
+      'total': 9999,
+      'springCleanup': {
+        'packagePrices': {'essential': 180, 'premium': 320},
+        'disposalPrices': {'woods_curb': 0, 'bag_leave': 50, 'haul_away': 75},
+        'extraPrices': {'first_mow': 45},
+        'selection': {
+          'package': 'premium',
+          'disposal': 'bag_leave',
+          'extras': ['first_mow'],
+        },
+      },
+    });
+    expect(estimate.isCleanup, isTrue);
+    expect(estimate.fallCleanup!.season.type, 'spring_cleanup');
+    expect(estimate.fallCleanup!.isTwoVisit, isFalse);
+    expect(estimate.total, 320 + 50 + 45 + 40);
+    expect(estimate.billableServices.map((s) => s.name).toList(), [
+      'Spring Cleanup: Premium',
+      'Debris Disposal: Bag & Leave On-Site',
+      'First Mow of the Season',
+      'Brush pile',
+    ]);
+    final map = estimate.toMap();
+    expect(map['fallCleanup'], isNull);
+    expect((map['springCleanup'] as Map)['selection']['package'], 'premium');
   });
 }

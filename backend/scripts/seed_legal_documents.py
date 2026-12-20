@@ -32,6 +32,7 @@ DOCUMENTS = [
     ("employee_data_notice", "Employee Data Privacy Notice", "employee-data-notice.txt"),
     ("fall_cleanup_policy", "Fall Cleanup Policy", "fall-cleanup-policy.txt"),
     ("mowing_policy", "Lawn Mowing Policy", "mowing-policy.txt"),
+    ("spring_cleanup_policy", "Spring Cleanup Policy", "spring-cleanup-policy.txt"),
 ]
 
 
