@@ -599,6 +599,10 @@ def public_view(token: str, preview: bool = False) -> dict:
         "client": {"name": contact["name"], "firstName": _first_name(contact["name"]), "address": contact["address"]},
         "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
         "depositPercent": estimate.get("depositPercent"), "expiresAt": _iso(link.get("expiresAt")),
+        # prices are cash prices; the page shows the regular price under each
+        "cashDiscount": {"percent": float(estimate["cashDiscountPercent"]),
+                         "label": templates.cash_discount_label(estimate["cashDiscountPercent"])}
+        if templates.cash_discount_on(estimate.get("cashDiscountPercent")) else None,
     }
     if state == "approved":
         approval = _repo(APPROVALS).get_by_id(_str(estimate.get("id"))) or {}
@@ -841,7 +845,27 @@ def _pdf_date(value: Any) -> str:
     return f"{dt:%b} {dt.day}, {dt.year}" if dt else ""
 
 
-def _item_rows(services: list) -> list[dict]:
+def _regular_text(cash: Any, pct: Any, suffix: str = "") -> Optional[str]:
+    """'Regular $41.45' under a cash price (None without a cash discount)"""
+    if cash is None or not templates.cash_discount_on(pct) or float(cash) == 0:
+        return None
+    reg = templates.regular_price(float(cash), pct)
+    return f"Regular {'-' if reg < 0 else ''}{quote_pdf.money(abs(reg))}{suffix}"
+
+
+def _cash_breakdown(total: float, pct: Any, label: str = "Regular total") -> list[list[str]]:
+    if not templates.cash_discount_on(pct):
+        return []
+    return [[label, quote_pdf.money(templates.regular_price(total, pct))],
+            [templates.cash_discount_label(pct), f"-{quote_pdf.money(templates.cash_discount_amount(total, pct))}"]]
+
+
+def _with_reg(row: dict, cash: Any, pct: Any, suffix: str = "") -> dict:
+    reg = _regular_text(cash, pct, suffix)
+    return row | ({"regular": reg} if reg else {})
+
+
+def _item_rows(services: list, pct: Any = None) -> list[dict]:
     """PdfLayoutHelpers.buildItemsTable rows, as EstimatePdfService builds them"""
     rows = []
     for item in services:
@@ -853,13 +877,15 @@ def _item_rows(services: list) -> list[dict]:
         unit_price, quantity = item.get("unitPrice"), item.get("quantity")
         if unit_price is not None and quantity is not None:
             lines.append(f"{float(quantity)} {_str(item.get('unit')) or 'unit'} x {quote_pdf.money(float(unit_price))}")
-        rows.append({"text": "\n".join(lines), "amount": quote_pdf.money(float(item.get("price") or 0))})
+        rows.append(_with_reg({"text": "\n".join(lines), "amount": quote_pdf.money(float(item.get("price") or 0))},
+                              float(item.get("price") or 0), pct))
     return rows
 
 
 def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
     """EstimateFallCleanupPdf.body's content (fall or spring cleanup)"""
     c = templates.CLEANUPS[estimate.get("type")]
+    pct = estimate.get("cashDiscountPercent")
     selection = details.get("selection") or {}
     picked_extras = set(selection.get("extras") or [])
 
@@ -873,8 +899,9 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
     def card(title: str, catalog: dict, prices_key: str, picked: Any, zero_included: bool = False) -> dict:
         prices = details.get(prices_key) or {}
         return {"title": title, "hint": "Choose one", "options": [
-            {"name": c.names[k], "description": c.descriptions[k],
-             "price": price(prices.get(k), zero_included), "selected": k == picked} for k in catalog]}
+            _with_reg({"name": c.names[k], "description": c.descriptions[k],
+                       "price": price(prices.get(k), zero_included), "selected": k == picked}, prices.get(k), pct)
+            for k in catalog]}
 
     extra_prices = details.get("extraPrices") or {}
     breakdown, upon_request = [], False
@@ -904,11 +931,12 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
         "cards": [card("Cleanup Package", c.packages, "packagePrices", selection.get("package")),
                   card(c.disposal_heading, c.disposals, "disposalPrices",
                        selection.get("disposal"), zero_included=True)],
-        "extras": [{"name": c.names[k], "description": c.descriptions[k],
+        "extras": [_with_reg({"name": c.names[k], "description": c.descriptions[k],
                     "price": "Interested" if extra_prices.get(k) is None and k in picked_extras
-                    else price(extra_prices.get(k)), "checked": k in picked_extras}
+                    else price(extra_prices.get(k)), "checked": k in picked_extras},
+                             extra_prices.get(k), pct)
                    for k in c.extras],
-        "breakdown": breakdown,
+        "breakdown": breakdown + _cash_breakdown(total, pct),
         "totalText": f"Total: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
         "visitText": f"Billed 50% after each visit ({quote_pdf.money(total / 2)} per visit)"
         if two_visit and not upon_request else "",
@@ -922,6 +950,7 @@ def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
     add_prices = details.get("addOnPrices") or {}
     seasonal_prices = details.get("seasonalPrices") or {}
     add_ons, interested = set(selection.get("addOns") or []), set(selection.get("interested") or [])
+    pct = estimate.get("cashDiscountPercent")
 
     def price(value: Any, missing: str) -> str:
         return missing if value is None else quote_pdf.money(float(value))
@@ -940,13 +969,16 @@ def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
     return {
         "itemsTitle": "One-Time Work", "itemsHint": "Billed once, with your first mow",
         "cards": [{"title": "Mowing Frequency", "hint": "Choose one", "options": [
-            {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
-             "price": price(freq_prices.get(k), "Not offered") + (" / mow" if freq_prices.get(k) is not None else ""),
-             "selected": k == freq} for k in templates.MOWING_FREQUENCIES]}],
+            _with_reg({"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
+                       "price": price(freq_prices.get(k), "Not offered")
+                       + (" / mow" if freq_prices.get(k) is not None else ""),
+                       "selected": k == freq}, freq_prices.get(k), pct, " / mow")
+            for k in templates.MOWING_FREQUENCIES]}],
         "tables": [
             {"title": "Add to Every Mow", "hint": "Add any", "header": "Add-on (per mow)", "rows": [
-                {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
-                 "price": price(add_prices.get(k), "Upon Request"), "checked": k in add_ons}
+                _with_reg({"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
+                           "price": price(add_prices.get(k), "Upon Request"), "checked": k in add_ons},
+                          add_prices.get(k), pct)
                 for k in templates.MOWING_ADD_ONS]},
             {"title": "Seasonal Services", "hint": "Interested? Quoted separately", "header": "Service", "rows": [
                 {"name": templates.MOWING_NAMES[k], "description": templates.MOWING_DESCRIPTIONS[k],
@@ -955,7 +987,7 @@ def _mowing_pdf(estimate: dict, details: dict, total: float) -> dict:
                  "checked": k in interested}
                 for k in templates.MOWING_SEASONAL]},
         ],
-        "breakdown": breakdown,
+        "breakdown": breakdown + _cash_breakdown(total, pct, "Regular price per mow"),
         "totalText": f"Per mow: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),
         "visitText": (f"Season: {season}. " if season else "") + "Last mow of the season free."
                      + (f" One-time work: {quote_pdf.money(one_time)}, billed with your first mow."
@@ -1027,7 +1059,12 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
         "issued": _pdf_date(created), "validUntil": _pdf_date(created + timedelta(days=30)) if created else "",
         "status": status[:1].upper() + status[1:],
         "billTo": bill_to,
-        "items": _item_rows(estimate.get("services") or []),
+        "items": _item_rows(estimate.get("services") or [], estimate.get("cashDiscountPercent")),
+        "cashDiscount": {"regular": templates.regular_price(total, estimate["cashDiscountPercent"]),
+                         "label": templates.cash_discount_label(estimate["cashDiscountPercent"]),
+                         "amount": templates.cash_discount_amount(total, estimate["cashDiscountPercent"])}
+        if templates.cash_discount_on(estimate.get("cashDiscountPercent")) and not fall_cleanup and not mowing
+        else None,
         "subtotal": summary["subtotal"], "discountLabel": summary["discountLabel"],
         "discountAmount": summary["discountAmount"], "total": total,
         "depositText": (f"Deposit due to begin work ({float(deposit):.0f}%): {quote_pdf.money(total * float(deposit) / 100)}"

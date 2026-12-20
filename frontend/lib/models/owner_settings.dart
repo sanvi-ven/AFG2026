@@ -10,7 +10,12 @@ class OwnerSettings {
     this.email = '',
     this.estimateFileNameTemplate = 'estimate_{EstimateNumber}',
     this.invoiceFileNameTemplate = 'invoice_{InvoiceNumber}',
+    this.cashDiscountPercent,
   });
+
+  /// the cash discount new estimates and invoices get (see CashDiscount);
+  /// null = off
+  final double? cashDiscountPercent;
 
   final String companyName;
   final String address;
@@ -62,6 +67,8 @@ class OwnerSettings {
           (map['invoice_file_name_template'] as String?)?.trim().isEmpty ?? true
               ? 'invoice_{InvoiceNumber}'
               : (map['invoice_file_name_template'] as String).trim(),
+      cashDiscountPercent:
+          (map['cash_discount_percent'] as num?)?.toDouble(),
     );
   }
 
@@ -77,6 +84,7 @@ class OwnerSettings {
       'email': email.trim(),
       'estimate_file_name_template': estimateFileNameTemplate.trim(),
       'invoice_file_name_template': invoiceFileNameTemplate.trim(),
+      'cash_discount_percent': cashDiscountPercent,
     };
   }
 

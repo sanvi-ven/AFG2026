@@ -21,6 +21,7 @@ import '../../core/state/owner_session.dart';
 import '../../features/assistant/presentation/assistant_connections_dialog.dart';
 import '../../features/assistant/presentation/auto_reply_instructions_dialog.dart';
 import '../../features/notifications/presentation/notifications_page.dart';
+import '../../models/cash_discount.dart';
 import '../../models/app_notification.dart';
 import '../../models/client_profile.dart';
 import '../../models/employee_profile.dart';
@@ -1824,6 +1825,12 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
   late final TextEditingController _emailController;
   late final TextEditingController _estimateFileNameTemplateController;
   late final TextEditingController _invoiceFileNameTemplateController;
+  late bool _cashDiscountOn =
+      CashDiscount.isOn(widget.initialSettings.cashDiscountPercent);
+  late final _cashDiscountController = TextEditingController(
+      text: (widget.initialSettings.cashDiscountPercent ??
+              CashDiscount.defaultPercent)
+          .toString());
   final ImagePicker _picker = ImagePicker();
   bool _isSaving = false;
   bool _isPickingLogo = false;
@@ -1861,6 +1868,7 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
     _emailController.dispose();
     _estimateFileNameTemplateController.dispose();
     _invoiceFileNameTemplateController.dispose();
+    _cashDiscountController.dispose();
     super.dispose();
   }
 
@@ -1915,6 +1923,9 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
             _invoiceFileNameTemplateController.text.trim().isEmpty
                 ? 'invoice_{InvoiceNumber}'
                 : _invoiceFileNameTemplateController.text.trim(),
+        cashDiscountPercent: _cashDiscountOn
+            ? double.tryParse(_cashDiscountController.text.trim())
+            : null,
       );
       final saved = await OwnerSettingsService.save(settings);
       if (!mounted) return;
@@ -1994,6 +2005,37 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                         'Placeholders: {CompanyName}, {InvoiceNumber}, {ClientName}, {Date}',
                   ),
                 ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _cashDiscountOn,
+                  onChanged: (value) => setState(() => _cashDiscountOn = value),
+                  title: const Text('Cash discount'),
+                  subtitle: const Text(
+                      'Prices you enter are your cash prices. New quotes and '
+                      'invoices also show the regular (card) price, with a '
+                      'discount for bank transfer, check, cash, Venmo, PayPal, '
+                      'or Zelle. Ones already sent stay as they are.'),
+                ),
+                if (_cashDiscountOn)
+                  TextFormField(
+                    controller: _cashDiscountController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Cash discount (%)',
+                      suffixText: '%',
+                      helperText:
+                          'A \$40 cash price shows a \$41.45 regular price at 3.5%.',
+                    ),
+                    validator: (value) {
+                      final pct = double.tryParse((value ?? '').trim());
+                      if (!CashDiscount.isOn(pct)) {
+                        return 'Enter a percent between 0 and 50.';
+                      }
+                      return null;
+                    },
+                  ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _nextEstimateNumberController,

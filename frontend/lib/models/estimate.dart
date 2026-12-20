@@ -43,6 +43,7 @@ class Estimate {
     this.sentAt,
     this.origin,
     this.clientApproval,
+    this.cashDiscountPercent,
   });
 
   final String id;
@@ -118,6 +119,10 @@ class Estimate {
   /// an invoice made directly (contract or other work that never had an
   /// estimate); null for normal estimates
   final String? origin;
+
+  /// the owner's cash discount when this estimate was made (see
+  /// CashDiscount); null = plain prices
+  final double? cashDiscountPercent;
 
   /// set when the client approved through their online quote link (backend
   /// quote_link_service.py); the full record, with the signature, is the
@@ -258,6 +263,7 @@ class Estimate {
       notes: (map['notes'] as String? ?? '').trim(),
       terms: (map['terms'] as String? ?? '').trim(),
       depositPercent: (map['depositPercent'] as num?)?.toDouble(),
+      cashDiscountPercent: (map['cashDiscountPercent'] as num?)?.toDouble(),
       type: type,
       fallCleanup: fallCleanup,
       mowing: mowing,
@@ -299,6 +305,7 @@ class Estimate {
       'notes': notes,
       'terms': terms,
       'depositPercent': depositPercent,
+      'cashDiscountPercent': cashDiscountPercent,
       'type': type,
       'fallCleanup': fallCleanup?.season == CleanupSeason.fall ? fallCleanup!.toMap() : null,
       'springCleanup':

@@ -49,6 +49,44 @@ def round_half_up_cents(amount: float) -> int:
     return int(math.floor(abs(scaled) + 0.5)) * (1 if scaled >= 0 else -1)
 
 
+# ---------- cash discount (CashDiscount in models/cash_discount.dart) ----------
+# Prices are CASH prices; the regular (card) price is cash / (1 - pct). Each
+# estimate/invoice stamps the owner's `cashDiscountPercent` when created
+# (None = plain prices). Keep this equal to the Dart and quote.html copies.
+CASH_DISCOUNT_METHODS = "bank transfer, check, cash, Venmo, PayPal, or Zelle"
+
+
+def cash_discount_on(percent: Any) -> bool:
+    return isinstance(percent, (int, float)) and 0 < float(percent) < 50
+
+
+def regular_price(cash: float, percent: Any) -> float:
+    """the regular price for a cash price, to the cent, half up (negative
+    lines scale the same way)"""
+    if not cash_discount_on(percent):
+        return cash
+    value = cash / (1 - float(percent) / 100)
+    cents = round_half_up_cents(abs(value))
+    return (-cents if value < 0 else cents) / 100
+
+
+def cash_discount_amount(cash_total: float, percent: Any) -> float:
+    """regular total - cash total (the regular total is always worked out
+    from the cash total)"""
+    return round(regular_price(cash_total, percent) - cash_total, 2)
+
+
+def cash_discount_label(percent: Any) -> str:
+    p = float(percent or 0)
+    return f"Cash discount: pay by {CASH_DISCOUNT_METHODS} ({_trim_number(p)}%)"
+
+
+def owner_cash_discount(owner: Optional[dict]) -> Optional[float]:
+    """the percent to stamp on an estimate/invoice made now"""
+    pct = (owner or {}).get("cash_discount_percent")
+    return float(pct) if cash_discount_on(pct) else None
+
+
 def price_or_error(value: Any, label: str, allow_none: bool = False) -> Optional[float]:
     if value is None:
         if allow_none:

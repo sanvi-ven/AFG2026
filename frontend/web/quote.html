@@ -62,6 +62,7 @@
   .opt-note { color: var(--accent-dark); font-size: 0.85rem; margin-top: 4px; font-weight: 600; }
   .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
   .row .price { font-weight: 500; }
+  .price .reg { display: block; font-size: 12px; font-weight: 400; color: var(--muted, #667); text-align: right; }
   .row.total { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; font-weight: 700; font-size: 1.1rem; }
   .row.discount { color: var(--accent); }
   .pre { white-space: pre-wrap; }
@@ -148,6 +149,25 @@
     return (neg ? "-" : "") + "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   function cents(x) { return Math.floor(Math.abs(x * 100) + 0.5) * (x < 0 ? -1 : 1); }
+  // ---------- cash discount (mirror CashDiscount / estimate_templates.regular_price) ----------
+  // prices are cash prices; the regular (card) price is cash / (1 - pct)
+  function regular(n) {
+    var cd = data && data.cashDiscount;
+    if (!cd || n == null) return n;
+    return cents(n / (1 - cd.percent / 100)) / 100;
+  }
+  // a price, with the regular price small under it when there's a cash discount
+  function priceHtml(n) {
+    var cd = data && data.cashDiscount;
+    return money(n) + (cd && n != null && n !== 0 ? '<span class="reg">Regular ' + money(regular(n)) + "</span>" : "");
+  }
+  function cashRows(total, label) {
+    var cd = data && data.cashDiscount;
+    if (!cd || !(total > 0)) return "";
+    var reg = regular(total);
+    return '<div class="row"><span>' + esc(label) + '</span><span class="price">' + money(reg) + "</span></div>" +
+      '<div class="row discount"><span>' + esc(cd.label) + '</span><span class="price">' + money(-(cents(reg - total) / 100)) + "</span></div>";
+  }
   function fmtDate(iso) {
     if (!iso) return "";
     return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
@@ -243,7 +263,7 @@
         h += '<button type="button" class="option" role="' + (g.mode === "many" ? "checkbox" : "radio") +
           '" aria-checked="false" data-group="' + esc(g.key) + '" data-key="' + esc(o.key) + '">' +
           '<span class="mark ' + (g.mode === "many" ? "many" : "one") + '"></span><span class="opt-body">' +
-          '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + (o.priceText ? esc(o.priceText) : money(o.price)) + "</span></span>" +
+          '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + (o.priceText ? esc(o.priceText) : priceHtml(o.price)) + "</span></span>" +
           (o.description ? '<span class="opt-desc" style="display:block">' + esc(o.description) + "</span>" : "") +
           (o.note ? '<span class="opt-note" style="display:block">' + esc(o.note) + "</span>" : "") + "</span></button>";
       });
@@ -255,7 +275,7 @@
         h += '<div class="row"><div><div>' + esc(l.name) + "</div>" +
           (l.quantity != null ? '<div class="muted small">' + esc(l.quantity) + " " + esc(l.unit || "unit(s)") + " &times; " + money(l.unitPrice) + "</div>" : "") +
           (l.description ? '<div class="muted small">' + esc(l.description) + "</div>" : "") +
-          '</div><div class="price">' + money(l.price) + "</div></div>";
+          '</div><div class="price">' + priceHtml(l.price) + "</div></div>";
       });
       h += "</section>";
     }
@@ -300,8 +320,8 @@
       el.setAttribute("aria-checked", on ? "true" : "false");
     });
     var t = totals(), d = data, s = "";
-    selectedOptions().forEach(function (o) { s += '<div class="row"><span>' + esc(o.name) + '</span><span class="price">' + money(o.price) + "</span></div>"; });
-    if (!d.linesOneTime) (d.lines || []).forEach(function (l) { s += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    selectedOptions().forEach(function (o) { s += '<div class="row"><span>' + esc(o.name) + '</span><span class="price">' + priceHtml(o.price) + "</span></div>"; });
+    if (!d.linesOneTime) (d.lines || []).forEach(function (l) { s += '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + priceHtml(l.price) + "</span></div>"; });
     if (t.discount > 0) {
       s += '<div class="row"><span>Subtotal</span><span class="price">' + money(t.subtotal) + "</span></div>" +
         '<div class="row discount"><span>' + esc(d.discount.label) + '</span><span class="price">' + money(-t.discount) + "</span></div>";
@@ -309,6 +329,7 @@
       s += '<div class="row discount"><span>' + esc(d.discount.label) + "</span><span>" +
         (d.discount.type === "percent" ? esc(d.discount.value) + "% off" : money(d.discount.value) + " off") + "</span></div>";
     }
+    s += cashRows(t.total, d.totalLabel ? "Regular price " + d.totalLabel.toLowerCase() : "Regular total");
     s += '<div class="row total"><span>' + esc(d.totalLabel || "Total") + '</span><span class="price">' + money(t.total) + "</span></div>";
     if (d.linesOneTime && (d.lines || []).length) {
       var once = (d.lines || []).reduce(function (n, l) { return n + (Number(l.price) || 0); }, 0);
@@ -486,9 +507,10 @@
       "<h1>Approved</h1><p class=\"muted\">Thanks, " + esc(d.client.firstName) + "! " + esc(d.business.name) +
       " will be in touch to get you on the schedule.</p></div>";
     h += '<section class="card"><h2>' + esc(d.number) + "</h2>";
-    (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + (l.oneTime ? " (one-time)" : "") + '</span><span class="price">' + money(l.price) + "</span></div>"; });
+    (a.lines || []).forEach(function (l) { h += '<div class="row"><span>' + esc(l.name) + (l.oneTime ? " (one-time)" : "") + '</span><span class="price">' + priceHtml(l.price) + "</span></div>"; });
     if (a.discountAmount > 0) h += '<div class="row"><span>Subtotal</span><span class="price">' + money(a.subtotal) + "</span></div>" +
       '<div class="row discount"><span>' + esc(a.discountLabel) + '</span><span class="price">' + money(-a.discountAmount) + "</span></div>";
+    h += cashRows(a.total, a.totalLabel ? "Regular price " + a.totalLabel.toLowerCase() : "Regular total");
     h += '<div class="row total"><span>' + esc(a.totalLabel || "Total") + '</span><span class="price">' + money(a.total) + "</span></div>";
     if ((a.interested || []).length) h += '<p class="small">Interested in: ' + esc(a.interested.join(", ")) + ".</p>";
     if (a.totalNote) h += '<p class="muted small">' + esc(a.totalNote) + "</p>";

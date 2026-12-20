@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
 import '../../models/estimate.dart';
 import '../../models/legal_document.dart';
@@ -189,7 +190,11 @@ class EstimatePdfService {
                   lines.add(
                       '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
                 }
-                return <String>[lines.join('\n'), currency.format(item.price)];
+                return <Object>[
+                  lines.join('\n'),
+                  PdfLayoutHelpers.amountCell(
+                      item.price, estimate.cashDiscountPercent),
+                ];
               }).toList(),
             ),
             pw.SizedBox(height: 14),
@@ -216,11 +221,15 @@ class EstimatePdfService {
                           style: const pw.TextStyle(fontSize: 11)),
                       pw.SizedBox(height: 4),
                     ],
-                    pw.Text(
-                      'Total: ${currency.format(estimate.total)}',
-                      style: pw.TextStyle(
-                          fontSize: 14, fontWeight: pw.FontWeight.bold),
-                    ),
+                    if (CashDiscount.isOn(estimate.cashDiscountPercent))
+                      PdfLayoutHelpers.cashTotals(
+                          estimate.total, estimate.cashDiscountPercent!)
+                    else
+                      pw.Text(
+                        'Total: ${currency.format(estimate.total)}',
+                        style: pw.TextStyle(
+                            fontSize: 14, fontWeight: pw.FontWeight.bold),
+                      ),
                     if (depositAmount != null) ...[
                       pw.SizedBox(height: 4),
                       pw.Text(

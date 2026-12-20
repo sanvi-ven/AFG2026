@@ -49,8 +49,14 @@ class EstimateMowingPdf {
             (
               name: option.name,
               description: option.description,
-              price: _price(details.frequencyPrices[option.key], 'Not offered') +
-                  (details.frequencyPrices[option.key] != null ? ' / mow' : ''),
+              price: PdfLayoutHelpers.withRegular(
+                  _price(details.frequencyPrices[option.key], 'Not offered') +
+                      (details.frequencyPrices[option.key] != null
+                          ? ' / mow'
+                          : ''),
+                  details.frequencyPrices[option.key],
+                  estimate.cashDiscountPercent,
+                  suffix: ' / mow'),
               selected: option.key == freq,
             ),
         ],
@@ -65,7 +71,10 @@ class EstimateMowingPdf {
             (
               name: option.name,
               description: option.description,
-              price: _price(details.addOnPrices[option.key], 'Upon Request'),
+              price: PdfLayoutHelpers.withRegular(
+                  _price(details.addOnPrices[option.key], 'Upon Request'),
+                  details.addOnPrices[option.key],
+                  estimate.cashDiscountPercent),
               checked: selection.addOns.contains(option.key),
             ),
         ],
@@ -100,7 +109,11 @@ class EstimateMowingPdf {
               lines.add(
                   '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
             }
-            return <String>[lines.join('\n'), currency.format(item.price)];
+            return <Object>[
+              lines.join('\n'),
+              PdfLayoutHelpers.amountCell(
+                  item.price, estimate.cashDiscountPercent),
+            ];
           }).toList(),
         ),
       ],
@@ -113,7 +126,12 @@ class EstimateMowingPdf {
         )
       else
         EstimateFallCleanupPdf.totalBox(
-          breakdown: breakdown,
+          breakdown: [
+            ...breakdown,
+            ...PdfLayoutHelpers.cashBreakdown(
+                estimate.total, estimate.cashDiscountPercent,
+                label: 'Regular price per mow'),
+          ],
           totalText: 'Per mow: ${currency.format(estimate.total)}'
               '${uponRequest ? ' + items upon request' : ''}',
           subText: '${season.isEmpty ? '' : 'Season: $season. '}'

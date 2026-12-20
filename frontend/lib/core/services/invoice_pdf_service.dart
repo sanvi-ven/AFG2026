@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
 import '../../models/invoice.dart';
 import '../../models/owner_settings.dart';
@@ -139,7 +140,11 @@ class InvoicePdfService {
                 lines.add(
                     '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
               }
-              return <String>[lines.join('\n'), currency.format(item.price)];
+              return <Object>[
+                lines.join('\n'),
+                PdfLayoutHelpers.amountCell(
+                    item.price, invoice.cashDiscountPercent),
+              ];
             }).toList(),
           ),
           pw.SizedBox(height: 14),
@@ -153,11 +158,14 @@ class InvoicePdfService {
                     color: PdfLayoutHelpers.accentColor, width: 1),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
               ),
-              child: pw.Text(
-                'Total: ${currency.format(invoice.total)}',
-                style:
-                    pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
-              ),
+              child: CashDiscount.isOn(invoice.cashDiscountPercent)
+                  ? PdfLayoutHelpers.cashTotals(
+                      invoice.total, invoice.cashDiscountPercent!)
+                  : pw.Text(
+                      'Total: ${currency.format(invoice.total)}',
+                      style: pw.TextStyle(
+                          fontSize: 14, fontWeight: pw.FontWeight.bold),
+                    ),
             ),
           ),
           if (invoice.notes.trim().isNotEmpty) ...[

@@ -17,6 +17,9 @@ class Invoice {
     this.terms = '',
     this.lastReminderSentAt,
     this.origin,
+    this.cashDiscountPercent,
+    this.paymentMethod,
+    this.amountPaid,
   });
 
   final String id;
@@ -45,6 +48,17 @@ class Invoice {
   final String? origin;
 
   bool get isDirect => origin == 'direct_invoice';
+
+  /// the owner's cash discount when this invoice was made (see
+  /// CashDiscount); null = plain prices
+  final double? cashDiscountPercent;
+
+  /// how it was paid ('cash', 'check', 'bank', 'venmo', 'paypal', 'zelle',
+  /// 'card'), set when marked paid; null for older invoices
+  final String? paymentMethod;
+
+  /// what was collected: the regular price by card, the cash price otherwise
+  final double? amountPaid;
   /// when an overdue-invoice reminder notification was last created; null
   /// means none has been sent yet
   final DateTime? lastReminderSentAt;
@@ -92,6 +106,9 @@ class Invoice {
       terms: (map['terms'] as String? ?? '').trim(),
       lastReminderSentAt: readOptionalDate(map['lastReminderSentAt']),
       origin: (map['origin'] as String?)?.trim(),
+      cashDiscountPercent: (map['cashDiscountPercent'] as num?)?.toDouble(),
+      paymentMethod: (map['paymentMethod'] as String?)?.trim(),
+      amountPaid: (map['amountPaid'] as num?)?.toDouble(),
     );
   }
 
@@ -111,6 +128,9 @@ class Invoice {
       'terms': terms,
       'lastReminderSentAt': lastReminderSentAt,
       'origin': origin,
+      'cashDiscountPercent': cashDiscountPercent,
+      'paymentMethod': paymentMethod,
+      'amountPaid': amountPaid,
     };
   }
 }

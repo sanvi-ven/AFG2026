@@ -243,6 +243,10 @@ def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: s
         "createdAt": now, "updatedAt": now, "sourceEstimateId": _str(estimate.get("id")), "archived": False,
         "notes": note, "terms": INVOICE_TERMS, "lastReminderSentAt": None, "origin": "mowing",
         "mowingVisitIds": [_str(j.get("id")) for j in jobs],
+        # the contract's own cash discount, else the owner's current one
+        "cashDiscountPercent": (float(estimate["cashDiscountPercent"])
+                                if templates.cash_discount_on(estimate.get("cashDiscountPercent"))
+                                else templates.owner_cash_discount(quotes._owner())),
     })
     for job in jobs:
         _repo("scheduled_work").update(_str(job.get("id")), {"status": "invoiced", "invoiceId": invoice["id"],
@@ -266,7 +270,12 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
         text = (f"Hi {first}, your final mow of the season is on us. Thanks for staying with {business} "
                 f"all season!")
     else:
-        text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}.\n\n{lines}\n\n"
+        pct = invoice.get("cashDiscountPercent")
+        regular = (f" with the cash discount for paying by {templates.CASH_DISCOUNT_METHODS} "
+                   f"(regular price ${templates.regular_price(total, pct):,.2f})"
+                   if templates.cash_discount_on(pct) else "")
+        text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}{regular}.\n\n"
+                f"{lines}\n\n"
                 f"Payment is due within 7 days. Thank you!"
                 + (" Your last mow of the season is on us." if free_final else ""))
     try:

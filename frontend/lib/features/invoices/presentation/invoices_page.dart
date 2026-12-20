@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../shared/widgets/cash_discount_rows.dart';
+import 'payment_method_dialog.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../core/services/estimate_service.dart';
@@ -77,10 +79,14 @@ class _InvoicesPageState extends State<InvoicesPage> {
   }
 
   Future<void> _markAsPaid(Invoice invoice) async {
+    final method = await showPaymentMethodDialog(context, invoice);
+    if (method == null || !mounted) return;
     setState(() => _markingPaidInvoiceId = invoice.id);
     try {
       await InvoiceService.updateStatus(
-          invoiceId: invoice.id, status: InvoiceStatus.paid);
+          invoiceId: invoice.id,
+          status: InvoiceStatus.paid,
+          paymentMethod: method);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Invoice marked as paid.')),
@@ -618,6 +624,9 @@ class _InvoiceCard extends StatelessWidget {
                 const SizedBox(height: 10),
               ],
               const Divider(height: 16),
+              CashDiscountRows(
+                  cashTotal: invoice.total,
+                  percent: invoice.cashDiscountPercent),
               Row(
                 children: [
                   const Expanded(

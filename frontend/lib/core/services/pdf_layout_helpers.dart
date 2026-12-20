@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
 import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
@@ -193,7 +194,7 @@ class PdfLayoutHelpers {
   /// shared restyled items table: bordered, alternating row shading, accent
   /// header, and a fixed-width Amount column so its header/prices never wrap
   static pw.Widget buildItemsTable(
-      {required List<String> headers, required List<List<String>> data}) {
+      {required List<String> headers, required List<List<Object>> data}) {
     return pw.TableHelper.fromTextArray(
       headers: headers,
       data: data,
@@ -213,6 +214,87 @@ class PdfLayoutHelpers {
         0: pw.Alignment.centerLeft,
         1: pw.Alignment.centerRight,
       },
+    );
+  }
+
+  /// an Amount cell: the cash price, and under it in small type the
+  /// regular price when the document carries a cash discount
+  static Object amountCell(double cash, double? cashDiscountPercent,
+      {String? text}) {
+    final shown = text ?? _signed(cash);
+    if (!CashDiscount.isOn(cashDiscountPercent)) return shown;
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
+      children: [
+        pw.Text(shown,
+            style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+        pw.Text(
+            'Regular ${_signed(CashDiscount.regular(cash, cashDiscountPercent))}',
+            style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
+      ],
+    );
+  }
+
+  /// a card/table price string with the regular price on a second line
+  /// ("\$40.00\nRegular \$41.45"); [priceText] renders the second line small
+  static String withRegular(String shown, double? cash, double? percent,
+      {String suffix = ''}) {
+    if (cash == null || cash == 0 || !CashDiscount.isOn(percent)) return shown;
+    return '$shown\nRegular ${_signed(CashDiscount.regular(cash, percent))}$suffix';
+  }
+
+  /// renders a [withRegular] string: first line in [style], the rest small
+  static pw.Widget priceText(String price, pw.TextStyle style,
+      {pw.CrossAxisAlignment align = pw.CrossAxisAlignment.end}) {
+    final parts = price.split('\n');
+    if (parts.length == 1) return pw.Text(price, style: style);
+    return pw.Column(crossAxisAlignment: align, children: [
+      pw.Text(parts.first, style: style),
+      for (final rest in parts.skip(1))
+        pw.Text(rest,
+            style: pw.TextStyle(
+                fontSize: 7.5,
+                color: style.color == PdfColors.white
+                    ? PdfColors.white
+                    : PdfColors.grey700)),
+    ]);
+  }
+
+  /// breakdown rows for a cash discount: the regular total and the discount
+  static List<List<String>> cashBreakdown(double cashTotal, double? percent,
+      {String label = 'Regular total'}) {
+    if (!CashDiscount.isOn(percent)) return const [];
+    return [
+      [label, currency.format(CashDiscount.regularTotal(cashTotal, percent))],
+      [
+        CashDiscount.label(percent),
+        '-${currency.format(CashDiscount.amount(cashTotal, percent))}'
+      ],
+    ];
+  }
+
+  static String _signed(double v) =>
+      v < 0 ? '-${currency.format(-v)}' : currency.format(v);
+
+  /// the total box's lines with a cash discount: regular total, the cash
+  /// discount, then the cash total (large). [label] names the total
+  /// ("Total", "Per mow").
+  static pw.Widget cashTotals(double cashTotal, double cashDiscountPercent,
+      {String label = 'Total', String suffix = ''}) {
+    final regular = CashDiscount.regularTotal(cashTotal, cashDiscountPercent);
+    final off = CashDiscount.amount(cashTotal, cashDiscountPercent);
+    const small = pw.TextStyle(fontSize: 9.5);
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
+      children: [
+        pw.Text('Regular ${label.toLowerCase()}: ${currency.format(regular)}$suffix',
+            style: small),
+        pw.Text('${CashDiscount.label(cashDiscountPercent)}: -${currency.format(off)}',
+            style: small),
+        pw.SizedBox(height: 3),
+        pw.Text('$label: ${currency.format(cashTotal)}$suffix',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+      ],
     );
   }
 

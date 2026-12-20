@@ -41,6 +41,7 @@ from app.services.anchor_data_service import (
     _where,
     parse_day,
 )
+from app.services import estimate_templates as templates
 from app.services.estimate_templates import CLEANUPS, billable_services, services_sum
 
 MAX_OCCURRENCES = 52
@@ -230,6 +231,8 @@ def _quick_estimate(client_id: str, services: Any) -> dict:
         "ownerApprovedAt": None, "notes": "", "terms": "", "depositPercent": None, "type": "standard",
         "fallCleanup": None, "secondVisitInvoiceId": None, "discount": None,
         "createdBy": drafts.CREATED_BY_ASSISTANT, "sourceRequestId": None, "origin": None,
+        "cashDiscountPercent": templates.owner_cash_discount(
+            FirestoreRepository("owner_settings").get_by_id("default")),
     }
     FirestoreRepository("estimates").create_with_id(estimate_id, record)
     return record

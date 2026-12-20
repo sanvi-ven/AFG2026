@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../shared/widgets/cash_discount_rows.dart';
 import '../../../core/router/app_router.dart';
 import '../../../models/estimate.dart';
 import '../../../models/fall_cleanup.dart';
@@ -292,9 +293,11 @@ class FallCleanupSummary extends StatelessWidget {
     required this.total,
     this.discount,
     this.discountAmount = 0,
+    this.cashDiscountPercent,
     super.key,
   });
 
+  final double? cashDiscountPercent;
   final FallCleanupDetails details;
   final List<InvoiceServiceItem> additionalWork;
   CleanupSeason get _season => details.season;
@@ -436,6 +439,7 @@ class FallCleanupSummary extends StatelessWidget {
               ],
             ),
           const SizedBox(height: 4),
+          CashDiscountRows(cashTotal: total, percent: cashDiscountPercent),
           Row(
             children: [
               const Expanded(

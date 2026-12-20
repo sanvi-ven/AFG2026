@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../models/cash_discount.dart';
 import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
@@ -105,6 +106,7 @@ class InvoiceService {
       status: status,
       createdAt: now,
       updatedAt: now,
+      cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
       sourceEstimateId: sourceEstimateId?.trim(),
     );
 
@@ -133,6 +135,7 @@ class InvoiceService {
       status: InvoiceStatus.sent,
       createdAt: now,
       updatedAt: now,
+      cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
       sourceEstimateId: sourceEstimateId.trim(),
       notes: notes.trim(),
       terms: terms.trim(),
@@ -171,7 +174,13 @@ class InvoiceService {
   }
 
   /// update invoice status to pending, sent, paid, etc
-  static Future<void> updateStatus({required String invoiceId, required String status}) async {
+  /// [paymentMethod] (see CashDiscount.methodLabels), when marking paid,
+  /// records how they paid and what was collected: the regular price by
+  /// card, the cash price otherwise
+  static Future<void> updateStatus(
+      {required String invoiceId,
+      required String status,
+      String? paymentMethod}) async {
     final normalizedStatus = status.trim();
     // fetched before the write so a paid->paid no-op (e.g. a duplicate
     // click) doesn't re-send a receipt the client already got
@@ -181,6 +190,17 @@ class InvoiceService {
       {
         'status': normalizedStatus,
         'updatedAt': DateTime.now(),
+        if (normalizedStatus == InvoiceStatus.paid &&
+            paymentMethod != null &&
+            existing != null) ...{
+          'paymentMethod': paymentMethod,
+          'amountPaid': CashDiscount.amountDue(existing, paymentMethod),
+          'paidAt': DateTime.now(),
+        },
+        if (normalizedStatus != InvoiceStatus.paid) ...{
+          'paymentMethod': null,
+          'amountPaid': null,
+        },
       },
       SetOptions(merge: true),
     );
@@ -191,7 +211,7 @@ class InvoiceService {
       unawaited(_notifyClient(
         existing.clientId,
         (businessName) => "$businessName: Thank you! We've received your payment for Invoice "
-            '${existing.invoiceNumber} (\$${existing.total.toStringAsFixed(2)}). Reply STOP to opt out.',
+            '${existing.invoiceNumber} (\$${(paymentMethod == null ? existing.total : CashDiscount.amountDue(existing, paymentMethod)).toStringAsFixed(2)}). Reply STOP to opt out.',
       ));
     }
   }

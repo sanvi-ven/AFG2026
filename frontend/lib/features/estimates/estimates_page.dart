@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../shared/widgets/cash_discount_rows.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/router/app_router.dart';
@@ -2439,7 +2440,9 @@ class _EstimateCard extends StatelessWidget {
               const SizedBox(height: 10),
               if (estimate.isMowing)
                 MowingSummary(
-                    details: estimate.mowing!, oneTimeWork: estimate.services)
+                    details: estimate.mowing!,
+                    oneTimeWork: estimate.services,
+                    cashDiscountPercent: estimate.cashDiscountPercent)
               else if (estimate.isCleanup)
                 FallCleanupSummary(
                   details: estimate.fallCleanup!,
@@ -2447,6 +2450,7 @@ class _EstimateCard extends StatelessWidget {
                   total: estimate.total,
                   discount: estimate.discount,
                   discountAmount: estimate.discountAmount,
+                  cashDiscountPercent: estimate.cashDiscountPercent,
                 )
               else ...[
                 Text('Services', style: Theme.of(context).textTheme.titleSmall),
@@ -2494,6 +2498,9 @@ class _EstimateCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                 ],
+                CashDiscountRows(
+                    cashTotal: estimate.total,
+                    percent: estimate.cashDiscountPercent),
                 Row(
                   children: [
                     const Expanded(

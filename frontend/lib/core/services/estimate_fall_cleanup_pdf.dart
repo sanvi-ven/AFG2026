@@ -112,13 +112,17 @@ class EstimateFallCleanupPdf {
     required Map<String, double?> prices,
     required String? selectedKey,
     bool zeroIsIncluded = false,
+    double? cashDiscountPercent,
   }) {
     return cardRow(title: title, hint: hint, cards: [
       for (final option in options)
         (
           name: option.name,
           description: option.description,
-          price: _price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
+          price: PdfLayoutHelpers.withRegular(
+              _price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
+              prices[option.key],
+              cashDiscountPercent),
           selected: option.key == selectedKey,
         ),
     ]);
@@ -165,7 +169,7 @@ class EstimateFallCleanupPdf {
             ],
             pw.Expanded(child: pw.Text(option.name, style: style)),
             pw.SizedBox(width: 6),
-            pw.Text(option.price, style: style),
+            PdfLayoutHelpers.priceText(option.price, style),
           ],
         ),
       );
@@ -224,7 +228,7 @@ class EstimateFallCleanupPdf {
 
   /// all four extras, checked or not, in the standard Line Item / Amount
   /// table styling. Checked rows count toward the total.
-  static pw.Widget _extrasTable(FallCleanupDetails details) {
+  static pw.Widget _extrasTable(FallCleanupDetails details, [double? cashDiscountPercent]) {
     return checkTable(title: 'Optional Extras', hint: 'Add any', header: 'Extra', rows: [
       for (final option in details.season.extras)
         (
@@ -233,7 +237,10 @@ class EstimateFallCleanupPdf {
           price: details.extraPrices[option.key] == null &&
                   details.selection.extras.contains(option.key)
               ? 'Interested'
-              : _price(details.extraPrices[option.key]),
+              : PdfLayoutHelpers.withRegular(
+                  _price(details.extraPrices[option.key]),
+                  details.extraPrices[option.key],
+                  cashDiscountPercent),
           checked: details.selection.extras.contains(option.key),
         ),
     ]);
@@ -306,9 +313,9 @@ class EstimateFallCleanupPdf {
             padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: pw.Align(
               alignment: pw.Alignment.centerRight,
-              child: pw.Text(
+              child: PdfLayoutHelpers.priceText(
                 option.price,
-                style: pw.TextStyle(
+                pw.TextStyle(
                     fontSize: 10,
                     fontWeight: checked ? pw.FontWeight.bold : null),
               ),
@@ -382,7 +389,11 @@ class EstimateFallCleanupPdf {
     final totalText = 'Total: ${currency.format(estimate.total)}'
         '${details.hasUponRequestSelected ? ' + items upon request' : ''}';
     return totalBox(
-      breakdown: breakdown,
+      breakdown: [
+        ...breakdown,
+        ...PdfLayoutHelpers.cashBreakdown(
+            estimate.total, estimate.cashDiscountPercent),
+      ],
       totalText: totalText,
       subText: details.isTwoVisit && !details.hasUponRequestSelected
           ? 'Billed 50% after each visit '
@@ -464,6 +475,7 @@ class EstimateFallCleanupPdf {
         options: details.season.packages,
         prices: details.packagePrices,
         selectedKey: details.selection.package,
+        cashDiscountPercent: estimate.cashDiscountPercent,
       ),
       pw.SizedBox(height: 16),
       _cardRow(
@@ -473,9 +485,10 @@ class EstimateFallCleanupPdf {
         prices: details.disposalPrices,
         selectedKey: details.selection.disposal,
         zeroIsIncluded: true,
+        cashDiscountPercent: estimate.cashDiscountPercent,
       ),
       pw.SizedBox(height: 16),
-      _extrasTable(details),
+      _extrasTable(details, estimate.cashDiscountPercent),
       if (estimate.services.isNotEmpty) ...[
         pw.SizedBox(height: 16),
         _sectionHeading('Additional Work', ''),
@@ -488,7 +501,11 @@ class EstimateFallCleanupPdf {
               lines.add(
                   '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
             }
-            return <String>[lines.join('\n'), currency.format(item.price)];
+            return <Object>[
+              lines.join('\n'),
+              PdfLayoutHelpers.amountCell(
+                  item.price, estimate.cashDiscountPercent),
+            ];
           }).toList(),
         ),
       ],

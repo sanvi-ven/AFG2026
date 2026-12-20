@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import '../../invoices/presentation/payment_method_dialog.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -134,10 +135,16 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   Future<void> _markInvoicePaid(ScheduledWork work) async {
     final invoiceId = work.invoiceId;
     if (invoiceId == null || invoiceId.isEmpty) return;
+    final invoice = await InvoiceService.getInvoiceById(invoiceId);
+    if (invoice == null || !mounted) return;
+    final method = await showPaymentMethodDialog(context, invoice);
+    if (method == null || !mounted) return;
     setState(() => _markingPaidWorkId = work.id);
     try {
       await InvoiceService.updateStatus(
-          invoiceId: invoiceId, status: InvoiceStatus.paid);
+          invoiceId: invoiceId,
+          status: InvoiceStatus.paid,
+          paymentMethod: method);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Invoice marked as paid.')),

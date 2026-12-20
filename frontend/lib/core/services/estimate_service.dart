@@ -8,6 +8,7 @@ import '../../models/fall_cleanup.dart';
 import '../../models/mowing.dart';
 import '../../models/invoice.dart';
 import 'invoice_service.dart';
+import 'owner_settings_service.dart';
 import 'estimate_link_service.dart';
 import 'shared_snapshots.dart';
 
@@ -125,8 +126,11 @@ class EstimateService {
     MowingDetails? mowing,
   }) async {
     final now = DateTime.now();
+    final cashDiscount = draft.cashDiscountPercent ??
+        await OwnerSettingsService.cashDiscountNow();
     await _collection.doc(draft.id).set(
       {
+        'cashDiscountPercent': cashDiscount,
         'type': type,
         'services': services.map((item) => item.toMap()).toList(),
         'total': _totalFor(services, fallCleanup, discount, mowing),
@@ -216,6 +220,8 @@ class EstimateService {
       throw Exception('Add at least one line item.');
     }
     final now = DateTime.now();
+    final cashDiscount = existing?.cashDiscountPercent ??
+        await OwnerSettingsService.cashDiscountNow();
     final invoiceRef = _firestore.collection('invoices').doc();
     final estimate = Estimate(
       id: estimateRef.id,
@@ -239,6 +245,7 @@ class EstimateService {
       sourceRequestId: existing?.sourceRequestId,
       sentAt: now,
       origin: EstimateOrigin.directInvoice,
+      cashDiscountPercent: cashDiscount,
     );
     // billableServices carries the discount as a trailing negative line, so
     // the invoice totals to exactly the estimate's discounted total
@@ -256,6 +263,7 @@ class EstimateService {
       notes: notes.trim(),
       terms: terms.trim(),
       origin: EstimateOrigin.directInvoice,
+      cashDiscountPercent: cashDiscount,
     );
 
     final batch = _firestore.batch()
@@ -359,6 +367,7 @@ class EstimateService {
       fallCleanup: fallCleanup,
       mowing: mowing,
       discount: discount,
+      cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
     );
 
     await doc.set(estimate.toMap());
@@ -392,6 +401,7 @@ class EstimateService {
       updatedAt: now,
       convertedToInvoice: false,
       revisionNumber: 1,
+      cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
     );
 
     await doc.set(estimate.toMap());

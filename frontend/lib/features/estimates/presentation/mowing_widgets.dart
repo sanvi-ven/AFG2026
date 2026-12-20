@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import '../../../shared/widgets/cash_discount_rows.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
@@ -310,9 +311,13 @@ class _MowingEditorState extends State<MowingEditor> {
 /// read-only view of a mowing estimate on its card
 class MowingSummary extends StatelessWidget {
   const MowingSummary(
-      {required this.details, this.oneTimeWork = const [], super.key});
+      {required this.details,
+      this.oneTimeWork = const [],
+      this.cashDiscountPercent,
+      super.key});
 
   final MowingDetails details;
+  final double? cashDiscountPercent;
 
   /// the estimate's line items: billed once, with the first mow
   final List<InvoiceServiceItem> oneTimeWork;
@@ -405,7 +410,11 @@ class MowingSummary extends StatelessWidget {
         if (!details.hasFrequency)
           const Text('The price per mow depends on how often they pick.',
               style: TextStyle(fontStyle: FontStyle.italic))
-        else
+        else ...[
+          CashDiscountRows(
+              cashTotal: details.perMow,
+              percent: cashDiscountPercent,
+              regularLabel: 'Regular price per mow'),
           Row(
             children: [
               const Expanded(
@@ -417,6 +426,7 @@ class MowingSummary extends StatelessWidget {
               ),
             ],
           ),
+        ],
         Text('Billed after each mow. Last mow of the season free.',
             style: Theme.of(context).textTheme.bodySmall),
         Align(

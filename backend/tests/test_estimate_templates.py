@@ -106,6 +106,24 @@ def test_cleanup_unpriced_extras_are_interest_only():
             pass
 
 
+# the same cases are in frontend/test/cash_discount_test.dart
+CASH_CASES = [(40, 3.5, 41.45), (385.5, 3.5, 399.48), (0.1, 3.5, 0.1), (-12, 3.5, -12.44), (40, None, 40),
+              (40, 0, 40), (1000, 3, 1030.93), (19.99, 3.5, 20.72)]
+
+
+def test_cash_discount_matches_app():
+    for cash, pct, regular in CASH_CASES:
+        assert t.regular_price(cash, pct) == regular, (cash, pct, t.regular_price(cash, pct))
+    assert t.cash_discount_amount(40, 3.5) == 1.45
+    assert t.owner_cash_discount({"cash_discount_percent": 3.5}) == 3.5
+    assert t.owner_cash_discount({"cash_discount_percent": 0}) is None
+    assert t.owner_cash_discount({}) is None
+    assert "Venmo, PayPal, or Zelle (3.5%)" in t.cash_discount_label(3.5)
+    dart = (Path(__file__).resolve().parents[2] / "frontend/test/cash_discount_test.dart").read_text()
+    for cash, pct, regular in CASH_CASES:
+        assert f"[{cash}, {'null' if pct is None else pct}, {regular}]" in dart, f"Dart test is missing {cash}/{pct}"
+
+
 def test_discount_math_matches_app():
     assert t.discount_amount({"type": "percent", "value": 10}, 120) == 12.0
     assert t.discount_amount({"type": "flat", "value": 500}, 120) == 120.0  # capped

@@ -12,6 +12,17 @@ class OwnerSettingsService {
       _firestore.collection('owner_settings');
 
   /// fetch the current owner settings from firestore
+  /// the cash discount to stamp on an estimate or invoice being created now
+  /// (null when it's off, or settings can't be read)
+  static Future<double?> cashDiscountNow() async {
+    try {
+      final pct = (await fetch()).cashDiscountPercent;
+      return pct != null && pct > 0 && pct < 50 ? pct : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<OwnerSettings> fetch() async {
     final snapshot = await _collection.doc(_docId).get();
     final data = snapshot.data();
