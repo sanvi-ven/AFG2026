@@ -364,10 +364,19 @@ class FallCleanupSummary extends StatelessWidget {
         Text('Optional Extras', style: titleStyle),
         const SizedBox(height: 6),
         for (final option in _season.extras)
-          _option(context,
-              option: option,
-              price: details.extraPrices[option.key],
-              selected: details.selection.extras.contains(option.key)),
+          if (details.extraPrices[option.key] != null ||
+              !details.selection.extras.contains(option.key))
+            _option(context,
+                option: option,
+                price: details.extraPrices[option.key],
+                selected: details.selection.extras.contains(option.key)),
+        if (details.interestedNames.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                'Interested in: ${details.interestedNames.join(', ')} (quote later)',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
         if (additionalWork.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text('Additional Work', style: titleStyle),
@@ -542,7 +551,8 @@ class _FallCleanupSelectionDialogState
                   onChanged: (value) => _package = value ? option.key : null,
                 ),
               const SizedBox(height: 8),
-              Text('${_season.disposalHeading} (choose one)', style: titleStyle),
+              Text('${_season.disposalHeading} (choose one)',
+                  style: titleStyle),
               for (final option in _season.disposals)
                 _choice(
                   option: option,
@@ -552,16 +562,50 @@ class _FallCleanupSelectionDialogState
                   zeroIsIncluded: true,
                 ),
               const SizedBox(height: 8),
-              Text('Optional Extras (add any)', style: titleStyle),
+              if (_season.extras
+                  .any((o) => details.extraPrices[o.key] != null)) ...[
+                Text('Optional Extras (add any)', style: titleStyle),
+              ],
               for (final option in _season.extras)
-                _choice(
-                  option: option,
-                  price: details.extraPrices[option.key],
-                  selected: _extras.contains(option.key),
-                  onChanged: (value) => value
-                      ? _extras.add(option.key)
-                      : _extras.remove(option.key),
-                ),
+                if (details.extraPrices[option.key] != null)
+                  _choice(
+                    option: option,
+                    price: details.extraPrices[option.key],
+                    selected: _extras.contains(option.key),
+                    onChanged: (value) => value
+                        ? _extras.add(option.key)
+                        : _extras.remove(option.key),
+                  ),
+              // no price yet: the client can only say they're interested
+              // (priced on request, never in the total)
+              if (_season.extras
+                  .any((o) => details.extraPrices[o.key] == null)) ...[
+                const SizedBox(height: 8),
+                Text('Interested in anything else? (no commitment)',
+                    style: titleStyle),
+                Text("We'll reach out with a price.",
+                    style: Theme.of(context).textTheme.bodySmall),
+              ],
+              for (final option in _season.extras)
+                if (details.extraPrices[option.key] == null)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _extras.contains(option.key),
+                    onChanged: (value) => setState(() => value == true
+                        ? _extras.add(option.key)
+                        : _extras.remove(option.key)),
+                    title: Row(
+                      children: [
+                        Expanded(
+                            child: Text(option.name,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600))),
+                        const Text('Interested'),
+                      ],
+                    ),
+                    subtitle: Text(option.description),
+                  ),
               if (!canConfirm)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

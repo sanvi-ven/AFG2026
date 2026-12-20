@@ -181,7 +181,7 @@ FALL_CLEANUP_DESCRIPTIONS = {
 # frontend/lib/models/fall_cleanup.dart (SpringCleanupCatalog); the same test
 # checks it.
 SPRING_CLEANUP_PACKAGES = {"essential": None, "premium": None}
-SPRING_CLEANUP_DISPOSALS = {"woods_curb": 0.0, "bag_leave": 50.0, "haul_away": 75.0}
+SPRING_CLEANUP_DISPOSALS = {"woods_curb": 0.0, "bag_leave": None, "haul_away": None}
 SPRING_CLEANUP_EXTRAS = {"first_mow": None, "bed_edging": None, "mulch_installation": None,
                          "shrub_pruning": None, "dethatching": None, "overseeding": None,
                          "gutter_cleaning": None, "hardscape_weed_removal": None, "asap_service": None}
@@ -298,26 +298,52 @@ class CleanupTemplate:
                      "price": prices.get(k), "note": ("Billed 50% after each visit." if k == self.c.two_visit_key else "")}
                     for k in catalog]
 
-        return [
+        extras = options(self.c.extras, details.get("extraPrices"))
+        groups = [
             {"key": "package", "title": "Choose your cleanup", "mode": "one", "required": True,
              "options": options(self.c.packages, details.get("packagePrices"))},
             {"key": "disposal", "title": f"What should we do with the {self.c.disposal_noun}?", "mode": "one", "required": True,
              "options": options(self.c.disposals, details.get("disposalPrices"))},
-            {"key": "extras", "title": "Add-ons (optional)", "mode": "many", "required": False,
-             "options": options(self.c.extras, details.get("extraPrices"))},
         ]
+        priced = [o for o in extras if o["price"] is not None]
+        unpriced = [o | {"priceText": "Quote later"} for o in extras if o["price"] is None]
+        if priced:
+            groups.append({"key": "extras", "title": "Add-ons (optional)", "mode": "many", "required": False,
+                           "options": priced})
+        # an extra with no price yet: the client can only say they're
+        # interested (stored with the picked extras, priced on request and
+        # never in the total), like mowing's seasonal services
+        if unpriced:
+            groups.append({"key": "interested", "title": "Interested in anything else? (optional)", "mode": "many",
+                           "required": False, "interestOnly": True,
+                           "note": "No commitment. We'll reach out with a price.", "options": unpriced})
+        return groups
+
+    def _unpriced_extras(self, details: Optional[dict]) -> set:
+        prices = (details or {}).get("extraPrices") or {}
+        return {k for k in self.c.extras if prices.get(k) is None}
 
     def public_picks(self, details: Optional[dict]) -> dict:
         """the stored selection in the page's {group: key | [keys]} shape"""
         selection = (details or {}).get("selection") or {}
+        unpriced = self._unpriced_extras(details)
+        picked = list(selection.get("extras") or [])
         return {"package": selection.get("package"), "disposal": selection.get("disposal"),
-                "extras": list(selection.get("extras") or [])}
+                "extras": [e for e in picked if e not in unpriced],
+                "interested": [e for e in picked if e in unpriced]}
 
     def selection_from_public(self, picks: Any, details: Optional[dict]) -> dict:
         if not isinstance(picks, dict):
             raise TemplateError("Pick your options first.")
         package, disposal = picks.get("package"), picks.get("disposal")
         extras = picks.get("extras") or []
+        interested = picks.get("interested") or []
+        if not isinstance(extras, list) or not isinstance(interested, list):
+            raise TemplateError("Unknown add-on.")
+        unpriced = self._unpriced_extras(details)
+        if any(e in unpriced for e in extras) or any(e not in unpriced for e in interested):
+            raise TemplateError("Prices changed. Reload the page to see the latest quote.")
+        extras = extras + interested
         if package not in self.c.packages:
             raise TemplateError("Choose a cleanup package.")
         if disposal not in self.c.disposals:

@@ -887,6 +887,9 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
             if key not in catalog:
                 continue
             value = (details.get(prices_key) or {}).get(key)
+            if value is None and category == "Extra":  # only an interest, never in the total
+                breakdown.append([f"{category}: {c.names[key]}", "Interested (quote later)"])
+                continue
             upon_request = upon_request or value is None
             breakdown.append([f"{category}: {c.names[key]}",
                               price(value, category == "Disposal")])
@@ -902,7 +905,8 @@ def _fall_cleanup_pdf(estimate: dict, details: dict, total: float) -> dict:
                   card(c.disposal_heading, c.disposals, "disposalPrices",
                        selection.get("disposal"), zero_included=True)],
         "extras": [{"name": c.names[k], "description": c.descriptions[k],
-                    "price": price(extra_prices.get(k)), "checked": k in picked_extras}
+                    "price": "Interested" if extra_prices.get(k) is None and k in picked_extras
+                    else price(extra_prices.get(k)), "checked": k in picked_extras}
                    for k in c.extras],
         "breakdown": breakdown,
         "totalText": f"Total: {quote_pdf.money(total)}" + (" + items upon request" if upon_request else ""),

@@ -62,7 +62,7 @@ def test_spring_cleanup_catalog_matches_app():
 def test_spring_cleanup_math():
     tpl = t.get_template("spring_cleanup")
     details = tpl.build_details({"package_prices": {"essential": 180, "premium": 320},
-                                 "extra_prices": {"first_mow": 45},
+                                 "extra_prices": {"first_mow": 45}, "disposal_prices": {"bag_leave": 50},
                                  "selection": {"package": "premium", "disposal": "bag_leave",
                                                "extras": ["first_mow"]}})
     est = {"type": "spring_cleanup", "services": [{"name": "Brush pile", "price": 40}],
@@ -84,6 +84,28 @@ def test_spring_cleanup_math():
     assert "Spring Cleanup Policy (2027)" in tpl.default_terms("RP Landscaping")
 
 
+def test_cleanup_unpriced_extras_are_interest_only():
+    tpl = t.get_template("spring_cleanup")
+    details = tpl.build_details({"package_prices": {"premium": 320}, "extra_prices": {"first_mow": 45}})
+    groups = {g["key"]: g for g in tpl.public_groups(details)}
+    assert [o["key"] for o in groups["extras"]["options"]] == ["first_mow"]
+    assert groups["interested"]["interestOnly"] and "mulch_installation" in \
+        [o["key"] for o in groups["interested"]["options"]]
+    assert all(o["price"] is None for o in groups["disposal"]["options"][1:])  # upon request by default
+    sel = tpl.selection_from_public({"package": "premium", "disposal": "haul_away", "extras": ["first_mow"],
+                                     "interested": ["mulch_installation"]}, details)
+    assert sel["extras"] == ["first_mow", "mulch_installation"]
+    picked = tpl.with_selection(details, sel)
+    assert tpl.public_picks(picked)["interested"] == ["mulch_installation"]
+    assert tpl.subtotal([], picked) == 365
+    for bad in ({"extras": ["mulch_installation"]}, {"interested": ["first_mow"]}):
+        try:
+            tpl.selection_from_public({"package": "premium", "disposal": "woods_curb", **bad}, details)
+            raise AssertionError(f"{bad} should be refused")
+        except t.TemplateError:
+            pass
+
+
 def test_discount_math_matches_app():
     assert t.discount_amount({"type": "percent", "value": 10}, 120) == 12.0
     assert t.discount_amount({"type": "flat", "value": 500}, 120) == 120.0  # capped
@@ -103,10 +125,11 @@ def test_quote_page_hooks():
     tpl = t.get_template("fall_cleanup")
     details = tpl.build_details({"package_prices": {"premium": 300, "both": 500}})
     groups = tpl.public_groups(details)
-    assert [g["key"] for g in groups] == ["package", "disposal", "extras"]
+    # no extra is priced, so they're all interest-only
+    assert [g["key"] for g in groups] == ["package", "disposal", "interested"]
     assert groups[0]["options"][1]["price"] == 300 and groups[0]["options"][0]["price"] is None
     sel = tpl.selection_from_public({"package": "premium", "disposal": "haul_away",
-                                     "extras": ["asap_service", "gutter_cleaning"]}, details)
+                                     "interested": ["asap_service", "gutter_cleaning"]}, details)
     assert sel["extras"] == ["gutter_cleaning", "asap_service"]  # catalog order
     for bad in [{}, {"package": "premium"}, {"package": "x", "disposal": "haul_away"},
                 {"package": "premium", "disposal": "haul_away", "extras": ["nope"]}]:

@@ -178,13 +178,11 @@ class SpringCleanupCatalog {
       key: 'bag_leave',
       name: 'Bag & Leave On-Site',
       description: 'Debris is bagged and left at designated areas on your property.',
-      defaultPrice: 50,
     ),
     FallCleanupOption(
       key: 'haul_away',
       name: 'Full Haul-Away',
       description: 'We remove all debris from the property.',
-      defaultPrice: 75,
     ),
   ];
 
@@ -508,13 +506,23 @@ class FallCleanupDetails {
     return lines;
   }
 
-  /// true when any selected item has no price yet (prints "+ items upon
-  /// request" after the known sum)
-  bool get hasUponRequestSelected =>
-      selectedLines.any((line) => line.price == null);
+  /// true when the package or disposal picked has no price yet (prints
+  /// "+ items upon request" after the known sum). An unpriced extra is only
+  /// an interest ([interestedNames]), so it doesn't count.
+  bool get hasUponRequestSelected => selectedLines
+      .any((line) => line.price == null && line.category != 'Extra');
 
   /// selected package + disposal + checked extras + additional work rows,
   /// counting only items that have a price
+  /// picked extras with no price yet: the client is only interested
+  /// (priced on request, never in the total)
+  List<String> get interestedNames => [
+        for (final option in season.extras)
+          if (selection.extras.contains(option.key) &&
+              extraPrices[option.key] == null)
+            option.name,
+      ];
+
   double knownTotal(List<InvoiceServiceItem> additionalWork) {
     final selectedSum =
         selectedLines.fold<double>(0, (sum, line) => sum + (line.price ?? 0));

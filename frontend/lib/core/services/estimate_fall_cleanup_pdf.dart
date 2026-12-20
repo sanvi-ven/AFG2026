@@ -230,7 +230,10 @@ class EstimateFallCleanupPdf {
         (
           name: option.name,
           description: option.description,
-          price: _price(details.extraPrices[option.key]),
+          price: details.extraPrices[option.key] == null &&
+                  details.selection.extras.contains(option.key)
+              ? 'Interested'
+              : _price(details.extraPrices[option.key]),
           checked: details.selection.extras.contains(option.key),
         ),
     ]);
@@ -360,7 +363,9 @@ class EstimateFallCleanupPdf {
       for (final line in details.selectedLines)
         [
           '${line.category}: ${line.option.name}',
-          _price(line.price, zeroIsIncluded: line.category == 'Disposal'),
+          line.price == null && line.category == 'Extra'
+              ? 'Interested (quote later)'
+              : _price(line.price, zeroIsIncluded: line.category == 'Disposal'),
         ],
       if (estimate.services.isNotEmpty)
         [

@@ -52,14 +52,15 @@ void main() {
     expect(estimate.total, 0);
   });
 
-  test('a selected Upon Request item is flagged and left out of the sum', () {
+  test('an unpriced extra is only an interest: left out of the sum, not flagged', () {
     final estimate = _fallCleanup({
       'package': 'both',
       'disposal': 'haul_away',
       'extras': ['aeration_overseeding'],
     });
     expect(estimate.total, 475);
-    expect(estimate.fallCleanup!.hasUponRequestSelected, isTrue);
+    expect(estimate.fallCleanup!.hasUponRequestSelected, isFalse);
+    expect(estimate.fallCleanup!.interestedNames, ['Aeration & Overseeding']);
     expect(estimate.fallCleanup!.isTwoVisit, isTrue);
   });
 
