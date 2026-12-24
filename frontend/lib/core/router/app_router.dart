@@ -19,6 +19,10 @@ import '../../features/equipment/presentation/equipment_catalog_page.dart';
 import '../../features/equipment/presentation/equipment_detail_page.dart';
 import '../../features/equipment/presentation/equipment_form_page.dart';
 import '../../features/equipment/presentation/equipment_kits_page.dart';
+import '../../features/equipment/presentation/service_overview_page.dart';
+import '../../features/equipment/presentation/service_parts_page.dart';
+import '../../features/equipment/presentation/service_plan_editor_page.dart';
+import '../../features/equipment/presentation/service_session_page.dart';
 import '../../features/estimates/estimates_page.dart';
 import '../../features/crew_points/presentation/crew_points_page.dart';
 import '../../features/estimates/presentation/checklist_templates_page.dart';
@@ -106,6 +110,10 @@ class AppRouter {
   static const equipmentForm = '/equipment/form';
   static const equipmentBasketBuilder = '/equipment/basket/new';
   static const equipmentKits = '/equipment/kits';
+  static const equipmentService = '/equipment/service';
+  static const serviceSession = '/equipment/service/session';
+  static const servicePartsList = '/equipment/service/parts';
+  static const servicePlanEditor = '/equipment/service/plan';
   static const legalDocument = '/legal/document';
   static const legalDocumentsAdmin = '/legal/admin';
   static const legalDocumentEdit = '/legal/admin/edit';
@@ -286,6 +294,38 @@ class AppRouter {
             role: role,
             authToken: authToken,
             equipmentId: (args['equipmentId'] as String?) ?? '',
+            initialTab: args['initialTab'] as String?,
+            initialUnit: args['initialUnit'] as int?,
+          ),
+          settings: settings,
+        );
+      case equipmentService:
+        return _NoAnimationPageRoute(
+          builder: (_) => ServiceOverviewPage(role: role, authToken: authToken),
+          settings: settings,
+        );
+      case serviceSession:
+        return _NoAnimationPageRoute(
+          builder: (_) => ServiceSessionPage(
+            role: role,
+            authToken: authToken,
+            equipmentId: (args['equipmentId'] as String?) ?? '',
+            unitNumber: (args['unitNumber'] as int?) ?? 1,
+          ),
+          settings: settings,
+        );
+      case servicePartsList:
+        return _NoAnimationPageRoute(
+          builder: (_) => ServicePartsPage(role: role, authToken: authToken),
+          settings: settings,
+        );
+      case servicePlanEditor:
+        return _NoAnimationPageRoute(
+          builder: (_) => ServicePlanEditorPage(
+            role: role,
+            authToken: authToken,
+            equipmentId: (args['equipmentId'] as String?) ?? '',
+            unitNumber: (args['unitNumber'] as int?) ?? 1,
           ),
           settings: settings,
         );
