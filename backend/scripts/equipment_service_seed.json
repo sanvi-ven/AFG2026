@@ -1,0 +1,420 @@
+{
+  "equipment": [
+    {
+      "name": "Hustler Super S 52",
+      "make": "Hustler",
+      "modelName": "Super S 52 in",
+      "modelNumber": "943142",
+      "serialNumber": "24051317",
+      "engineModel": "Kawasaki FX850V EFI",
+      "meterType": "hours",
+      "approxHours": 630,
+      "tasks": [
+        {
+          "name": "Clean machine and cooling fins",
+          "type": "service",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Key out, engine cool. Scrape the deck, blow off the engine, clear the cooling and oil cooler fins. Mild soap and water, no pressure washer."
+        },
+        {
+          "name": "Fresh fuel and stabilizer",
+          "type": "service",
+          "days": 365,
+          "howTo": "Before winter storage. Fresh gas plus stabilizer, then run at least 10 minutes outside. Do it before the oil change so the oil is warm."
+        },
+        {
+          "name": "Engine oil",
+          "type": "service",
+          "hours": 50,
+          "days": 365,
+          "howTo": "Drain warm. About 2.4 qt of 10W-40 with a filter change, 2.2 qt without. Hustler's manual says every 40 hours, Kawasaki's says 100 or yearly.",
+          "parts": [
+            {
+              "name": "Kawasaki 10W-40, 1 qt",
+              "number": "99969-6296",
+              "qty": 3
+            }
+          ]
+        },
+        {
+          "name": "Engine oil filter",
+          "type": "service",
+          "hours": 200,
+          "howTo": "Change with the oil.",
+          "parts": [
+            {
+              "name": "Oil filter",
+              "number": "49065-0734",
+              "qty": 1,
+              "kit": "99969-6665"
+            }
+          ]
+        },
+        {
+          "name": "Outer air filter",
+          "type": "service",
+          "hours": 250,
+          "howTo": "Replace, don't clean and reuse. Sooner in dust.",
+          "parts": [
+            {
+              "name": "Outer air filter",
+              "number": "11013-7044",
+              "qty": 1,
+              "kit": "99969-6665"
+            }
+          ]
+        },
+        {
+          "name": "Inner air filter",
+          "type": "service",
+          "hours": 500,
+          "howTo": "Replace sooner if it's dirty.",
+          "parts": [
+            {
+              "name": "Inner air filter",
+              "number": "11013-7045",
+              "qty": 1,
+              "kit": "99969-6665"
+            }
+          ]
+        },
+        {
+          "name": "Clean and regap spark plugs",
+          "type": "service",
+          "hours": 100,
+          "howTo": "Engine cold. Gap 0.030 in, torque 16 ft-lb."
+        },
+        {
+          "name": "Replace spark plugs",
+          "type": "service",
+          "hours": 300,
+          "howTo": "Engine cold. Gap 0.030 in, torque 16 ft-lb. Interval is from a third-party schedule.",
+          "parts": [
+            {
+              "name": "NGK spark plug",
+              "number": "BPR4ES",
+              "qty": 2,
+              "kit": "99969-6665"
+            }
+          ]
+        },
+        {
+          "name": "Fuel filter",
+          "type": "service",
+          "hours": 500,
+          "howTo": "Cold engine, outside, no flames. EFI engine: check the Kawasaki manual for relieving fuel pressure first. Interval is from a third-party schedule.",
+          "parts": [
+            {
+              "name": "Fuel filter",
+              "number": "49019-0031",
+              "qty": 1,
+              "kit": "99969-6665"
+            }
+          ]
+        },
+        {
+          "name": "Hydraulic oil and filter",
+          "type": "service",
+          "hours": 500,
+          "days": 365,
+          "howTo": "System cool, level ground, engine off. Drain at the reservoir plug first, then pull the filter (left rear of the engine). Pre-fill the new filter. About 1 gallon of 15W50 or 20W50 full synthetic, to the cold line. Never hydraulic or transmission fluid. Bleed per General Service Manual 127180.",
+          "parts": [
+            {
+              "name": "Hydraulic oil filter",
+              "number": "768341",
+              "qty": 1
+            },
+            {
+              "name": "Hydraulic oil, 1 gal",
+              "number": "606953",
+              "qty": 1
+            }
+          ]
+        },
+        {
+          "name": "Check hydraulic level",
+          "type": "inspect",
+          "hours": 50,
+          "days": 7,
+          "pauseOffSeason": true,
+          "howTo": "System cool, level ground. About mid sight glass."
+        },
+        {
+          "name": "Inspect pump drive belt",
+          "type": "inspect",
+          "hours": 100,
+          "howTo": "Look for wear and cracks. If it breaks you lose steering control."
+        },
+        {
+          "name": "Replace pump drive belt",
+          "type": "service",
+          "hours": 400,
+          "days": 730,
+          "howTo": "Check the spring tension after 50 hours.",
+          "parts": [
+            {
+              "name": "Pump drive belt",
+              "number": "606371",
+              "qty": 1
+            }
+          ]
+        },
+        {
+          "name": "Inspect deck belt",
+          "type": "inspect",
+          "hours": 100,
+          "howTo": "Replace only if cracked, cut, frayed or glazed.",
+          "parts": [
+            {
+              "name": "Deck belt",
+              "number": "786491",
+              "qty": 1,
+              "onlyIfWorn": true
+            }
+          ]
+        },
+        {
+          "name": "Vapor system filter",
+          "type": "service",
+          "hours": 500,
+          "days": 365,
+          "howTo": "Separate from the fuel filter.",
+          "parts": [
+            {
+              "name": "Vapor system filter",
+              "number": "604323",
+              "qty": 1
+            }
+          ]
+        },
+        {
+          "name": "Sharpen and balance blades",
+          "type": "service",
+          "days": 7,
+          "pauseOffSeason": true,
+          "howTo": "Key out, plug wires off, mower blocked up solid, never just on a jack. Blade bolts 118 ft-lb. Replace blades if bent, cracked or thin. Check spindles for wobble.",
+          "parts": [
+            {
+              "name": "Blade",
+              "number": "795526",
+              "qty": 3,
+              "onlyIfWorn": true
+            }
+          ]
+        },
+        {
+          "name": "Grease all 11 fittings",
+          "type": "service",
+          "hours": 50,
+          "howTo": "Front wheel bearings (2), deck height pivots (4), deck pusher arms (2), deck spindles (3). Confirm the interval in the manual."
+        },
+        {
+          "name": "Tires and lug nuts",
+          "type": "inspect",
+          "hours": 50,
+          "howTo": "Drive tires 8 to 12 psi. Lug nuts 70 ft-lb. Recheck 2 hours after a wheel has been off."
+        },
+        {
+          "name": "Inspect fuel lines and hoses",
+          "type": "inspect",
+          "days": 365,
+          "howTo": "Look for cracks and leaks. Never feel for a hydraulic leak with your hand."
+        },
+        {
+          "name": "Park brake and safety switches",
+          "type": "inspect",
+          "days": 365,
+          "howTo": "Yearly logged check. The manual also says to check the safety switches before each use."
+        },
+        {
+          "name": "Battery",
+          "type": "service",
+          "days": 365,
+          "howTo": "Clean terminals, charge, put on a maintainer. Negative cable off first, on last."
+        },
+        {
+          "name": "Valve clearance",
+          "type": "service",
+          "doneBy": "dealer",
+          "howTo": "Spec 0.004 to 0.006 in, cold. Interval left blank on purpose: confirm it in the Kawasaki manual."
+        },
+        {
+          "name": "Final run and leak check",
+          "type": "baseline_only",
+          "howTo": "Run it outside, drive it, engage the blades. Shut it off and recheck engine oil and hydraulic level."
+        }
+      ]
+    },
+    {
+      "existingId": "mcBayqt2KtFULHqWRMtJ",
+      "name": "Gravely Riding Mower",
+      "make": "Gravely",
+      "modelName": "ZT X 42",
+      "modelNumber": "915255",
+      "serialNumber": "000709",
+      "engineModel": "Kohler 7000 Series KT725",
+      "engineSpec": "PS-KT725-3052",
+      "engineSerial": "4931108604",
+      "meterType": "hours",
+      "approxHours": 300,
+      "tasks": [
+        {
+          "name": "Clean machine and under cooling shrouds",
+          "type": "service",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Key out, engine cool. Scrape the deck, take the cooling shrouds off and clean under them. Mild soap and water, no pressure washer."
+        },
+        {
+          "name": "Fresh fuel and stabilizer",
+          "type": "service",
+          "days": 365,
+          "howTo": "Before winter storage. Fresh gas, no more than 10% ethanol, plus stabilizer. Run at least 5 minutes outside."
+        },
+        {
+          "name": "Engine oil and filter",
+          "type": "service",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Drain warm. 2.0 qt of 10W-30. Pre-fill the filter, oil the gasket. Drain plug 10 ft-lb.",
+          "parts": [
+            {
+              "name": "Kohler maintenance kit",
+              "number": "32 789 02-S",
+              "qty": 1
+            }
+          ]
+        },
+        {
+          "name": "Service precleaner",
+          "type": "service",
+          "hours": 25,
+          "howTo": "Service or replace. Sooner in dust."
+        },
+        {
+          "name": "Air filter",
+          "type": "service",
+          "hours": 50,
+          "howTo": "Sooner in dust.",
+          "parts": [
+            {
+              "name": "Air filter",
+              "number": "32 083 09-S",
+              "qty": 1,
+              "kit": "32 789 02-S"
+            }
+          ]
+        },
+        {
+          "name": "Replace spark plugs",
+          "type": "service",
+          "hours": 500,
+          "howTo": "Engine cold. Gap 0.030 in, torque 20 ft-lb."
+        },
+        {
+          "name": "Fuel filter",
+          "type": "service",
+          "hours": 100,
+          "howTo": "Cold engine, outside, no flames. Match the flow arrow. Check for leaks."
+        },
+        {
+          "name": "Transaxle leak check",
+          "type": "inspect",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Look only. Sealed Hydro-Gear EZT units, no oil change. Flag wetness, whine or pulling to one side."
+        },
+        {
+          "name": "Inspect drive belt",
+          "type": "inspect",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Replace only if worn.",
+          "parts": [
+            {
+              "name": "Drive belt",
+              "number": "07200718",
+              "qty": 1,
+              "onlyIfWorn": true
+            }
+          ]
+        },
+        {
+          "name": "Inspect deck belt",
+          "type": "inspect",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Replace only if worn.",
+          "parts": [
+            {
+              "name": "Deck belt",
+              "number": "07200523",
+              "qty": 1,
+              "onlyIfWorn": true
+            }
+          ]
+        },
+        {
+          "name": "Sharpen and balance blades",
+          "type": "service",
+          "days": 7,
+          "pauseOffSeason": true,
+          "howTo": "Key out, plug wires off, mower blocked up solid, never just on a jack. Get the bolt torque from a Gravely dealer, it isn't in the manual.",
+          "parts": [
+            {
+              "name": "Blade",
+              "number": "04769800",
+              "qty": null,
+              "onlyIfWorn": true
+            }
+          ]
+        },
+        {
+          "name": "Grease seat tracks",
+          "type": "service",
+          "days": 365,
+          "howTo": "The only grease point in the manual. Go through the slots under the seat plate, then slide the seat back and forth."
+        },
+        {
+          "name": "Check all fasteners",
+          "type": "inspect",
+          "hours": 100,
+          "days": 365,
+          "howTo": "Include the blade hardware."
+        },
+        {
+          "name": "Tires",
+          "type": "inspect",
+          "hours": 50,
+          "howTo": "Rear 9 to 11 psi. Front about 38 to 46 psi, but check the sidewall first."
+        },
+        {
+          "name": "Park brake and safety switches",
+          "type": "inspect",
+          "days": 365,
+          "howTo": "Yearly logged check."
+        },
+        {
+          "name": "Battery",
+          "type": "service",
+          "days": 365,
+          "howTo": "Clean terminals, charge, put on a maintainer. Negative cable off first, on last."
+        },
+        {
+          "name": "Valve lash",
+          "type": "service",
+          "hours": 500,
+          "firstDueHours": 500,
+          "doneBy": "dealer",
+          "howTo": "Kohler dealer checks and adjusts."
+        },
+        {
+          "name": "Final run and leak check",
+          "type": "baseline_only",
+          "howTo": "Run it outside, drive it, engage the blades. Shut it off and recheck the engine oil."
+        }
+      ]
+    }
+  ]
+}

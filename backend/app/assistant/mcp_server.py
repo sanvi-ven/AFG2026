@@ -44,6 +44,7 @@ from app.assistant.oauth_provider import SCOPE, SCOPES, AnchorOAuthProvider
 
 from app.core.config import settings
 from app.services import anchor_data_service as data
+from app.services import assistant_equipment_service as equip
 from app.services import assistant_estimate_service as drafts
 from app.services import assistant_ops_service as ops
 from app.services import lead_comms_service as comms
@@ -95,7 +96,21 @@ window; use it only when the owner tells you, in the conversation, to send
 a specific message now.
 
 What else you can change: internal notes (staff-only), request status
-(declined / new), owner notifications, new clients, and drafts.
+(declined / new), owner notifications, new clients, drafts, and equipment
+service tracking (below).
+
+Equipment service: list_due_service shows each tracked unit (an hour meter
+or a maintenance plan) with what's overdue, due soon or never logged, most
+urgent first; "needs_baseline" means a task has no history yet, which is not
+the same as overdue. The owner or crew enter hours in the app; when asked,
+you can too: update_equipment_hours (a lower reading must be a deliberate
+correction), create_service_record (log tasks done, inspected OK or needing
+attention, with the hours; a problem opens a broken-equipment report, like
+flagging one in the app), upsert_service_task (add or change a task in a
+unit's plan), create_equipment and update_equipment_details. Never log a
+task as done unless the owner told you it was; tasks you leave out of a
+record stay due. A service already in progress in the app has to be finished
+there. None of these delete anything.
 
 Drafting estimates and invoices: a draft is invisible to the client until
 the owner reviews it in the app and taps Send (or Create Invoice) — you can
@@ -607,15 +622,17 @@ def get_applicant(applicant_id: str) -> dict:
 @mcp.tool()
 @_audited
 def list_equipment(type: Optional[str] = None, include_archived: bool = False) -> list[dict]:
-    """Equipment and supplies: status, units, stock and low-stock, service
-    dates. type: 'equipment' or 'supply'."""
+    """Equipment and supplies: units (status, details, meter type, service
+    dates), stock and low-stock. type: 'equipment' or 'supply'. For what's
+    due, use list_due_service."""
     return ops.list_equipment(type, include_archived)
 
 
 @mcp.tool()
 @_audited
 def get_equipment(equipment_id: str) -> dict:
-    """One item with photos, upcoming reservations, broken reports and service history."""
+    """One item with photos, upcoming reservations, broken reports, service
+    history and, for tracked units, the service plan and what's due."""
     return ops.get_equipment(equipment_id)
 
 
@@ -661,6 +678,110 @@ def list_job_completion_forms(start: Optional[str] = None, end: Optional[str] = 
     """Completion forms crews submitted (by submit date). get_job shows one
     job's form with photo links."""
     return ops.list_job_completion_forms(start, end)
+
+
+# ---------- equipment service tracking ----------
+
+@mcp.tool()
+@_audited
+def list_due_service(include_ok: bool = False) -> list[dict]:
+    """What equipment service is due. One row per tracked unit (an hour meter
+    or a maintenance plan), most urgent first: status (overdue, due_soon,
+    needs_baseline = never logged, ok, not_scheduled), current hours with
+    hoursStale (in season and not updated for over 30 days: ask the owner for
+    the meter), the unit's last/next service dates, whether a service is in
+    progress in the app, and per-task rows (taskId, name, status, nextDueHours,
+    nextDueDate, lastDone, paused for winter, reason). OK and not-scheduled
+    tasks are left out unless include_ok=true (use that to get task ids)."""
+    return equip.list_due_service(include_ok)
+
+
+@mcp.tool()
+@_audited
+def update_equipment_hours(equipment_id: str, unit_number: int, hours: float, correction: bool = False) -> dict:
+    """Record the hour-meter reading for one unit (what the meter shows now).
+    The unit must have meter type 'hours'. A reading lower than the last one
+    is refused unless correction=true, which you should only use when the
+    owner says the earlier number was wrong. Logged as Claude (assistant)."""
+    return equip.update_equipment_hours(equipment_id, unit_number, hours, correction)
+
+
+@mcp.tool()
+@_audited
+def create_service_record(equipment_id: str, unit_number: int, results: list[dict[str, Any]],
+                          hours: Optional[float] = None, notes: str = "",
+                          parts_used: Optional[list[dict[str, Any]]] = None, cost: Optional[float] = None,
+                          serviced_date: Optional[str] = None) -> dict:
+    """Log a maintenance visit on one unit as ONE record, like finishing a
+    service in the app. results: [{task_id, result, note?}] where task_id is
+    an active task in that unit's plan (see list_due_service include_ok=true)
+    and result is 'done', 'inspected_ok' or 'needs_attention'. Only log what
+    the owner told you was actually done; tasks left out stay due.
+    needs_attention opens a broken-equipment report (or adds to the unit's
+    open one) and marks the unit broken. hours: the meter reading (saved to the
+    meter if higher than the last). parts_used: [{name, number?, quantity?}].
+    cost: dollars, optional. serviced_date: YYYY-MM-DD, default today (not in
+    the future). Refused if a service is in progress on that unit in the app."""
+    return equip.create_service_record(equipment_id, unit_number, results, hours, notes, parts_used, cost,
+                                       serviced_date)
+
+
+@mcp.tool()
+@_audited
+def create_equipment(name: str, type: str = "equipment", quantity: int = 1, unit_of_measure: str = "",
+                     low_stock_threshold: Optional[int] = None,
+                     default_service_interval_days: Optional[int] = None, make: Optional[str] = None,
+                     model_name: Optional[str] = None, model_number: Optional[str] = None,
+                     serial_number: Optional[str] = None, engine_model: Optional[str] = None,
+                     engine_spec: Optional[str] = None, engine_serial: Optional[str] = None,
+                     meter_type: Optional[str] = None) -> dict:
+    """Add a catalog item. type 'equipment' (numbered units, quantity 1-100) or
+    'supply' (a stock count; unit_of_measure, low_stock_threshold). The unit
+    details (make, model_name, model_number, serial_number, engine_*) and
+    meter_type ('hours' or 'none') apply to a single-unit item. Refuses a
+    duplicate name. No photos; the owner adds those in the app."""
+    return equip.create_equipment(name, type, quantity, unit_of_measure, low_stock_threshold,
+                                  default_service_interval_days, make, model_name, model_number, serial_number,
+                                  engine_model, engine_spec, engine_serial, meter_type)
+
+
+@mcp.tool()
+@_audited
+def update_equipment_details(equipment_id: str, unit_number: int = 1, make: Optional[str] = None,
+                             model_name: Optional[str] = None, model_number: Optional[str] = None,
+                             serial_number: Optional[str] = None, engine_model: Optional[str] = None,
+                             engine_spec: Optional[str] = None, engine_serial: Optional[str] = None,
+                             meter_type: Optional[str] = None, name: Optional[str] = None) -> dict:
+    """Set a unit's service details and meter type ('hours' or 'none'), and
+    optionally rename the item. Only the fields you pass change; pass an empty
+    string to clear one."""
+    return equip.update_equipment_details(equipment_id, unit_number, make, model_name, model_number,
+                                          serial_number, engine_model, engine_spec, engine_serial, meter_type,
+                                          name)
+
+
+@mcp.tool()
+@_audited
+def upsert_service_task(equipment_id: str, unit_number: int, name: Optional[str] = None,
+                        task_id: Optional[str] = None, how_to: Optional[str] = None,
+                        type: Optional[str] = None, interval_hours: Optional[float] = None,
+                        interval_days: Optional[int] = None, first_due_hours: Optional[float] = None,
+                        done_by: Optional[str] = None, pause_off_season: Optional[bool] = None,
+                        active: Optional[bool] = None, sort_order: Optional[int] = None,
+                        parts: Optional[list[dict[str, Any]]] = None) -> dict:
+    """Add or change one task in a unit's maintenance plan. No task_id = a new
+    task (name required; it goes at the end of the plan). With task_id, only
+    the fields you pass change; interval_hours, interval_days or
+    first_due_hours = 0 clears it, parts=[] clears the parts. type: 'service',
+    'inspect' or 'baseline_only' (only in a full baseline, never comes due).
+    A task is due by hours, days, or both (whichever first). first_due_hours:
+    a set total for a never-logged task (e.g. 500). done_by 'us' or 'dealer'.
+    pause_off_season: the day interval pauses outside the service season.
+    parts: [{name, number?, quantity?, kit_number?, only_if_worn?}]. Set
+    active=false to retire a task (nothing is deleted)."""
+    return equip.upsert_service_task(equipment_id, unit_number, name, task_id, how_to, type, interval_hours,
+                                     interval_days, first_due_hours, done_by, pause_off_season, active,
+                                     sort_order, parts)
 
 
 # ---------- lead conversations ----------

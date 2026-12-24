@@ -41,6 +41,7 @@ from app.services.anchor_data_service import (
     _where,
     parse_day,
 )
+from app.services import assistant_equipment_service as service_tracking
 from app.services import estimate_templates as templates
 from app.services.estimate_templates import CLEANUPS, billable_services, services_sum
 
@@ -640,27 +641,30 @@ def get_applicant(applicant_id: str) -> dict:
 
 # ---------- equipment and operations ----------
 
+_UNIT_DETAILS = ("make", "modelName", "modelNumber", "serialNumber", "engineModel", "engineSpec", "engineSerial")
+
+
 def _unit_out(unit: dict) -> dict:
     return {"unitNumber": unit.get("unitNumber"), "status": _str(unit.get("status")) or "active",
             "lastServiceDate": _iso(unit.get("lastServiceDate")),
             "nextServiceDueDate": _iso(unit.get("nextServiceDueDate")),
-            "brokenReportId": unit.get("currentBrokenReportId")}
+            "serviceIntervalDays": unit.get("serviceIntervalDays"),
+            "brokenReportId": unit.get("currentBrokenReportId"),
+            "details": {key: _str(unit.get(key)) or None for key in _UNIT_DETAILS},
+            "meterType": "hours" if unit.get("meterType") == "hours" else "none"}
 
 
 def _equipment_out(doc: dict) -> dict:
+    """service dates and status live on each unit; the item itself has none"""
     quantity, threshold = doc.get("quantity"), doc.get("lowStockThreshold")
     is_supply = _str(doc.get("type")) == "supply"
     return {
         "id": _str(doc.get("id")), "name": _str(doc.get("name")), "type": _str(doc.get("type")) or "equipment",
-        "status": _str(doc.get("status")) or "active",
         "quantity": quantity, "unitOfMeasure": _str(doc.get("unitOfMeasure")) or None,
         "lowStock": bool(is_supply and (doc.get("lowStockManualFlag") or (
             isinstance(quantity, (int, float)) and isinstance(threshold, (int, float)) and quantity <= threshold))),
         "lowStockThreshold": threshold,
         "units": [_unit_out(u) for u in doc.get("units") or [] if isinstance(u, dict)],
-        "lastServiceDate": _iso(doc.get("lastServiceDate")),
-        "nextServiceDueDate": _iso(doc.get("nextServiceDueDate")),
-        "serviceIntervalDays": doc.get("serviceIntervalDays"),
         "archived": bool(doc.get("isArchived", False)),
     }
 
@@ -701,10 +705,22 @@ def _broken_out(doc: dict) -> dict:
 
 
 def _service_record_out(doc: dict) -> dict:
+    hours, cost = doc.get("meterHours"), doc.get("cost")
     return {"id": _str(doc.get("id")), "equipmentId": _str(doc.get("equipmentId")),
             "unitNumber": doc.get("unitNumber"), "servicedDate": _iso(doc.get("servicedDate")),
             "note": _clip(_str(doc.get("note")), 1000), "by": _str(doc.get("recordedByName")),
-            "nextServiceDueDate": _iso(doc.get("nextServiceDueDate"))}
+            "nextServiceDueDate": _iso(doc.get("nextServiceDueDate")),
+            "meterHours": hours if isinstance(hours, (int, float)) and not isinstance(hours, bool) else None,
+            "taskResults": [{"taskId": _str(t.get("taskId")), "task": _str(t.get("taskName")),
+                             "result": _str(t.get("result")) or None, "note": _clip(_str(t.get("note")), 500),
+                             "photoUrls": [_str(u) for u in t.get("photoUrls") or [] if isinstance(u, str)]}
+                            for t in doc.get("taskResults") or [] if isinstance(t, dict)],
+            "partsUsed": [{"name": _str(p.get("name")), "number": _str(p.get("number")) or None,
+                           "quantity": p.get("quantity")}
+                          for p in doc.get("partsUsed") or [] if isinstance(p, dict)],
+            "cost": cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+            "photoUrls": [_str(u) for u in doc.get("photoUrls") or [] if isinstance(u, str)],
+            "brokenReportIds": [_str(i) for i in doc.get("brokenReportIds") or [] if isinstance(i, str)]}
 
 
 def get_equipment(equipment_id: str) -> dict:
@@ -724,6 +740,8 @@ def get_equipment(equipment_id: str) -> dict:
     out["serviceRecords"] = [_service_record_out(s) for s in
                              _newest_first(_where("service_records", "equipmentId", equipment_id.strip()),
                                            "servicedDate")[:20]]
+    if _str(doc.get("type")) != "supply":
+        out["service"] = service_tracking.service_summary(equipment_id.strip())
     return out
 
 
