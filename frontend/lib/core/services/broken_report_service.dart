@@ -99,6 +99,69 @@ class BrokenReportService {
     );
   }
 
+  /// a problem flagged in a service session. Files a broken report linked to
+  /// the service record (same as reporting it broken by hand), or, when the
+  /// unit already has an open report, adds the problem to that report's
+  /// note. Safe to call twice for the same record and task (a retried
+  /// finish): it finds the earlier one instead of adding it again. Returns the
+  /// report id.
+  static Future<String> flagFromService({
+    required String equipmentId,
+    required int unitNumber,
+    required String serviceRecordId,
+    required String serviceTaskId,
+    required String note,
+    required String employeeId,
+    required String employeeName,
+  }) async {
+    final open = await _collection
+        .where('equipmentId', isEqualTo: equipmentId)
+        .where('unitNumber', isEqualTo: unitNumber)
+        .where('status', isEqualTo: BrokenReportStatus.open)
+        .get();
+    final tag = '$serviceRecordId/$serviceTaskId';
+    if (open.docs.isNotEmpty) {
+      final doc = open.docs.first;
+      final data = doc.data();
+      final flags = (data['serviceFlags'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList();
+      final isOwn = data['serviceRecordId'] == serviceRecordId &&
+          data['serviceTaskId'] == serviceTaskId;
+      if (!isOwn && !flags.contains(tag)) {
+        final existing = (data['note'] as String? ?? '').trim();
+        await doc.reference.set({
+          'note': existing.isEmpty ? note.trim() : '$existing\n\n${note.trim()}',
+          'serviceFlags': [...flags, tag],
+        }, SetOptions(merge: true));
+      }
+      return doc.id;
+    }
+
+    final id = newBrokenReportId();
+    final report = BrokenReport(
+      id: id,
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      note: note.trim(),
+      reportedByEmployeeId: employeeId,
+      reportedByEmployeeName: employeeName,
+      reportedAt: DateTime.now(),
+      status: BrokenReportStatus.open,
+      repairAttempts: const [],
+      serviceRecordId: serviceRecordId,
+      serviceTaskId: serviceTaskId,
+    );
+    await _collection.doc(id).set(report.toMap());
+    await EquipmentService.setUnitStatus(
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      status: EquipmentUnitStatus.broken,
+      currentBrokenReportId: id,
+    );
+    return id;
+  }
+
   /// append a repair attempt to a report (read-modify-write of the embedded
   /// list). On the FIRST attempt, also flips the unit to inRepair.
   static Future<void> logRepairAttempt({

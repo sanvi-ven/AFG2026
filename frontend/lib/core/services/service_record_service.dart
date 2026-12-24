@@ -1,7 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../models/equipment_service.dart';
 import '../../models/service_record.dart';
+import 'broken_report_service.dart';
+import 'equipment_meter_service.dart';
 import 'equipment_service.dart';
+import 'service_session_service.dart';
 import 'shared_snapshots.dart';
 
 /// manages service/maintenance records for Equipment units. Follows this
@@ -30,6 +34,108 @@ class ServiceRecordService {
       records.sort((a, b) => b.servicedDate.compareTo(a.servicedDate));
       return records;
     });
+  }
+
+  /// every service record (the overview needs them all to work out what's
+  /// due; a small, slow-growing collection, shared across pages)
+  static Stream<List<ServiceRecord>> watchAll() {
+    return _collection.sharedSnapshots().map((snapshot) => snapshot.docs
+        .map((doc) => ServiceRecord.fromMap({...doc.data(), 'id': doc.id}))
+        .toList());
+  }
+
+  static Future<List<ServiceRecord>> fetchForEquipment(String equipmentId) async {
+    final snap =
+        await _collection.where('equipmentId', isEqualTo: equipmentId).get();
+    return snap.docs
+        .map((doc) => ServiceRecord.fromMap({...doc.data(), 'id': doc.id}))
+        .toList();
+  }
+
+  /// finish a service session: writes ONE record with every checked task,
+  /// files a broken report for each task marked needs attention (or adds it to
+  /// the unit's open report), saves the session's hours to the meter, deletes
+  /// the session and restamps the unit's service dates. Unchecked tasks are
+  /// left out, so they stay due.
+  ///
+  /// [cost] is only saved for the owner (crew can't write costs).
+  static Future<ServiceRecord> finishSession({
+    required String equipmentId,
+    required int unitNumber,
+    required String role,
+    required String actorId,
+    required String actorName,
+    List<ServicePartUsed> partsUsed = const [],
+    double? cost,
+    List<String> photoUrls = const [],
+  }) async {
+    final session = await ServiceSessionService.fetch(equipmentId, unitNumber);
+    if (session == null) throw Exception('This service session has ended.');
+    final checked = session.tasks.where((t) => t.isChecked).toList();
+    if (checked.isEmpty) {
+      throw Exception('Check off at least one task before finishing.');
+    }
+
+    final brokenIds = <String>[];
+    for (final t in checked
+        .where((t) => t.result == ServiceResult.needsAttention)) {
+      final id = await BrokenReportService.flagFromService(
+        equipmentId: equipmentId,
+        unitNumber: unitNumber,
+        serviceRecordId: session.recordId,
+        serviceTaskId: t.taskId,
+        note: t.note.isEmpty
+            ? 'Found in service: ${t.taskName}'
+            : 'Found in service: ${t.taskName}. ${t.note}',
+        employeeId: actorId,
+        employeeName: actorName,
+      );
+      if (!brokenIds.contains(id)) brokenIds.add(id);
+    }
+
+    final now = DateTime.now();
+    final record = ServiceRecord(
+      id: session.recordId,
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      servicedDate: now,
+      note: session.notes,
+      nextServiceMode: ServiceDueMode.plan,
+      recordedByRole: role,
+      recordedById: actorId,
+      recordedByName: actorName,
+      createdAt: now,
+      meterHours: session.hours,
+      taskResults: checked,
+      partsUsed: partsUsed,
+      cost: role == 'owner' ? cost : null,
+      photoUrls: photoUrls,
+      sessionId: ServiceSession.docId(equipmentId, unitNumber),
+      brokenReportIds: brokenIds,
+    );
+    await _collection.doc(record.id).set(record.toMap());
+
+    // the hours entered at the start go on the meter, unless someone has
+    // entered a newer, higher reading since
+    final hours = session.hours;
+    if (hours != null) {
+      final meter = await EquipmentMeterService.fetch(equipmentId, unitNumber);
+      if (meter == null || hours > meter.hours) {
+        await EquipmentMeterService.updateUnitHours(
+          equipmentId: equipmentId,
+          unitNumber: unitNumber,
+          hours: hours,
+          role: role,
+          actorId: actorId,
+          actorName: actorName,
+        );
+      }
+    }
+
+    await ServiceSessionService.discard(equipmentId, unitNumber);
+    await EquipmentService.syncUnitServiceDates(
+        equipmentId: equipmentId, unitNumber: unitNumber);
+    return record;
   }
 
   /// log a service event on a unit. Computes [ServiceRecord.nextServiceDueDate]

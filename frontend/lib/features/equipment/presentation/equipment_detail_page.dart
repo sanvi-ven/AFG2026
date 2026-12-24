@@ -1548,7 +1548,8 @@ class _ServiceRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (record.note.isNotEmpty) Text(record.note),
-            Text('Next due: ${dateFmt.format(record.nextServiceDueDate)}'),
+            if (record.nextServiceDueDate != null)
+              Text('Next due: ${dateFmt.format(record.nextServiceDueDate!)}'),
             Text(
               'by ${record.recordedByName.isEmpty ? 'Unknown' : record.recordedByName}',
               style: Theme.of(context)

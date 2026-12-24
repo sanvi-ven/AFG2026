@@ -94,12 +94,14 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
   }
 
   Future<void> _addPhoto() async {
+    final source = await JobPhotoUploadService.pickPhotoSource(context);
+    if (source == null || !mounted) return;
     setState(() => _isUploadingPhoto = true);
     try {
-      final url = await JobPhotoUploadService.pickAndUploadEquipmentPhoto(
-          equipmentId: _equipmentId);
-      if (url != null && mounted) {
-        setState(() => _photoUrls = [..._photoUrls, url]);
+      final urls = await JobPhotoUploadService.pickAndUploadEquipmentPhotos(
+          equipmentId: _equipmentId, source: source);
+      if (urls.isNotEmpty && mounted) {
+        setState(() => _photoUrls = [..._photoUrls, ...urls]);
       }
     } catch (error) {
       if (mounted) {

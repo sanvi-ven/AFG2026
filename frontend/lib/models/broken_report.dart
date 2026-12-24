@@ -17,6 +17,8 @@ class BrokenReport {
     this.resolvedAt,
     this.resolvedNote = '',
     this.repairAttempts = const [],
+    this.serviceRecordId = '',
+    this.serviceTaskId = '',
   });
 
   final String id;
@@ -32,6 +34,10 @@ class BrokenReport {
   final DateTime? resolvedAt;
   final String resolvedNote;
   final List<RepairAttempt> repairAttempts;
+
+  /// set when the problem was flagged in a service session (added 2026-12-24)
+  final String serviceRecordId;
+  final String serviceTaskId;
 
   bool get isOpen => status == BrokenReportStatus.open;
 
@@ -66,6 +72,8 @@ class BrokenReport {
           .whereType<Map<String, dynamic>>()
           .map(RepairAttempt.fromMap)
           .toList(),
+      serviceRecordId: (map['serviceRecordId'] as String? ?? '').trim(),
+      serviceTaskId: (map['serviceTaskId'] as String? ?? '').trim(),
     );
   }
 
@@ -83,6 +91,8 @@ class BrokenReport {
       'resolvedAt': resolvedAt,
       'resolvedNote': resolvedNote,
       'repairAttempts': repairAttempts.map((a) => a.toMap()).toList(),
+      'serviceRecordId': serviceRecordId,
+      'serviceTaskId': serviceTaskId,
     };
   }
 }

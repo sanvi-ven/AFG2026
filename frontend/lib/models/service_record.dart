@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'equipment_service.dart';
+
 /// a top-level record of one service/maintenance event on a specific Equipment
 /// unit (oil change, blade swap, etc.). Unbounded history + cross-equipment
 /// queries mean this is a top-level Firestore collection (matching TimeEntry /
@@ -20,11 +22,18 @@ class ServiceRecord {
     required this.nextServiceMode,
     this.nextServiceExplicitDate,
     this.nextServiceIntervalDays,
-    required this.nextServiceDueDate,
+    this.nextServiceDueDate,
     required this.recordedByRole,
     required this.recordedById,
     required this.recordedByName,
     required this.createdAt,
+    this.meterHours,
+    this.taskResults = const [],
+    this.partsUsed = const [],
+    this.cost,
+    this.photoUrls = const [],
+    this.sessionId = '',
+    this.brokenReportIds = const [],
   });
 
   final String id;
@@ -42,15 +51,38 @@ class ServiceRecord {
   /// set iff [nextServiceMode] == [ServiceDueMode.intervalDays]
   final int? nextServiceIntervalDays;
 
-  /// always computed + stored at write time regardless of mode — this is what
-  /// the reminder scan compares against "now" for the due-soon check.
-  final DateTime nextServiceDueDate;
+  /// computed + stored at write time — the date the unit is next due by days.
+  /// Null on a service-plan record when nothing is due by date
+  /// ([ServiceDueMode.plan]).
+  final DateTime? nextServiceDueDate;
 
   /// 'owner' or 'employee' — who logged the service
   final String recordedByRole;
   final String recordedById;
   final String recordedByName;
   final DateTime createdAt;
+
+  // service sessions (added 2026-12-24). Older one-line records leave these
+  // empty. Last-done values for plan tasks come from [taskResults].
+  final double? meterHours;
+  final List<ServiceTaskResult> taskResults;
+  final List<ServicePartUsed> partsUsed;
+
+  /// owner-only: crew can't write a cost (enforced in firestore.rules)
+  final double? cost;
+  final List<String> photoUrls;
+  final String sessionId;
+  final List<String> brokenReportIds;
+
+  /// this record reduced to what the due logic needs
+  ({DateTime date, double? hours, Map<String, String> results}) get forDue => (
+        date: servicedDate,
+        hours: meterHours,
+        results: {
+          for (final r in taskResults)
+            if (r.result != null) r.taskId: r.result!,
+        },
+      );
 
   /// create a service record from firestore map data
   factory ServiceRecord.fromMap(Map<String, dynamic> map) {
@@ -79,11 +111,28 @@ class ServiceRecord {
       nextServiceExplicitDate: readNullableDate(map['nextServiceExplicitDate']),
       nextServiceIntervalDays:
           (map['nextServiceIntervalDays'] as num?)?.toInt(),
-      nextServiceDueDate: readDate(map['nextServiceDueDate']),
+      nextServiceDueDate: readNullableDate(map['nextServiceDueDate']),
       recordedByRole: (map['recordedByRole'] as String? ?? '').trim(),
       recordedById: (map['recordedById'] as String? ?? '').trim(),
       recordedByName: (map['recordedByName'] as String? ?? '').trim(),
       createdAt: readDate(map['createdAt']),
+      meterHours: (map['meterHours'] as num?)?.toDouble(),
+      taskResults: (map['taskResults'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ServiceTaskResult.fromMap)
+          .toList(),
+      partsUsed: (map['partsUsed'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ServicePartUsed.fromMap)
+          .toList(),
+      cost: (map['cost'] as num?)?.toDouble(),
+      photoUrls: (map['photoUrls'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(),
+      sessionId: (map['sessionId'] as String? ?? '').trim(),
+      brokenReportIds: (map['brokenReportIds'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(),
     );
   }
 
@@ -103,6 +152,13 @@ class ServiceRecord {
       'recordedById': recordedById,
       'recordedByName': recordedByName,
       'createdAt': createdAt,
+      'meterHours': meterHours,
+      'taskResults': taskResults.map((r) => r.toMap()).toList(),
+      'partsUsed': partsUsed.map((p) => p.toMap()).toList(),
+      'cost': cost,
+      'photoUrls': photoUrls,
+      'sessionId': sessionId,
+      'brokenReportIds': brokenReportIds,
     };
   }
 }
@@ -112,4 +168,7 @@ class ServiceRecord {
 class ServiceDueMode {
   static const explicitDate = 'explicitDate';
   static const intervalDays = 'intervalDays';
+
+  /// a service-session record: what's next comes from the unit's plan
+  static const plan = 'plan';
 }

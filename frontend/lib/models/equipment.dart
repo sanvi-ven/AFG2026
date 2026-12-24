@@ -137,6 +137,14 @@ class EquipmentUnit {
     this.serviceIntervalDays,
     this.serviceDueSnoozedUntil,
     this.serviceDueNotifiedAt,
+    this.make = '',
+    this.modelName = '',
+    this.modelNumber = '',
+    this.serialNumber = '',
+    this.engineModel = '',
+    this.engineSpec = '',
+    this.engineSerial = '',
+    this.meterType = 'none',
   });
 
   final int unitNumber;
@@ -149,6 +157,72 @@ class EquipmentUnit {
   final int? serviceIntervalDays;
   final DateTime? serviceDueSnoozedUntil;
   final DateTime? serviceDueNotifiedAt;
+
+  // service details (added 2026-12-24). The hour meter itself lives in
+  // `equipment_meters` (EquipmentMeter), so the rules can keep it from going
+  // down; [meterType] says whether the unit has one.
+  final String make;
+  final String modelName;
+  final String modelNumber;
+  final String serialNumber;
+  final String engineModel;
+  final String engineSpec;
+  final String engineSerial;
+
+  /// 'hours' or 'none' (MeterType in equipment_service.dart)
+  final String meterType;
+
+  bool get hasHourMeter => meterType == 'hours';
+
+  bool get hasDetails => [make, modelName, modelNumber, serialNumber,
+          engineModel, engineSpec, engineSerial]
+      .any((v) => v.isNotEmpty);
+
+  /// copy with some fields replaced. Nullable fields take [_unset] by default
+  /// so passing an explicit null clears them.
+  EquipmentUnit copyWith({
+    String? status,
+    Object? currentBrokenReportId = _unset,
+    Object? lastServiceDate = _unset,
+    Object? nextServiceDueDate = _unset,
+    Object? serviceIntervalDays = _unset,
+    Object? serviceDueSnoozedUntil = _unset,
+    Object? serviceDueNotifiedAt = _unset,
+    String? make,
+    String? modelName,
+    String? modelNumber,
+    String? serialNumber,
+    String? engineModel,
+    String? engineSpec,
+    String? engineSerial,
+    String? meterType,
+  }) {
+    T? pick<T>(Object? value, T? current) =>
+        identical(value, _unset) ? current : value as T?;
+    return EquipmentUnit(
+      unitNumber: unitNumber,
+      status: status ?? this.status,
+      currentBrokenReportId:
+          pick<String>(currentBrokenReportId, this.currentBrokenReportId),
+      lastServiceDate: pick<DateTime>(lastServiceDate, this.lastServiceDate),
+      nextServiceDueDate:
+          pick<DateTime>(nextServiceDueDate, this.nextServiceDueDate),
+      serviceIntervalDays:
+          pick<int>(serviceIntervalDays, this.serviceIntervalDays),
+      serviceDueSnoozedUntil:
+          pick<DateTime>(serviceDueSnoozedUntil, this.serviceDueSnoozedUntil),
+      serviceDueNotifiedAt:
+          pick<DateTime>(serviceDueNotifiedAt, this.serviceDueNotifiedAt),
+      make: make ?? this.make,
+      modelName: modelName ?? this.modelName,
+      modelNumber: modelNumber ?? this.modelNumber,
+      serialNumber: serialNumber ?? this.serialNumber,
+      engineModel: engineModel ?? this.engineModel,
+      engineSpec: engineSpec ?? this.engineSpec,
+      engineSerial: engineSerial ?? this.engineSerial,
+      meterType: meterType ?? this.meterType,
+    );
+  }
 
   factory EquipmentUnit.fromMap(Map<String, dynamic> map) {
     DateTime? readNullableDate(dynamic value) {
@@ -170,6 +244,14 @@ class EquipmentUnit {
       serviceIntervalDays: (map['serviceIntervalDays'] as num?)?.toInt(),
       serviceDueSnoozedUntil: readNullableDate(map['serviceDueSnoozedUntil']),
       serviceDueNotifiedAt: readNullableDate(map['serviceDueNotifiedAt']),
+      make: (map['make'] as String? ?? '').trim(),
+      modelName: (map['modelName'] as String? ?? '').trim(),
+      modelNumber: (map['modelNumber'] as String? ?? '').trim(),
+      serialNumber: (map['serialNumber'] as String? ?? '').trim(),
+      engineModel: (map['engineModel'] as String? ?? '').trim(),
+      engineSpec: (map['engineSpec'] as String? ?? '').trim(),
+      engineSerial: (map['engineSerial'] as String? ?? '').trim(),
+      meterType: map['meterType'] == 'hours' ? 'hours' : 'none',
     );
   }
 
@@ -183,9 +265,19 @@ class EquipmentUnit {
       'serviceIntervalDays': serviceIntervalDays,
       'serviceDueSnoozedUntil': serviceDueSnoozedUntil,
       'serviceDueNotifiedAt': serviceDueNotifiedAt,
+      'make': make,
+      'modelName': modelName,
+      'modelNumber': modelNumber,
+      'serialNumber': serialNumber,
+      'engineModel': engineModel,
+      'engineSpec': engineSpec,
+      'engineSerial': engineSerial,
+      'meterType': meterType,
     };
   }
 }
+
+const Object _unset = Object();
 
 /// plain string constants for equipment type, matching this codebase's
 /// RequestStatus/ScheduledWorkStatus convention

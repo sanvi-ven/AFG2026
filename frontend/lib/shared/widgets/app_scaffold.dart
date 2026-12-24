@@ -25,6 +25,7 @@ import '../../models/cash_discount.dart';
 import '../../models/app_notification.dart';
 import '../../models/client_profile.dart';
 import '../../models/employee_profile.dart';
+import '../../models/equipment_service.dart' show ServiceSeason;
 import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
 import 'app_logo.dart';
@@ -1831,6 +1832,10 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
       text: (widget.initialSettings.cashDiscountPercent ??
               CashDiscount.defaultPercent)
           .toString());
+  late final _seasonStartController =
+      TextEditingController(text: widget.initialSettings.serviceSeasonStart);
+  late final _seasonEndController =
+      TextEditingController(text: widget.initialSettings.serviceSeasonEnd);
   final ImagePicker _picker = ImagePicker();
   bool _isSaving = false;
   bool _isPickingLogo = false;
@@ -1901,6 +1906,12 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
     }
   }
 
+  String? _seasonDateValidator(String? value) {
+    final ok = RegExp(r'^(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])$')
+        .hasMatch((value ?? '').trim());
+    return ok ? null : 'Use MM-DD, like 03-15';
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -1926,6 +1937,11 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
         cashDiscountPercent: _cashDiscountOn
             ? double.tryParse(_cashDiscountController.text.trim())
             : null,
+        serviceSeasonStart: ServiceSeason.parse(
+                _seasonStartController.text, null)
+            .startText,
+        serviceSeasonEnd:
+            ServiceSeason.parse(null, _seasonEndController.text).endText,
       );
       final saved = await OwnerSettingsService.save(settings);
       if (!mounted) return;
@@ -2036,6 +2052,40 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                       return null;
                     },
                   ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _seasonStartController,
+                        decoration: const InputDecoration(
+                          labelText: 'Season starts',
+                          hintText: 'MM-DD',
+                        ),
+                        validator: _seasonDateValidator,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _seasonEndController,
+                        decoration: const InputDecoration(
+                          labelText: 'Season ends',
+                          hintText: 'MM-DD',
+                        ),
+                        validator: _seasonDateValidator,
+                      ),
+                    ),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Equipment service: weekly jobs like blade sharpening '
+                    'pause outside the season.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _nextEstimateNumberController,

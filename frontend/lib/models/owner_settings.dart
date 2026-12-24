@@ -1,3 +1,5 @@
+import 'equipment_service.dart';
+
 /// stores owner company branding and contact information
 class OwnerSettings {
   const OwnerSettings({
@@ -11,7 +13,17 @@ class OwnerSettings {
     this.estimateFileNameTemplate = 'estimate_{EstimateNumber}',
     this.invoiceFileNameTemplate = 'invoice_{InvoiceNumber}',
     this.cashDiscountPercent,
+    this.serviceSeasonStart = ServiceSeason.defaultStart,
+    this.serviceSeasonEnd = ServiceSeason.defaultEnd,
   });
+
+  /// the mowing season for equipment service ("MM-DD"); off-season pauses
+  /// day intervals on tasks marked pauseOffSeason
+  final String serviceSeasonStart;
+  final String serviceSeasonEnd;
+
+  ServiceSeason get serviceSeason =>
+      ServiceSeason.parse(serviceSeasonStart, serviceSeasonEnd);
 
   /// the cash discount new estimates and invoices get (see CashDiscount);
   /// null = off
@@ -69,6 +81,12 @@ class OwnerSettings {
               : (map['invoice_file_name_template'] as String).trim(),
       cashDiscountPercent:
           (map['cash_discount_percent'] as num?)?.toDouble(),
+      serviceSeasonStart: ServiceSeason.parse(
+              map['service_season_start'] as String?, null)
+          .startText,
+      serviceSeasonEnd:
+          ServiceSeason.parse(null, map['service_season_end'] as String?)
+              .endText,
     );
   }
 
@@ -85,6 +103,8 @@ class OwnerSettings {
       'estimate_file_name_template': estimateFileNameTemplate.trim(),
       'invoice_file_name_template': invoiceFileNameTemplate.trim(),
       'cash_discount_percent': cashDiscountPercent,
+      'service_season_start': serviceSeasonStart,
+      'service_season_end': serviceSeasonEnd,
     };
   }
 

@@ -3,6 +3,11 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/equipment.dart';
+import '../../models/service_due.dart';
+import 'equipment_meter_service.dart';
+import 'equipment_service_task_service.dart';
+import 'owner_settings_service.dart';
+import 'service_record_service.dart';
 import 'shared_snapshots.dart';
 
 /// manages the equipment catalog — durable Equipment items (numbered units)
@@ -192,15 +197,9 @@ class EquipmentService {
         : currentBrokenReportId;
 
     final updatedUnits = List<EquipmentUnit>.from(item.units);
-    updatedUnits[index] = EquipmentUnit(
-      unitNumber: existing.unitNumber,
+    updatedUnits[index] = existing.copyWith(
       status: status,
       currentBrokenReportId: resolvedReportId,
-      lastServiceDate: existing.lastServiceDate,
-      nextServiceDueDate: existing.nextServiceDueDate,
-      serviceIntervalDays: existing.serviceIntervalDays,
-      serviceDueSnoozedUntil: existing.serviceDueSnoozedUntil,
-      serviceDueNotifiedAt: existing.serviceDueNotifiedAt,
     );
 
     await _collection.doc(equipmentId).set(
@@ -359,10 +358,7 @@ class EquipmentService {
     await _updateUnit(
       equipmentId: equipmentId,
       unitNumber: unitNumber,
-      update: (existing) => EquipmentUnit(
-        unitNumber: existing.unitNumber,
-        status: existing.status,
-        currentBrokenReportId: existing.currentBrokenReportId,
+      update: (existing) => existing.copyWith(
         lastServiceDate: lastServiceDate,
         nextServiceDueDate: nextServiceDueDate,
         serviceIntervalDays:
@@ -371,6 +367,79 @@ class EquipmentService {
             clearSnooze ? null : existing.serviceDueSnoozedUntil,
         serviceDueNotifiedAt:
             clearSnooze ? null : existing.serviceDueNotifiedAt,
+      ),
+    );
+  }
+
+  /// save a unit's service details (make, model, serials, meter type).
+  /// Each field is written only when given.
+  static Future<void> updateUnitDetails({
+    required String equipmentId,
+    required int unitNumber,
+    String? make,
+    String? modelName,
+    String? modelNumber,
+    String? serialNumber,
+    String? engineModel,
+    String? engineSpec,
+    String? engineSerial,
+    String? meterType,
+  }) async {
+    if (meterType != null && meterType != 'hours' && meterType != 'none') {
+      throw Exception('Meter type must be hours or none.');
+    }
+    await _updateUnit(
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      update: (existing) => existing.copyWith(
+        make: make?.trim(),
+        modelName: modelName?.trim(),
+        modelNumber: modelNumber?.trim(),
+        serialNumber: serialNumber?.trim(),
+        engineModel: engineModel?.trim(),
+        engineSpec: engineSpec?.trim(),
+        engineSerial: engineSerial?.trim(),
+        meterType: meterType,
+      ),
+    );
+  }
+
+  /// restamp a unit's legacy `lastServiceDate` / `nextServiceDueDate` from
+  /// its service plan, so everything that reads them (the unit chip, the MCP
+  /// tools) stays right. Clears the "notified" stamp once nothing is due, so
+  /// the owner is told again the next time it comes due. Does nothing for a
+  /// unit with no plan (those keep the old one-line service flow).
+  static Future<void> syncUnitServiceDates({
+    required String equipmentId,
+    required int unitNumber,
+  }) async {
+    final tasks = (await EquipmentServiceTaskService.fetchForEquipment(equipmentId))
+        .where((t) => t.unitNumber == unitNumber)
+        .toList();
+    if (tasks.isEmpty) return;
+    final item = await fetchOnce(equipmentId);
+    if (item == null) return;
+    final unit = item.units.where((u) => u.unitNumber == unitNumber);
+    if (unit.isEmpty) return;
+    final records = await ServiceRecordService.fetchForEquipment(equipmentId);
+    final meter = await EquipmentMeterService.fetch(equipmentId, unitNumber);
+    final season = (await OwnerSettingsService.fetch()).serviceSeason;
+    final due = EquipmentServiceTaskService.evaluateUnit(
+      unit: unit.first,
+      tasks: tasks,
+      records: records,
+      meter: meter,
+      season: season,
+    );
+    final isDue = due.status == ServiceDueStatus.overdue ||
+        due.status == ServiceDueStatus.dueSoon;
+    await _updateUnit(
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      update: (existing) => existing.copyWith(
+        lastServiceDate: due.lastServiceDate ?? existing.lastServiceDate,
+        nextServiceDueDate: due.nextServiceDueDate,
+        serviceDueNotifiedAt: isDue ? existing.serviceDueNotifiedAt : null,
       ),
     );
   }
@@ -385,13 +454,7 @@ class EquipmentService {
     await _updateUnit(
       equipmentId: equipmentId,
       unitNumber: unitNumber,
-      update: (existing) => EquipmentUnit(
-        unitNumber: existing.unitNumber,
-        status: existing.status,
-        currentBrokenReportId: existing.currentBrokenReportId,
-        lastServiceDate: existing.lastServiceDate,
-        nextServiceDueDate: existing.nextServiceDueDate,
-        serviceIntervalDays: existing.serviceIntervalDays,
+      update: (existing) => existing.copyWith(
         serviceDueSnoozedUntil: until,
         serviceDueNotifiedAt: null,
       ),
@@ -407,16 +470,8 @@ class EquipmentService {
     await _updateUnit(
       equipmentId: equipmentId,
       unitNumber: unitNumber,
-      update: (existing) => EquipmentUnit(
-        unitNumber: existing.unitNumber,
-        status: existing.status,
-        currentBrokenReportId: existing.currentBrokenReportId,
-        lastServiceDate: existing.lastServiceDate,
-        nextServiceDueDate: existing.nextServiceDueDate,
-        serviceIntervalDays: existing.serviceIntervalDays,
-        serviceDueSnoozedUntil: existing.serviceDueSnoozedUntil,
-        serviceDueNotifiedAt: DateTime.now(),
-      ),
+      update: (existing) =>
+          existing.copyWith(serviceDueNotifiedAt: DateTime.now()),
     );
   }
 

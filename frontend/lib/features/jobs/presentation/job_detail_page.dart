@@ -67,6 +67,8 @@ class _JobDetailPageState extends State<JobDetailPage> {
   }
 
   Future<void> _addPhoto({required bool isBefore}) async {
+    final source = await JobPhotoUploadService.pickPhotoSource(context);
+    if (source == null || !mounted) return;
     setState(() {
       if (isBefore) {
         _isUploadingBefore = true;
@@ -75,16 +77,17 @@ class _JobDetailPageState extends State<JobDetailPage> {
       }
     });
     try {
-      final url = await JobPhotoUploadService.pickAndUpload(
+      final urls = await JobPhotoUploadService.pickAndUpload(
         workId: widget.workId,
         phase: isBefore ? 'before' : 'after',
+        source: source,
       );
-      if (url == null || !mounted) return;
+      if (urls.isEmpty || !mounted) return;
       setState(() {
         if (isBefore) {
-          _beforePhotoUrls.add(url);
+          _beforePhotoUrls.addAll(urls);
         } else {
-          _afterPhotoUrls.add(url);
+          _afterPhotoUrls.addAll(urls);
         }
       });
     } catch (error) {
