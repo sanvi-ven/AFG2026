@@ -115,6 +115,14 @@ class _CatalogTabState extends State<_CatalogTab> {
     );
   }
 
+  void _openService() {
+    Navigator.pushNamed(
+      context,
+      AppRouter.equipmentService,
+      arguments: {'role': widget.role, 'authToken': widget.authToken},
+    );
+  }
+
   void _openKits() {
     Navigator.pushNamed(
       context,
@@ -204,14 +212,21 @@ class _CatalogTabState extends State<_CatalogTab> {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
             children: [
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: _openService,
+                icon: const Icon(Icons.build_circle_outlined),
+                label: const Text('Service'),
+              ),
               OutlinedButton.icon(
                 onPressed: _openNewBasket,
                 icon: const Icon(Icons.shopping_basket_outlined),
                 label: const Text('New basket'),
               ),
-              const SizedBox(width: 10),
               OutlinedButton.icon(
                 onPressed: _openKits,
                 icon: const Icon(Icons.list_alt_outlined),

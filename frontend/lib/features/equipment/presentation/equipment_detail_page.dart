@@ -6,13 +6,17 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/broken_report_service.dart';
 import '../../../core/services/equipment_reservation_service.dart';
 import '../../../core/services/equipment_service.dart';
+import '../../../core/services/equipment_service_task_service.dart';
 import '../../../core/services/service_record_service.dart';
 import '../../../core/state/employee_session.dart';
 import '../../../models/broken_report.dart';
 import '../../../models/equipment.dart';
 import '../../../models/equipment_reservation.dart';
+import '../../../models/equipment_service.dart';
 import '../../../models/service_record.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import 'equipment_service_tab.dart';
+import 'service_common.dart';
 
 /// detail view of a catalog item, visible to both roles with full parity:
 /// edit, archive/restore, adjust unit count (Equipment), restock (Supply),
@@ -27,12 +31,20 @@ class EquipmentDetailPage extends StatelessWidget {
     required this.role,
     this.authToken,
     required this.equipmentId,
+    this.initialTab,
+    this.initialUnit,
     super.key,
   });
 
   final String role;
   final String? authToken;
   final String equipmentId;
+
+  /// 'service' opens the Service tab (when the item is tracked)
+  final String? initialTab;
+
+  /// the unit the Service tab shows first
+  final int? initialUnit;
 
   /// how far ahead a unit's next-service date counts as "due soon" — shared
   /// with ReminderCheckService so the badge and the notification always agree.
@@ -130,31 +142,162 @@ class EquipmentDetailPage extends StatelessWidget {
             return const Center(child: Text('This item no longer exists.'));
           }
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              _buildGallery(item),
-              const SizedBox(height: 16),
-              _buildHeader(context, item),
-              const SizedBox(height: 16),
-              _buildCatalogActions(context, item),
-              if (item.isEquipment) ...[
-                const SizedBox(height: 24),
-                _buildUnitSection(context, item),
-                const SizedBox(height: 24),
-                _buildRequestSection(context, item),
-                const SizedBox(height: 24),
-                _buildReservationHistory(context, item),
-                const SizedBox(height: 24),
-                _buildServiceHistory(context, item),
-                const SizedBox(height: 24),
-                _buildActivityTimeline(context, item),
-              ],
-            ],
+          if (!item.isEquipment) {
+            return _buildOverview(context, item, showSetupService: false);
+          }
+          return StreamBuilder<List<ServiceTask>>(
+            stream: EquipmentServiceTaskService.watchForEquipment(item.id),
+            builder: (context, taskSnap) {
+              final wantsService = initialTab == 'service';
+              if (!taskSnap.hasData &&
+                  !taskSnap.hasError &&
+                  wantsService) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final tasks = taskSnap.data ?? const <ServiceTask>[];
+              final tracked = item.units.any((u) =>
+                  EquipmentServiceTaskService.isTracked(u, tasks, item.id));
+              final overview = _buildOverview(context, item,
+                  showSetupService: !tracked && _isOwner && taskSnap.hasData);
+              if (!tracked) return overview;
+              return DefaultTabController(
+                length: 2,
+                initialIndex: wantsService ? 1 : 0,
+                child: Column(
+                  children: [
+                    const TabBar(
+                      tabs: [
+                        Tab(text: 'Overview'),
+                        Tab(text: 'Service'),
+                      ],
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          overview,
+                          EquipmentServiceTab(
+                            item: item,
+                            role: role,
+                            authToken: authToken,
+                            initialUnit: initialUnit,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           );
         },
       ),
     );
+  }
+
+  /// the original detail content, unchanged
+  Widget _buildOverview(BuildContext context, EquipmentItem item,
+      {required bool showSetupService}) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildGallery(item),
+        const SizedBox(height: 16),
+        _buildHeader(context, item),
+        const SizedBox(height: 16),
+        _buildCatalogActions(context, item),
+        if (showSetupService) ...[
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+            onPressed: () => _setupService(context, item),
+            icon: const Icon(Icons.build_circle_outlined),
+            label: const Text('Set up service'),
+          ),
+        ],
+        if (item.isEquipment) ...[
+          const SizedBox(height: 24),
+          _buildUnitSection(context, item),
+          const SizedBox(height: 24),
+          _buildRequestSection(context, item),
+          const SizedBox(height: 24),
+          _buildReservationHistory(context, item),
+          const SizedBox(height: 24),
+          _buildServiceHistory(context, item),
+          const SizedBox(height: 24),
+          _buildActivityTimeline(context, item),
+        ],
+      ],
+    );
+  }
+
+  /// owner: start tracking service on an item with no meter or plan yet
+  Future<void> _setupService(BuildContext context, EquipmentItem item) async {
+    final units = List<EquipmentUnit>.from(item.units)
+      ..sort((a, b) => a.unitNumber.compareTo(b.unitNumber));
+    if (units.isEmpty) return;
+    var unit = units.first;
+    if (units.length > 1) {
+      final picked = await showDialog<EquipmentUnit>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Which unit?'),
+          children: [
+            for (final u in units)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, u),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text('Unit #${u.unitNumber}',
+                      style: const TextStyle(fontSize: 16)),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (picked == null || !context.mounted) return;
+      unit = picked;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              minTileHeight: 64,
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Set meter and details'),
+              subtitle: const Text('Hour meter, make, model, serial numbers'),
+              onTap: () => Navigator.pop(ctx, 'details'),
+            ),
+            ListTile(
+              minTileHeight: 64,
+              leading: const Icon(Icons.edit_note_outlined),
+              title: const Text('Build a service plan'),
+              subtitle: const Text('Add the jobs and when they come due'),
+              onTap: () => Navigator.pop(ctx, 'plan'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !context.mounted) return;
+    if (action == 'details') {
+      await showUnitDetailsDialog(context, equipmentId: item.id, unit: unit);
+    } else {
+      Navigator.pushNamed(
+        context,
+        AppRouter.servicePlanEditor,
+        arguments: {
+          'role': role,
+          'authToken': authToken,
+          'equipmentId': item.id,
+          'unitNumber': unit.unitNumber,
+        },
+      );
+    }
   }
 
   Widget _buildGallery(EquipmentItem item) {

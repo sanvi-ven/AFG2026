@@ -5,6 +5,7 @@ import '../../../core/services/equipment_service.dart';
 import '../../../core/services/job_photo_upload_service.dart';
 import '../../../models/equipment.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import 'service_common.dart';
 
 /// owner-only create/edit form for a catalog item. In create mode the type
 /// toggle picks Equipment vs Supply and reveals the type-specific fields; in
@@ -38,6 +39,11 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
   final _lowStockThresholdController = TextEditingController();
   final _serviceIntervalController = TextEditingController();
 
+  /// service details of a single-unit Equipment item (saved on the unit)
+  final _details = UnitDetailsControllers();
+  String _detailsAtLoad = '';
+  int _editUnitCount = 1;
+
   String _type = EquipmentType.equipment;
   List<String> _photoUrls = const [];
   bool _isUploadingPhoto = false;
@@ -49,6 +55,7 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
   @override
   void initState() {
     super.initState();
+    _detailsAtLoad = _details.signature;
     if (_isEdit) {
       _equipmentId = widget.existingId!;
       _loadExisting();
@@ -62,6 +69,7 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
     _unitOfMeasureController.dispose();
     _lowStockThresholdController.dispose();
     _serviceIntervalController.dispose();
+    _details.dispose();
     super.dispose();
   }
 
@@ -81,6 +89,19 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
         _serviceIntervalController.text =
             item.defaultServiceIntervalDays?.toString() ?? '';
         _photoUrls = List<String>.from(item.photoUrls);
+        _editUnitCount = item.units.length;
+        if (item.isEquipment && item.units.length == 1) {
+          final u = item.units.first;
+          _details.make.text = u.make;
+          _details.modelName.text = u.modelName;
+          _details.modelNumber.text = u.modelNumber;
+          _details.serialNumber.text = u.serialNumber;
+          _details.engineModel.text = u.engineModel;
+          _details.engineSpec.text = u.engineSpec;
+          _details.engineSerial.text = u.engineSerial;
+          _details.meterType.value = u.meterType;
+        }
+        _detailsAtLoad = _details.signature;
       });
     } catch (error) {
       if (mounted) {
@@ -156,6 +177,15 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
           defaultServiceIntervalDays:
               _type == EquipmentType.equipment ? serviceInterval : null,
         );
+      }
+
+      // service details live on the unit, so they save after the item exists
+      final singleUnit = _type == EquipmentType.equipment &&
+          (_isEdit
+              ? _editUnitCount == 1
+              : (int.tryParse(_quantityController.text.trim()) ?? 1) == 1);
+      if (singleUnit && _details.signature != _detailsAtLoad) {
+        await _details.save(_equipmentId, 1);
       }
 
       if (mounted) Navigator.of(context).pop();
@@ -288,6 +318,18 @@ class _EquipmentFormPageState extends State<EquipmentFormPage> {
             }
             return null;
           },
+        ),
+      ],
+      if (!isSupply && (_isEdit ? _editUnitCount == 1 : true)) ...[
+        const SizedBox(height: 12),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ExpansionTile(
+            title: const Text('Service details'),
+            subtitle: const Text('Hour meter, make, model, serial numbers'),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            children: [UnitDetailsFields(controllers: _details)],
+          ),
         ),
       ],
       const SizedBox(height: 16),
