@@ -284,8 +284,96 @@ service cloud.firestore {
     match /broken_reports/{document=**} {
       allow read, write: if isStaff();
     }
-    match /service_records/{document=**} {
+    // Service history. Past records are locked: once written, only the owner
+    // can correct or delete one. Staff create them (the service checklist's
+    // finish step, and the older one-line "log service"), pinned to the
+    // caller's own identity so one employee can't write another's name. Crew
+    // can't write a cost (a `cost: null` key is fine, the new records always
+    // carry the key); only the owner's records can have one.
+    match /service_records/{id} {
+      allow read: if isStaff();
+      allow create: if isOwner() ||
+        (isSignedIn() && role() == 'employee' &&
+         request.resource.data.recordedByRole == 'employee' &&
+         request.resource.data.recordedById == profileId() &&
+         request.resource.data.get('cost', null) == null);
+      allow update, delete: if isOwner();
+    }
+
+    // Equipment service tracking (added 2026-12-24).
+    // The maintenance plan: staff read it, only the owner edits it.
+    match /equipment_service_tasks/{id} {
+      allow read: if isStaff();
+      allow write: if isOwner();
+    }
+
+    // A unit's hour meter, one doc per unit, id = `<equipmentId>_<unitNumber>`.
+    // Kept off the equipment doc so crew can raise it but never lower it. An
+    // employee's write must (1) be stamped as themselves, (2) never go below
+    // the current value, (3) sit at the id its own fields spell out, and (4)
+    // come in the same batch as its `meter_readings` entry (readingId), which
+    // must carry the same hours, unit and author, so every change is logged.
+    // The owner can write anything (a lower value is a "correction"). Nobody
+    // but the owner deletes one.
+    function meterDocId(equipmentId, unitNumber) {
+      return equipmentId + '_' + string(unitNumber);
+    }
+    function meterDocPath(equipmentId, unitNumber) {
+      return /databases/$(database)/documents/equipment_meters/$(meterDocId(equipmentId, unitNumber));
+    }
+    function employeeMeterWriteOk(docId) {
+      let d = request.resource.data;
+      return isSignedIn() && role() == 'employee' &&
+        d.updatedByRole == 'employee' &&
+        d.updatedById == profileId() &&
+        d.hours is number && d.hours >= 0 &&
+        d.equipmentId is string && d.unitNumber is int &&
+        docId == meterDocId(d.equipmentId, d.unitNumber) &&
+        d.readingId is string && d.readingId.size() > 0 &&
+        existsAfter(/databases/$(database)/documents/meter_readings/$(d.readingId)) &&
+        getAfter(/databases/$(database)/documents/meter_readings/$(d.readingId)).data.hours == d.hours &&
+        getAfter(/databases/$(database)/documents/meter_readings/$(d.readingId)).data.equipmentId == d.equipmentId &&
+        getAfter(/databases/$(database)/documents/meter_readings/$(d.readingId)).data.unitNumber == d.unitNumber &&
+        getAfter(/databases/$(database)/documents/meter_readings/$(d.readingId)).data.recordedById == profileId();
+    }
+    match /equipment_meters/{meterId} {
+      allow read: if isStaff();
+      allow create: if isOwner() || employeeMeterWriteOk(meterId);
+      allow update: if isOwner() ||
+        (employeeMeterWriteOk(meterId) &&
+         request.resource.data.hours >= resource.data.hours);
+      allow delete: if isOwner();
+    }
+
+    // The hour-meter log: one immutable entry per change (no update, no
+    // delete, for anyone). The owner can add any entry (including a
+    // correction below the last reading). An employee's must be their own,
+    // not flagged a correction, and no lower than the unit's current meter
+    // (when the meter doesn't exist yet, any non-negative reading is fine).
+    match /meter_readings/{id} {
+      allow read: if isStaff();
+      allow create: if isOwner() ||
+        (isSignedIn() && role() == 'employee' &&
+         request.resource.data.recordedByRole == 'employee' &&
+         request.resource.data.recordedById == profileId() &&
+         request.resource.data.get('correction', false) == false &&
+         request.resource.data.hours is number &&
+         request.resource.data.hours >= 0 &&
+         request.resource.data.equipmentId is string &&
+         request.resource.data.unitNumber is int &&
+         (!exists(meterDocPath(request.resource.data.equipmentId, request.resource.data.unitNumber)) ||
+          request.resource.data.hours >= get(meterDocPath(request.resource.data.equipmentId, request.resource.data.unitNumber)).data.hours));
+    }
+
+    // A service checklist in progress (draft data, saved on every tap), one
+    // per unit, id = `<equipmentId>_<unitNumber>`. Deleted when finished.
+    match /service_sessions/{id} {
       allow read, write: if isStaff();
+    }
+
+    // The shopping list for parts. Owner only: it carries prices.
+    match /parts_to_buy/{id} {
+      allow read, write: if isOwner();
     }
 
     // Internal, staff-only notes attached to an Estimate or a ScheduledWork

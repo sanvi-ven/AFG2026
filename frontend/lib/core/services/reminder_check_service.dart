@@ -8,18 +8,24 @@ import '../../models/app_notification.dart';
 import '../../models/client_profile.dart';
 import '../../models/employment_contract.dart';
 import '../../models/equipment.dart' show EquipmentItem, equipmentServiceDueLeadTime;
+import '../../models/equipment_service.dart' show EquipmentMeter, ServiceSeason, ServiceTask;
+import '../../models/service_due.dart';
+import '../../models/service_record.dart' show ServiceRecord;
 import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
 import 'contract_api_service.dart';
 import 'contract_service.dart';
 import 'employee_profile_service.dart';
+import 'equipment_meter_service.dart';
 import 'equipment_service.dart';
+import 'equipment_service_task_service.dart';
 import 'invoice_service.dart';
 import 'local_notification_service.dart';
 import 'notification_service.dart';
 import 'owner_settings_service.dart';
 import 'scheduled_work_service.dart';
+import 'service_record_service.dart';
 
 /// scans for jobs/invoices that need a reminder and creates the
 /// corresponding in-app notifications. Not a real background job — it's
@@ -68,6 +74,24 @@ class ReminderCheckService {
   static const _lastRunKey = 'reminder_check_last_run_ms';
   static List<ClientProfile>? _clientsMemo;
   static List<EquipmentItem>? _equipmentMemo;
+  static List<ServiceTask>? _serviceTasksMemo;
+  static List<ServiceRecord>? _serviceRecordsMemo;
+  static Map<String, EquipmentMeter>? _metersMemo;
+
+  static Future<List<ServiceTask>> _serviceTasks() async =>
+      _serviceTasksMemo ??= await EquipmentServiceTaskService.watchAll().first;
+
+  static Future<List<ServiceRecord>> _serviceRecords() async =>
+      _serviceRecordsMemo ??= await ServiceRecordService.watchAll().first;
+
+  static Future<Map<String, EquipmentMeter>> _meters() async =>
+      _metersMemo ??= await EquipmentMeterService.watchAll().first;
+
+  static void _resetServiceMemos() {
+    _serviceTasksMemo = null;
+    _serviceRecordsMemo = null;
+    _metersMemo = null;
+  }
 
   static Future<List<ClientProfile>> _clients() async =>
       _clientsMemo ??= await ClientProfileService.watchAllProfiles().first;
@@ -86,6 +110,7 @@ class ReminderCheckService {
       await prefs.setInt(_lastRunKey, now);
       _clientsMemo = null;
       _equipmentMemo = null;
+      _resetServiceMemos();
       await _checkAppointmentReminders();
       await _checkInvoiceReminders();
       await _checkServiceDueSoon();
@@ -94,6 +119,7 @@ class ReminderCheckService {
     } finally {
       _clientsMemo = null;
       _equipmentMemo = null;
+      _resetServiceMemos();
       _isRunning = false;
     }
   }
@@ -256,29 +282,72 @@ class ReminderCheckService {
     final now = DateTime.now();
     final cutoff = now.add(_serviceDueLeadTime);
 
+    // the plan, records and meters are read once per run, and only when a
+    // unit actually has plan tasks to evaluate
+    final tasks = await _serviceTasks();
+    List<ServiceRecord>? records;
+    Map<String, EquipmentMeter>? meters;
+    ServiceSeason? season;
+
     for (final item in items) {
       if (!item.isEquipment || item.isArchived) continue;
       for (final unit in item.units) {
-        final due = unit.nextServiceDueDate;
-        if (due == null) continue;
         final snoozedUntil = unit.serviceDueSnoozedUntil;
         if (snoozedUntil != null && snoozedUntil.isAfter(now)) continue;
         if (unit.serviceDueNotifiedAt != null) continue;
-        if (due.isAfter(cutoff)) continue;
+
+        final hasPlan = tasks.any((t) =>
+            t.equipmentId == item.id && t.unitNumber == unit.unitNumber);
+        final String title;
+        final String body;
+        if (hasPlan) {
+          records ??= await _serviceRecords();
+          meters ??= await _meters();
+          season ??= (await OwnerSettingsService.fetch()).serviceSeason;
+          final due = EquipmentServiceTaskService.evaluateUnit(
+            unit: unit,
+            tasks: tasks.where((t) => t.equipmentId == item.id).toList(),
+            records: records.where((r) => r.equipmentId == item.id).toList(),
+            meter: meters[EquipmentMeter.docId(item.id, unit.unitNumber)],
+            season: season,
+          );
+          final dueTasks = due.tasks.where((t) => t.$2.isDue).toList();
+          if (dueTasks.isEmpty) continue;
+          final (first, firstDue) = dueTasks.first;
+          final name = item.units.length > 1
+              ? '${item.name} #${unit.unitNumber}'
+              : item.name;
+          final state = firstDue.status == ServiceDueStatus.overdue
+              ? 'overdue'
+              : 'due soon';
+          final more = dueTasks.length - 1;
+          title = firstDue.status == ServiceDueStatus.overdue
+              ? 'Service overdue'
+              : 'Service due soon';
+          body = '$name: ${first.name} $state'
+              '${more > 0 ? ' (+$more more due)' : ''}';
+        } else {
+          // no plan on this unit: the old date-based behavior
+          final due = unit.nextServiceDueDate;
+          if (due == null) continue;
+          if (due.isAfter(cutoff)) continue;
+          title = 'Service due soon';
+          body = '${item.name} (unit #${unit.unitNumber}) is due for service '
+              'on ${DateFormat('MMM d').format(due)}.';
+        }
 
         await NotificationService.create(
           recipientRole: 'owner',
           recipientId: ownerNotificationRecipientId,
           type: NotificationType.serviceDue,
-          title: 'Service due soon',
-          body: '${item.name} (unit #${unit.unitNumber}) is due for service '
-              'on ${DateFormat('MMM d').format(due)}.',
+          title: title,
+          body: body,
           relatedId: item.id,
         );
         await LocalNotificationService.showMessageNotification(
           id: '${item.id}_${unit.unitNumber}'.hashCode,
-          title: 'Service due soon',
-          body: '${item.name} — unit #${unit.unitNumber}',
+          title: title,
+          body: body,
         );
         await EquipmentService.stampUnitServiceDueNotified(
           equipmentId: item.id,
