@@ -24,7 +24,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -195,23 +195,26 @@ def meter(rid: str, hours: float, *, role: str, by: str) -> dict:
     )
 
 
-def record(rid: str, *, role: str, by: str, cost=None, with_cost_key: bool = True) -> dict:
+def record(rid: str, *, role: str, by: str, cost=None, with_cost_key: bool = True,
+           when=None, task_results=None, extra=None) -> dict:
     now = datetime.now(timezone.utc)
+    when = when or now
     data = {
         "id": rid,
         "equipmentId": EQ,
         "unitNumber": UNIT,
-        "servicedDate": now,
+        "servicedDate": when,
         "note": "rules test",
         "nextServiceMode": "plan",
         "recordedByRole": role,
         "recordedById": by,
         "recordedByName": "Rules Test",
         "createdAt": now,
-        "taskResults": [],
+        "taskResults": task_results or [],
         "partsUsed": [],
         "photoUrls": [],
     }
+    data.update(extra or {})
     if with_cost_key:
         data["cost"] = cost
     return write_set("service_records", rid, data)
@@ -258,6 +261,18 @@ def main() -> int:
             False,
         )
         check("crew: read tasks -> allow", get_doc(crew, "equipment_service_tasks", "rulestest-task"), True)
+
+        me0 = dict(role="employee", by=profile_id)
+        done = [{"taskId": "rulestest-task", "taskName": "Oil", "result": "done", "note": "", "photoUrls": []}]
+        old_day = datetime.now(timezone.utc) - timedelta(days=30)
+        check("crew: plan record dated now -> allow",
+              commit(crew, [record("rulestest-rec-now", task_results=done, **me0)]), True)
+        check("crew: plan record backdated 30 days -> deny",
+              commit(crew, [record("rulestest-rec-old", task_results=done, when=old_day, **me0)]), False)
+        check("crew: one-line log with a past date (no task results) -> allow",
+              commit(crew, [record("rulestest-rec-legacy", when=old_day, with_cost_key=False, **me0)]), True)
+        check("crew: record with an extra field -> deny",
+              commit(crew, [record("rulestest-rec-x", extra={"approved": True}, **me0)]), False)
 
         me = dict(role="employee", by=profile_id)
         check(

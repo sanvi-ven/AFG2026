@@ -158,6 +158,15 @@ ServiceTaskDue evaluateServiceTask({
     }
   }
 
+  // an hours-only task last done with no hour reading has nothing to count
+  // from: treat it like a fresh baseline so it doesn't sit "OK" forever
+  if (nextHours == null && nextDate == null) {
+    return ServiceTaskDue(
+        status: ServiceDueStatus.needsBaseline,
+        lastDone: lastDone,
+        reason: 'Last done without hours');
+  }
+
   final paused =
       task.pauseOffSeason && nextDate != null && !season.contains(day);
   final dateCounts = nextDate != null && !paused;

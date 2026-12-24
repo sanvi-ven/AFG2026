@@ -179,35 +179,16 @@ class EquipmentService {
     required String status,
     String? currentBrokenReportId,
   }) async {
-    final doc = await _collection.doc(equipmentId).get();
-    if (!doc.exists) {
-      throw Exception('Equipment $equipmentId no longer exists.');
-    }
-    final item = EquipmentItem.fromMap({...?doc.data(), 'id': doc.id});
-
-    final index = item.units.indexWhere((u) => u.unitNumber == unitNumber);
-    if (index < 0) {
-      throw Exception('Unit #$unitNumber does not exist on this item.');
-    }
-
-    final existing = item.units[index];
-    // inRepair keeps the current report id; broken/active use the parameter.
-    final resolvedReportId = status == EquipmentUnitStatus.inRepair
-        ? existing.currentBrokenReportId
-        : currentBrokenReportId;
-
-    final updatedUnits = List<EquipmentUnit>.from(item.units);
-    updatedUnits[index] = existing.copyWith(
-      status: status,
-      currentBrokenReportId: resolvedReportId,
-    );
-
-    await _collection.doc(equipmentId).set(
-      {
-        'units': updatedUnits.map((u) => u.toMap()).toList(),
-        'updatedAt': DateTime.now(),
-      },
-      SetOptions(merge: true),
+    await _updateUnit(
+      equipmentId: equipmentId,
+      unitNumber: unitNumber,
+      // inRepair keeps the current report id; broken/active use the parameter.
+      update: (existing) => existing.copyWith(
+        status: status,
+        currentBrokenReportId: status == EquipmentUnitStatus.inRepair
+            ? existing.currentBrokenReportId
+            : currentBrokenReportId,
+      ),
     );
   }
 
@@ -317,27 +298,34 @@ class EquipmentService {
     required int unitNumber,
     required EquipmentUnit Function(EquipmentUnit existing) update,
   }) async {
-    final doc = await _collection.doc(equipmentId).get();
-    if (!doc.exists) {
-      throw Exception('Equipment $equipmentId no longer exists.');
-    }
-    final item = EquipmentItem.fromMap({...?doc.data(), 'id': doc.id});
+    // a transaction, so two writers on different units of one item (a finish
+    // restamping dates while a broken report flips status) can't drop each
+    // other's change to the shared units list
+    final ref = _collection.doc(equipmentId);
+    await FirebaseFirestore.instance.runTransaction((tx) async {
+      final doc = await tx.get(ref);
+      if (!doc.exists) {
+        throw Exception('Equipment $equipmentId no longer exists.');
+      }
+      final item = EquipmentItem.fromMap({...?doc.data(), 'id': doc.id});
 
-    final index = item.units.indexWhere((u) => u.unitNumber == unitNumber);
-    if (index < 0) {
-      throw Exception('Unit #$unitNumber does not exist on this item.');
-    }
+      final index = item.units.indexWhere((u) => u.unitNumber == unitNumber);
+      if (index < 0) {
+        throw Exception('Unit #$unitNumber does not exist on this item.');
+      }
 
-    final updatedUnits = List<EquipmentUnit>.from(item.units);
-    updatedUnits[index] = update(item.units[index]);
+      final updatedUnits = List<EquipmentUnit>.from(item.units);
+      updatedUnits[index] = update(item.units[index]);
 
-    await _collection.doc(equipmentId).set(
-      {
-        'units': updatedUnits.map((u) => u.toMap()).toList(),
-        'updatedAt': DateTime.now(),
-      },
-      SetOptions(merge: true),
-    );
+      tx.set(
+        ref,
+        {
+          'units': updatedUnits.map((u) => u.toMap()).toList(),
+          'updatedAt': DateTime.now(),
+        },
+        SetOptions(merge: true),
+      );
+    });
   }
 
   /// stamp a unit's service fields after a service record is logged. Sets

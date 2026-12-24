@@ -405,11 +405,15 @@ class ServiceSession {
     required this.startedById,
     required this.startedByName,
     required this.recordId,
+    this.correction = false,
   });
 
   final String equipmentId;
   final int unitNumber;
   final String mode;
+
+  /// the owner confirmed [hours] is a correction below the meter
+  final bool correction;
 
   /// the meter reading entered at the start (null for a unit with no meter)
   final double? hours;
@@ -450,6 +454,7 @@ class ServiceSession {
         startedById: _readStr(map['startedById']),
         startedByName: _readStr(map['startedByName']),
         recordId: _readStr(map['recordId']),
+        correction: map['correction'] as bool? ?? false,
       );
 
   Map<String, dynamic> toMap() => {
@@ -465,6 +470,7 @@ class ServiceSession {
         'startedById': startedById,
         'startedByName': startedByName,
         'recordId': recordId,
+        'correction': correction,
       };
 }
 

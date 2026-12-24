@@ -14,7 +14,7 @@ business's today (America/New_York); see today().
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
@@ -229,6 +229,11 @@ def evaluate_task(task: ServiceTask, last_done: Optional[ServiceDone], current_h
             next_date = last_done.date + timedelta(days=task.interval_days)
         if task.interval_hours is None and task.interval_days is None:
             return TaskDue(DueStatus.NOT_SCHEDULED, last_done=last_done, reason="No interval set")
+
+    # an hours-only task last done with no hour reading has nothing to count
+    # from: treat it like a fresh baseline so it doesn't sit "OK" forever
+    if next_hours is None and next_date is None:
+        return TaskDue(DueStatus.NEEDS_BASELINE, last_done=last_done, reason="Last done without hours")
 
     paused = task.pause_off_season and next_date is not None and not season.contains(day)
     date_counts = next_date is not None and not paused

@@ -290,13 +290,34 @@ service cloud.firestore {
     // caller's own identity so one employee can't write another's name. Crew
     // can't write a cost (a `cost: null` key is fine, the new records always
     // carry the key); only the owner's records can have one.
+    // a client-set timestamp that is "now", within an hour either way (phones'
+    // clocks drift a little; this only stops backdating)
+    function isAboutNow(t) {
+      return t is timestamp &&
+        t > request.time - duration.value(1, 'h') &&
+        t < request.time + duration.value(1, 'h');
+    }
     match /service_records/{id} {
       allow read: if isStaff();
+      // crew: as themselves, no cost, only the record's own fields, created
+      // now; a service-plan record (task results) must also be dated now, so
+      // nobody can backdate "done" history. The old one-line log keeps its
+      // picked date (it has no task results, so it doesn't drive the plan).
       allow create: if isOwner() ||
         (isSignedIn() && role() == 'employee' &&
          request.resource.data.recordedByRole == 'employee' &&
          request.resource.data.recordedById == profileId() &&
-         request.resource.data.get('cost', null) == null);
+         request.resource.data.get('cost', null) == null &&
+         request.resource.data.keys().hasOnly(['id', 'equipmentId',
+           'unitNumber', 'servicedDate', 'note', 'nextServiceMode',
+           'nextServiceExplicitDate', 'nextServiceIntervalDays',
+           'nextServiceDueDate', 'recordedByRole', 'recordedById',
+           'recordedByName', 'createdAt', 'meterHours', 'taskResults',
+           'partsUsed', 'cost', 'photoUrls', 'sessionId',
+           'brokenReportIds']) &&
+         isAboutNow(request.resource.data.createdAt) &&
+         (request.resource.data.get('taskResults', []).size() == 0 ||
+          isAboutNow(request.resource.data.servicedDate)));
       allow update, delete: if isOwner();
     }
 
@@ -326,6 +347,9 @@ service cloud.firestore {
       return isSignedIn() && role() == 'employee' &&
         d.updatedByRole == 'employee' &&
         d.updatedById == profileId() &&
+        d.keys().hasOnly(['equipmentId', 'unitNumber', 'hours', 'updatedAt',
+          'updatedByRole', 'updatedById', 'updatedByName', 'readingId']) &&
+        isAboutNow(d.updatedAt) &&
         d.hours is number && d.hours >= 0 &&
         d.equipmentId is string && d.unitNumber is int &&
         docId == meterDocId(d.equipmentId, d.unitNumber) &&
@@ -357,6 +381,10 @@ service cloud.firestore {
          request.resource.data.recordedByRole == 'employee' &&
          request.resource.data.recordedById == profileId() &&
          request.resource.data.get('correction', false) == false &&
+         request.resource.data.keys().hasOnly(['id', 'equipmentId',
+           'unitNumber', 'hours', 'previousHours', 'correction', 'at',
+           'recordedByRole', 'recordedById', 'recordedByName']) &&
+         isAboutNow(request.resource.data.at) &&
          request.resource.data.hours is number &&
          request.resource.data.hours >= 0 &&
          request.resource.data.equipmentId is string &&

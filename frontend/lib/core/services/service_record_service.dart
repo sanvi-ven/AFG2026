@@ -113,28 +113,43 @@ class ServiceRecordService {
       sessionId: ServiceSession.docId(equipmentId, unitNumber),
       brokenReportIds: brokenIds,
     );
-    await _collection.doc(record.id).set(record.toMap());
+    // a retried finish (the app died after this write last time) finds the
+    // record already there: crew can't overwrite a record, so skip the write
+    // and carry on with the steps that didn't run
+    final recordRef = _collection.doc(record.id);
+    if (!(await recordRef.get()).exists) {
+      await recordRef.set(record.toMap());
+    }
 
     // the hours entered at the start go on the meter, unless someone has
-    // entered a newer, higher reading since
+    // entered a newer, higher reading since. An owner's confirmed correction
+    // (a lower reading) goes on as a correction.
     final hours = session.hours;
     if (hours != null) {
       final meter = await EquipmentMeterService.fetch(equipmentId, unitNumber);
-      if (meter == null || hours > meter.hours) {
+      final correcting = session.correction &&
+          role == 'owner' &&
+          meter != null &&
+          hours < meter.hours;
+      if (meter == null || hours > meter.hours || correcting) {
         await EquipmentMeterService.updateUnitHours(
           equipmentId: equipmentId,
           unitNumber: unitNumber,
           hours: hours,
+          correction: correcting,
           role: role,
           actorId: actorId,
           actorName: actorName,
+          syncDates: false,
         );
       }
     }
 
-    await ServiceSessionService.discard(equipmentId, unitNumber);
+    // restamp before deleting the session, so a crash in between leaves the
+    // session to retry rather than stale dates
     await EquipmentService.syncUnitServiceDates(
         equipmentId: equipmentId, unitNumber: unitNumber);
+    await ServiceSessionService.discard(equipmentId, unitNumber);
     return record;
   }
 

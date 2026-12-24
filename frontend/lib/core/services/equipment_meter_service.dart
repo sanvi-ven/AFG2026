@@ -70,6 +70,7 @@ class EquipmentMeterService {
     required String role,
     required String actorId,
     required String actorName,
+    bool syncDates = true,
   }) async {
     final previous = await fetch(equipmentId, unitNumber);
     final error = validateMeterReading(
@@ -111,11 +112,14 @@ class EquipmentMeterService {
     await batch.commit();
 
     // a new hour count can change what's due; keep the unit's legacy
-    // next-service date in step (best effort, never fails the reading)
-    try {
-      await EquipmentService.syncUnitServiceDates(
-          equipmentId: equipmentId, unitNumber: unitNumber);
-    } catch (_) {}
+    // next-service date in step (best effort, never fails the reading).
+    // finishSession passes syncDates: false and syncs once itself.
+    if (syncDates) {
+      try {
+        await EquipmentService.syncUnitServiceDates(
+            equipmentId: equipmentId, unitNumber: unitNumber);
+      } catch (_) {}
+    }
     return reading;
   }
 

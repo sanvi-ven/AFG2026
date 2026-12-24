@@ -91,6 +91,7 @@ class ServiceSessionService {
       startedById: actorId,
       startedByName: actorName,
       recordId: ServiceRecordService.newServiceRecordId(),
+      correction: correction,
     );
     final ref = _ref(equipmentId, unitNumber);
     await FirebaseFirestore.instance.runTransaction((tx) async {
@@ -98,7 +99,7 @@ class ServiceSessionService {
       if (existing.exists) {
         throw Exception('A service is already in progress on this unit.');
       }
-      tx.set(ref, {...session.toMap(), 'correction': correction});
+      tx.set(ref, session.toMap());
     });
     return session;
   }

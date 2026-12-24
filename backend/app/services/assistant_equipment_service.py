@@ -15,7 +15,6 @@ anything. Writes are made as the owner (id "owner") named "Claude (assistant)".
 """
 
 import math
-import re
 import uuid
 from datetime import date, datetime, time
 from typing import Any, Optional
