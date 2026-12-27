@@ -195,17 +195,20 @@
         esc(fmtDate(a.chargeOn, true)) + ". You don't need to do anything, but you can pay now if you'd rather.</div>";
     }
     h += '<section class="card"><h2>' + (d.state === "open" ? "What it's for" : "Invoice " + esc(d.number)) + "</h2>";
+    // a card receipt shows the regular prices that were charged, not the cash ones
+    var byCard = d.state === "paid" && d.cashDiscountLabel && d.total > 0 && d.paid.amount === d.cardAmount;
     d.lines.forEach(function (l) {
+      var price = byCard ? Math.sign(l.price) * Math.round(Math.abs(l.price) * d.cardAmount / d.total * 100) / 100 : l.price;
       h += '<div class="row"><div><div>' + esc(l.name) + "</div>" +
         (l.description ? '<div class="muted small">' + esc(l.description) + "</div>" : "") +
-        '</div><div class="price">' + money(l.price) + "</div></div>";
+        '</div><div class="price">' + money(price) + "</div></div>";
     });
-    if (d.cashDiscountLabel) {
+    if (d.cashDiscountLabel && !byCard) {
       h += '<div class="row"><span>Regular total</span><span class="price">' + money(d.cardAmount) + "</span></div>" +
         '<div class="row discount"><span>' + esc(d.cashDiscountLabel) + '</span><span class="price">' +
         money(-(Math.round((d.cardAmount - d.total) * 100) / 100)) + "</span></div>";
     }
-    h += '<div class="row total"><span>Total</span><span class="price">' + money(d.total) + "</span></div></section>";
+    h += '<div class="row total"><span>Total</span><span class="price">' + money(byCard ? d.cardAmount : d.total) + "</span></div></section>";
     if (d.state === "open") {
       var differs = d.cardAmount !== d.bankAmount;
       h += '<section class="card"><h2>Pay online</h2>';

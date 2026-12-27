@@ -48,6 +48,15 @@ class _InvoicesPageState extends State<InvoicesPage> {
   ListSortMode _sortMode = ListSortMode.newestFirst;
   final _searchController = TextEditingController();
   String _query = '';
+  bool _canPayOnline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    InvoicePaymentService.isEnabled().then((enabled) {
+      if (mounted && enabled) setState(() => _canPayOnline = true);
+    });
+  }
 
   @override
   void dispose() {
@@ -423,6 +432,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
                                   _highlight.isHighlighted(invoice.id),
                               onDownloadPdf: () => _downloadInvoicePdf(invoice),
                               onMarkPaid: () => _markAsPaid(invoice),
+                              canPayOnline: _canPayOnline,
                               isPayLinkBusy: _payLinkInvoiceId == invoice.id,
                               onCopyPayLink: () => _copyPayLink(invoice),
                               onSend: () => _sendInvoice(invoice),
@@ -513,6 +523,7 @@ class _InvoiceCard extends StatelessWidget {
     required this.isDeleting,
     required this.onDownloadPdf,
     required this.onMarkPaid,
+    required this.canPayOnline,
     required this.isPayLinkBusy,
     required this.onCopyPayLink,
     required this.onSend,
@@ -533,6 +544,7 @@ class _InvoiceCard extends StatelessWidget {
   final bool isHighlighted;
   final VoidCallback onDownloadPdf;
   final VoidCallback onMarkPaid;
+  final bool canPayOnline;
   final bool isPayLinkBusy;
   final VoidCallback onCopyPayLink;
   final VoidCallback onSend;
@@ -572,7 +584,8 @@ class _InvoiceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canPay = InvoiceStatus.isSent(invoice.status) &&
+    final canPay = canPayOnline &&
+        InvoiceStatus.isSent(invoice.status) &&
         !invoice.isArchived &&
         !invoice.isPaymentProcessing &&
         invoice.total > 0;

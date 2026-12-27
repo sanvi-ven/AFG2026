@@ -26,6 +26,22 @@ class InvoicePaymentService {
     return ApiClient(baseUrl: AppConfig.apiBaseUrl, authToken: token);
   }
 
+  static bool? _enabled;
+
+  /// whether online payment is set up; the pay buttons stay hidden until it
+  /// is. Remembered once known, and asked again after a failed request.
+  static Future<bool> isEnabled() async {
+    final known = _enabled;
+    if (known != null) return known;
+    try {
+      final client = await _client();
+      final result = await client.getJson('/api/v1/payments/status');
+      return _enabled = result['configured'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// the invoice's no-login pay link, or null when it can't be paid online
   /// (paid already, archived, or Stripe isn't set up)
   static Future<String?> payLink(String invoiceId) async {

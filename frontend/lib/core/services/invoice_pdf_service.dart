@@ -22,7 +22,7 @@ class InvoicePdfService {
   InvoicePdfService._();
 
   /// standard payment window, shown as "Payment due by" on the PDF
-  static const invoiceDueDays = 14;
+  static const invoiceDueDays = 7;
 
   /// generate invoice pdf and trigger download, named per the owner's
   /// configured invoice file-name template

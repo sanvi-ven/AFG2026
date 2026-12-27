@@ -1,5 +1,6 @@
 """Paying invoices online (services/payment_service.py).
 
+  GET  /payments/status                  is online payment set up? (any signed-in user)
   POST /invoice-links/{invoiceId}        the invoice's pay link (owner, or the client it's for)
   POST /invoice-links/{invoiceId}/send   text/email it to the client (owner)
   POST /autopay/{clientId}/off           stop autopay (owner, or that client)
@@ -53,6 +54,13 @@ class CheckoutBody(BaseModel):
 
 class ReturnBody(BaseModel):
     session_id: str = Field(pattern=r"^cs_[A-Za-z0-9_]{10,200}$")
+
+
+@router.get("/payments/status")
+@limiter.limit("60/minute")
+def payment_status(request: Request, authorization: Optional[str] = Header(default=None)):
+    verify_bearer(authorization)
+    return {"configured": payments.configured()}
 
 
 @router.post("/invoice-links/{invoice_id}")

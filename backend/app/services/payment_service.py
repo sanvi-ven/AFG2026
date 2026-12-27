@@ -427,6 +427,10 @@ def start_checkout(token: str, method: str, autopay: bool = False, *, ip: str = 
         "integration_identifier": "anchor_invoice_" + "".join(
             secrets.choice(string.ascii_lowercase) for _ in range(8)),
     }
+    if method == "bank":
+        # bank login only: a typed-in account waits up to 10 days on the client
+        # confirming two test deposits, with the invoice stuck as processing
+        params["payment_method_options"] = {"us_bank_account": {"verification_method": "instant"}}
     if autopay:
         intent["setup_future_usage"] = "off_session"
         params["customer"] = _customer(client_id, contact)
