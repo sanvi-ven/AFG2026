@@ -62,11 +62,12 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
     super.dispose();
   }
 
-  bool get _clientCanReceiveSms {
+  bool get _clientReachable {
     final client = _client;
-    return client != null &&
-        client.smsOptIn &&
-        client.phoneNumber.trim().isNotEmpty;
+    if (client == null) return false;
+    final email = client.email.trim();
+    return (client.smsOptIn && client.phoneNumber.trim().isNotEmpty) ||
+        (email.isNotEmpty && !email.endsWith('@no-login.internal'));
   }
 
   void _onClientQuery(String value) {
@@ -133,7 +134,7 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
         notes: _notesController.text,
         terms: _termsController.text,
         discount: _discount.discount,
-        notifyClient: _notifyClient && _clientCanReceiveSms,
+        notifyClient: _notifyClient && _clientReachable,
       );
       if (mounted) Navigator.of(context).pop(invoiceId);
     } catch (error) {
@@ -246,15 +247,15 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    value: _notifyClient && _clientCanReceiveSms,
-                    onChanged: _clientCanReceiveSms
+                    value: _notifyClient && _clientReachable,
+                    onChanged: _clientReachable
                         ? (value) => setState(() => _notifyClient = value ?? false)
                         : null,
-                    title: const Text('Text the client that the invoice is ready'),
-                    subtitle: _client == null || _clientCanReceiveSms
+                    title: const Text('Send the invoice to the client'),
+                    subtitle: _client == null || _clientReachable
                         ? null
                         : const Text(
-                            'Not available: no phone on file or they haven\'t agreed to texts.'),
+                            'Not available: no email on file, and no phone that\'s agreed to texts.'),
                   ),
                   if (_error != null)
                     Padding(

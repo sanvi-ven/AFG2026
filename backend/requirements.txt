@@ -14,3 +14,4 @@ mcp==1.30.0
 tzdata==2025.2
 anthropic==2.20.0
 fpdf2==2.9.0
+stripe==17.2.0

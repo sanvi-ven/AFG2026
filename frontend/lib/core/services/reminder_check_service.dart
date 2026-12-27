@@ -20,6 +20,7 @@ import 'employee_profile_service.dart';
 import 'equipment_meter_service.dart';
 import 'equipment_service.dart';
 import 'equipment_service_task_service.dart';
+import 'invoice_payment_service.dart';
 import 'invoice_service.dart';
 import 'local_notification_service.dart';
 import 'notification_service.dart';
@@ -223,6 +224,8 @@ class ReminderCheckService {
           ? now.difference(invoice.createdAt) >= invoiceOverdueAfter
           : now.difference(lastSent) >= invoiceOverdueAfter;
       if (!dueForReminder) continue;
+      // a bank payment is clearing, or autopay is about to charge it
+      if (invoice.isSettling) continue;
 
       final clients = await _clients();
       final clientName = ClientProfileService.displayNameFor(clients, invoice.clientId);
@@ -244,7 +247,13 @@ class ReminderCheckService {
         body: '$clientName has not paid ${invoice.invoiceNumber} (\$${invoice.total.toStringAsFixed(2)}).',
         relatedId: invoice.id,
       );
-      if (client != null && client.email.trim().isNotEmpty) {
+      // the reminder with a pay link, once online payment is set up;
+      // otherwise the plain email and text
+      var sentWithLink = false;
+      try {
+        sentWithLink = (await InvoicePaymentService.send(invoice.id, reminder: true)).configured;
+      } catch (_) {}
+      if (!sentWithLink && client != null && client.email.trim().isNotEmpty) {
         unawaited(CommsService.sendEmail(
           to: client.email.trim(),
           template: 'invoice-reminder',
@@ -255,7 +264,7 @@ class ReminderCheckService {
           },
         ));
       }
-      if (client != null && client.phoneNumber.trim().isNotEmpty && client.smsOptIn) {
+      if (!sentWithLink && client != null && client.phoneNumber.trim().isNotEmpty && client.smsOptIn) {
         final phoneLine = businessPhone.isEmpty ? '' : ' Questions? Call $businessPhone.';
         unawaited(CommsService.sendSms(
           to: client.phoneNumber.trim(),

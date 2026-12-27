@@ -8,6 +8,7 @@ import '../../models/cash_discount.dart';
 import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
+import 'invoice_payment_service.dart';
 import 'owner_settings_service.dart';
 import 'shared_snapshots.dart';
 
@@ -146,15 +147,27 @@ class InvoiceService {
     return doc.id;
   }
 
-  /// best-effort "new invoice is ready" text to the client (only if they
-  /// opted in); never throws or blocks
+  /// best-effort: send the client their new invoice with its pay link, by
+  /// text or email. Without online payment set up, it's the plain "ready"
+  /// text (only if they opted in). Never throws or blocks.
   static void notifyInvoiceReady(Invoice invoice) {
-    unawaited(_notifyClient(
+    unawaited(_sendOrNotify(invoice));
+  }
+
+  static Future<void> _sendOrNotify(Invoice invoice) async {
+    try {
+      final result = await InvoicePaymentService.send(invoice.id);
+      if (result.configured) return;
+    } catch (_) {
+      // couldn't reach the backend: the text below goes through it too, so
+      // at worst nothing is sent, as before
+    }
+    await _notifyClient(
       invoice.clientId,
       (businessName) => '$businessName: A new invoice (${invoice.invoiceNumber}) for '
           '\$${invoice.total.toStringAsFixed(2)} is ready. Log in to your account to view it. '
           'Reply STOP to opt out.',
-    ));
+    );
   }
 
   /// fetch a single invoice by id

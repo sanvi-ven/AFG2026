@@ -91,7 +91,23 @@ service cloud.firestore {
 
     match /invoices/{document=**} {
       allow read: if isStaff() || isOwnClient(resource.data.clientId);
-      allow write: if isStaff();
+      // owner only: autopay charges an invoice's total to a client's saved
+      // card or bank account, so nobody else may create or change one
+      allow write: if isOwner();
+    }
+
+    // Paying invoices online (backend payment_service.py, the only writer).
+    // The app gets a pay link from the backend, not from here.
+    match /invoice_links/{id} {
+      allow read, write: if false;
+    }
+    match /invoice_payments/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+    match /client_autopay/{id} {
+      allow read: if isOwner();
+      allow write: if false;
     }
 
     // Estimates: client can additionally approve or request changes on

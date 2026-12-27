@@ -40,6 +40,7 @@ from typing import Any, Optional
 
 from app.repositories.firestore_repository import FirestoreRepository
 from app.services import estimate_templates as templates
+from app.services import payment_service as payments
 from app.services import quote_link_service as quotes
 from app.services.anchor_data_service import BUSINESS_TZ, OWNER_RECIPIENT_ID, _as_datetime, _clip, _now, _str
 
@@ -108,7 +109,7 @@ def _business() -> str:
 
 
 def _send(estimate: dict, text: str, subject: str, *, prefer: Optional[str] = None,
-          kind: str = "message") -> str:
+          kind: str = "message", button: str = "", url: str = "") -> str:
     """the client's channel (text stays text, email stays email); a text with
     no Quo falls back to email. Returns 'text' | 'email' | 'held'."""
     contact = quotes._contact(estimate)
@@ -121,7 +122,7 @@ def _send(estimate: dict, text: str, subject: str, *, prefer: Optional[str] = No
         if channel == "text":
             quotes._send_text(contact, estimate, text, kind=kind)
         else:
-            quotes._send_email(contact, estimate, subject, text, quotes._email_html(text, "", ""), kind=kind)
+            quotes._send_email(contact, estimate, subject, text, quotes._email_html(payments.email_body(text, url), button, url), kind=kind)
         return channel
     return "held"
 
@@ -266,6 +267,10 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
     business = _business()
     lines = "\n".join(f"- {_str(i.get('name'))}: ${float(i.get('price') or 0):,.2f}"
                       for i in invoice.get("services") or [])
+    pay, saved, charge_on, url = "", None, None, ""
+    if total > 0 and payments.configured():
+        pay, saved, charge_on = payments.how_to_pay(invoice)
+        url = payments.pay_link(invoice["id"])
     if free_final and total <= 0:
         text = (f"Hi {first}, your final mow of the season is on us. Thanks for staying with {business} "
                 f"all season!")
@@ -275,11 +280,14 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
                    f"(regular price ${templates.regular_price(total, pct):,.2f})"
                    if templates.cash_discount_on(pct) else "")
         text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}{regular}.\n\n"
-                f"{lines}\n\n"
-                f"Payment is due within 7 days. Thank you!"
+                f"{lines}\n\n" + (f"{pay}\n\n" if pay else "")
+                + ("Thank you!" if saved else "Payment is due within 7 days. Thank you!")
                 + (" Your last mow of the season is on us." if free_final else ""))
     try:
-        via = _send(estimate, text, f"Invoice {number} from {business}", kind="invoice")
+        via = _send(estimate, text, f"Invoice {number} from {business}", kind="invoice",
+                    button="View and pay invoice" if url else "", url=url)
+        if saved and charge_on and via in {"text", "email"}:
+            payments.schedule_autopay(invoice, saved, charge_on)
     except Exception:
         logger.exception("couldn't send mowing invoice %s", number)
         via = "failed"
@@ -514,6 +522,8 @@ def _unpaid_mowing_invoices() -> dict[str, list[str]]:
     for inv in _where("invoices", origin="mowing", status="sent"):
         if inv.get("archived") or float(inv.get("total") or 0) <= 0:
             continue
+        if payments.is_settling(inv):
+            continue  # a bank payment is clearing, or autopay is about to charge it
         unpaid.setdefault(_str(inv.get("clientId")), []).append(_str(inv.get("invoiceNumber")))
     return unpaid
 
@@ -569,6 +579,7 @@ def run_due(now: Optional[datetime] = None) -> dict:
     jobs = [("billing", bill_due), ("holds", payment_holds)]
     if now.astimezone(BUSINESS_TZ).minute < 5:  # hourly is plenty, and saves reads
         jobs.append(("interest", interest_reminders))
+        jobs.append(("autopay", payments.charge_due))
     for label, job in jobs:
         try:
             result[label] = job(now)

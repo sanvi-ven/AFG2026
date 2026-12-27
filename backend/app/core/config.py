@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     # mailbox too (mail sent through Resend never shows in its Sent folder).
     lead_bcc_email: str = ""
 
+    # Online invoice payments (services/payment_service.py). The key and the
+    # webhook signing secret are secrets (stripe-secret-key,
+    # stripe-webhook-secret); the two pmc_ ids are not. All four come from
+    # scripts/setup_stripe.py. Payments are off until every one is set.
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_pmc_card: str = ""
+    stripe_pmc_bank: str = ""
+
     # Online quotes (services/quote_link_service.py): how long a quote link
     # works before it expires, if it isn't approved or revised first
     quote_link_ttl_days: int = 30

@@ -22,6 +22,7 @@
   ],
   "rewrites": [
     { "source": "/q/:token", "destination": "/quote.html" },
+    { "source": "/pay/:token", "destination": "/pay.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

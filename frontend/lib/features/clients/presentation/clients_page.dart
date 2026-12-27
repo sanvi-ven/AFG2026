@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
+import '../../../core/services/invoice_payment_service.dart';
 import '../../../core/services/mowing_service.dart';
 import '../../../models/internal_note.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
@@ -475,7 +476,74 @@ class _MowingBillingSettings extends StatelessWidget {
               subtitle: const Text(
                   'Off = invoices are still made, but you send them yourself (you get a notification).'),
             ),
+            _AutopayRow(clientId: clientId),
           ],
+        );
+      },
+    );
+  }
+}
+
+/// shown while the client's autopay is on (they turn it on themselves when
+/// they pay a mowing invoice online)
+class _AutopayRow extends StatefulWidget {
+  const _AutopayRow({required this.clientId});
+
+  final String clientId;
+
+  @override
+  State<_AutopayRow> createState() => _AutopayRowState();
+}
+
+class _AutopayRowState extends State<_AutopayRow> {
+  bool _busy = false;
+
+  Future<void> _turnOff() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Turn off autopay?'),
+        content: const Text(
+            'Upcoming charges are cancelled and their saved payment method is removed. '
+            'Only the client can turn it back on, when they pay a mowing invoice.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Turn off')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await InvoicePaymentService.turnOffAutopay(widget.clientId);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to turn off autopay: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<String?>(
+      stream: InvoicePaymentService.watchAutopay(widget.clientId),
+      builder: (context, snapshot) {
+        final label = snapshot.data;
+        if (label == null) return const SizedBox.shrink();
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Autopay is on'),
+          subtitle: Text('Mowing invoices are charged to their $label.'),
+          trailing: TextButton(
+              onPressed: _busy ? null : _turnOff,
+              child: const Text('Turn off')),
         );
       },
     );

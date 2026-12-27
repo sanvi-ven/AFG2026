@@ -20,6 +20,10 @@ class Invoice {
     this.cashDiscountPercent,
     this.paymentMethod,
     this.amountPaid,
+    this.onlinePayment,
+    this.autopayStatus,
+    this.autopayChargeOn,
+    this.autopayLabel,
   });
 
   final String id;
@@ -59,6 +63,31 @@ class Invoice {
 
   /// what was collected: the regular price by card, the cash price otherwise
   final double? amountPaid;
+
+  /// the latest online payment, written only by the backend
+  /// (payment_service.py); null = never paid online
+  final OnlinePayment? onlinePayment;
+
+  /// scheduled | charging | done | failed | cancelled; null = not on autopay
+  final String? autopayStatus;
+  final DateTime? autopayChargeOn;
+
+  /// "Visa ending 4242"
+  final String? autopayLabel;
+
+  /// a bank payment is clearing or an autopay charge is under way
+  bool get isPaymentProcessing =>
+      status != InvoiceStatus.paid &&
+      (onlinePayment?.status == 'processing' || autopayStatus == 'charging');
+
+  bool get isAutopayScheduled =>
+      status != InvoiceStatus.paid &&
+      !isPaymentProcessing &&
+      autopayStatus == 'scheduled';
+
+  /// money is already on its way, so don't send reminders
+  bool get isSettling => isPaymentProcessing || isAutopayScheduled;
+
   /// when an overdue-invoice reminder notification was last created; null
   /// means none has been sent yet
   final DateTime? lastReminderSentAt;
@@ -109,9 +138,17 @@ class Invoice {
       cashDiscountPercent: (map['cashDiscountPercent'] as num?)?.toDouble(),
       paymentMethod: (map['paymentMethod'] as String?)?.trim(),
       amountPaid: (map['amountPaid'] as num?)?.toDouble(),
+      onlinePayment: map['onlinePayment'] is Map
+          ? OnlinePayment.fromMap(
+              Map<String, dynamic>.from(map['onlinePayment'] as Map))
+          : null,
+      autopayStatus: (map['autopayStatus'] as String?)?.trim(),
+      autopayChargeOn: readOptionalDate(map['autopayChargeOn']),
+      autopayLabel: (map['autopayLabel'] as String?)?.trim(),
     );
   }
 
+  /// for creating an invoice; the online payment fields are the backend's
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -133,6 +170,36 @@ class Invoice {
       'amountPaid': amountPaid,
     };
   }
+}
+
+/// one Stripe payment's state, as shown on the invoice
+class OnlinePayment {
+  const OnlinePayment({
+    required this.status,
+    required this.method,
+    this.reason = '',
+    this.refunded = 0,
+    this.disputed = false,
+  });
+
+  /// processing | paid | failed
+  final String status;
+
+  /// 'card' or 'bank'
+  final String method;
+
+  /// why it failed
+  final String reason;
+  final double refunded;
+  final bool disputed;
+
+  factory OnlinePayment.fromMap(Map<String, dynamic> map) => OnlinePayment(
+        status: (map['status'] as String? ?? '').trim(),
+        method: (map['method'] as String? ?? '').trim(),
+        reason: (map['reason'] as String? ?? '').trim(),
+        refunded: (map['refunded'] as num? ?? 0).toDouble(),
+        disputed: map['disputed'] == true,
+      );
 }
 
 class InvoiceServiceItem {

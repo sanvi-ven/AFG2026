@@ -2,17 +2,22 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/widgets/cash_discount_rows.dart';
 import 'payment_method_dialog.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../core/services/estimate_service.dart';
+import '../../../core/services/invoice_payment_service.dart';
 import '../../../core/services/invoice_pdf_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/state/client_session.dart';
 import '../../../models/client_profile.dart';
 import '../../estimates/estimates_page.dart' show showDirectInvoiceDialog;
+import '../../../models/cash_discount.dart';
 import '../../../models/invoice.dart';
 import '../../../shared/utils/list_highlight_controller.dart';
 import '../../../shared/utils/stream_cache.dart';
@@ -37,6 +42,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
   final _streams = StreamCache();
   String? _downloadingInvoiceId;
   String? _markingPaidInvoiceId;
+  String? _payLinkInvoiceId;
   String? _archivingInvoiceId;
   String? _deletingInvoiceId;
   ListSortMode _sortMode = ListSortMode.newestFirst;
@@ -100,6 +106,52 @@ class _InvoicesPageState extends State<InvoicesPage> {
       if (mounted) setState(() => _markingPaidInvoiceId = null);
     }
   }
+
+  /// run something that needs the pay link, with a spinner on that invoice
+  Future<void> _withPayLink(
+      Invoice invoice, Future<String?> Function() action) async {
+    setState(() => _payLinkInvoiceId = invoice.id);
+    String? message;
+    try {
+      message = await action();
+    } catch (error) {
+      message = error.toString().replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    setState(() => _payLinkInvoiceId = null);
+    if (message != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  static const _noOnlinePayment =
+      "This invoice can't be paid online right now.";
+
+  Future<void> _copyPayLink(Invoice invoice) => _withPayLink(invoice, () async {
+        final url = await InvoicePaymentService.payLink(invoice.id);
+        if (url == null) return _noOnlinePayment;
+        await Clipboard.setData(ClipboardData(text: url));
+        return 'Pay link copied.';
+      });
+
+  Future<void> _sendInvoice(Invoice invoice) => _withPayLink(invoice, () async {
+        final result =
+            await InvoicePaymentService.send(invoice.id, automatic: false);
+        if (!result.configured) return 'Online payment isn\'t set up yet.';
+        return result.sent
+            ? 'Invoice sent by ${result.channel}.'
+            : 'Not sent. ${result.reason}';
+      });
+
+  Future<void> _payNow(Invoice invoice) => _withPayLink(invoice, () async {
+        final url = await InvoicePaymentService.payLink(invoice.id);
+        if (url == null) return _noOnlinePayment;
+        // same tab: a new one opened after waiting on the server gets
+        // blocked as a popup on phones
+        await launchUrl(Uri.parse(url), webOnlyWindowName: '_self');
+        return null;
+      });
 
   Future<void> _archiveInvoice(Invoice invoice) async {
     final confirmed = await showDialog<bool>(
@@ -371,6 +423,10 @@ class _InvoicesPageState extends State<InvoicesPage> {
                                   _highlight.isHighlighted(invoice.id),
                               onDownloadPdf: () => _downloadInvoicePdf(invoice),
                               onMarkPaid: () => _markAsPaid(invoice),
+                              isPayLinkBusy: _payLinkInvoiceId == invoice.id,
+                              onCopyPayLink: () => _copyPayLink(invoice),
+                              onSend: () => _sendInvoice(invoice),
+                              onPayNow: () => _payNow(invoice),
                               onArchive: widget.role == 'owner'
                                   ? () => _archiveInvoice(invoice)
                                   : null,
@@ -457,6 +513,10 @@ class _InvoiceCard extends StatelessWidget {
     required this.isDeleting,
     required this.onDownloadPdf,
     required this.onMarkPaid,
+    required this.isPayLinkBusy,
+    required this.onCopyPayLink,
+    required this.onSend,
+    required this.onPayNow,
     this.isHighlighted = false,
     this.onViewEstimate,
     this.onArchive,
@@ -473,12 +533,50 @@ class _InvoiceCard extends StatelessWidget {
   final bool isHighlighted;
   final VoidCallback onDownloadPdf;
   final VoidCallback onMarkPaid;
+  final bool isPayLinkBusy;
+  final VoidCallback onCopyPayLink;
+  final VoidCallback onSend;
+  final VoidCallback onPayNow;
   final VoidCallback? onViewEstimate;
   final VoidCallback? onArchive;
   final VoidCallback? onDeletePermanently;
 
+  /// where the online payment stands, or null when there's nothing to say
+  String? _paymentNote() {
+    final online = invoice.onlinePayment;
+    if (invoice.isPaymentProcessing) {
+      return 'Payment processing. Bank payments can take up to 4 business days.';
+    }
+    if (invoice.isAutopayScheduled) {
+      final on = invoice.autopayChargeOn;
+      return 'Autopay: ${invoice.autopayLabel ?? 'saved payment method'}'
+          '${on == null ? '' : ' on ${DateFormat('MMM d').format(on)}'}';
+    }
+    if (invoice.status == InvoiceStatus.paid) {
+      final method = CashDiscount.methodLabels[invoice.paymentMethod];
+      final paid = invoice.amountPaid;
+      return [
+        if (method != null && paid != null)
+          '\$${paid.toStringAsFixed(2)} by ${method.toLowerCase()}'
+              '${online?.status == 'paid' ? ', online' : ''}',
+        if ((online?.refunded ?? 0) > 0)
+          '\$${online!.refunded.toStringAsFixed(2)} refunded',
+        if (online?.disputed ?? false) 'disputed',
+      ].join(' · ').emptyToNull;
+    }
+    if (online?.status == 'failed' && InvoiceStatus.isSent(invoice.status)) {
+      return 'Online payment failed: ${online!.reason}';
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final canPay = InvoiceStatus.isSent(invoice.status) &&
+        !invoice.isArchived &&
+        !invoice.isPaymentProcessing &&
+        invoice.total > 0;
+    final paymentNote = _paymentNote();
     final normalizedStatus = invoice.status.trim().toLowerCase();
     final isPaid = normalizedStatus == InvoiceStatus.paid;
     final statusKey = InvoiceStatus.displayLabel(invoice.status);
@@ -636,11 +734,37 @@ class _InvoiceCard extends StatelessWidget {
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                 ],
               ),
+              if (paymentNote != null) ...[
+                const SizedBox(height: 6),
+                Text(paymentNote,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: invoice.onlinePayment?.status == 'failed'
+                            ? Theme.of(context).colorScheme.error
+                            : null)),
+              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 10,
                 runSpacing: 8,
                 children: [
+                  if (canPay && role == 'client')
+                    FilledButton.icon(
+                      onPressed: isPayLinkBusy ? null : onPayNow,
+                      icon: const Icon(Icons.lock_outline),
+                      label: const Text('Pay now'),
+                    ),
+                  if (canPay && role == 'owner') ...[
+                    OutlinedButton.icon(
+                      onPressed: isPayLinkBusy ? null : onSend,
+                      icon: const Icon(Icons.send_outlined),
+                      label: const Text('Send to client'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: isPayLinkBusy ? null : onCopyPayLink,
+                      icon: const Icon(Icons.link),
+                      label: const Text('Copy pay link'),
+                    ),
+                  ],
                   OutlinedButton.icon(
                     onPressed: isDownloadingPdf ? null : onDownloadPdf,
                     icon: isDownloadingPdf
@@ -678,4 +802,8 @@ class _InvoiceCard extends StatelessWidget {
       ),
     );
   }
+}
+
+extension on String {
+  String? get emptyToNull => isEmpty ? null : this;
 }

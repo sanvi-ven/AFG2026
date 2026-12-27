@@ -124,6 +124,12 @@ class NotificationType {
   /// Appointments on it)
   static const mowingPaymentHold = 'mowingPaymentHold';
 
+  /// online payments (backend payment_service.py); relatedId is the invoice
+  /// id. Problem: failed, disputed, paid twice, or an invoice that couldn't
+  /// be sent.
+  static const paymentReceived = 'paymentReceived';
+  static const paymentProblem = 'paymentProblem';
+
   /// an employee or client sent "what held you back" feedback; relatedId is
   /// the app_feedback doc id. Self-filed, like deletionRequest (see rules).
   static const appFeedback = 'appFeedback';

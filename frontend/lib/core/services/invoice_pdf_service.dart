@@ -12,6 +12,7 @@ import '../../models/client_profile.dart';
 import '../../models/invoice.dart';
 import '../../models/owner_settings.dart';
 import 'client_profile_service.dart';
+import 'invoice_payment_service.dart';
 import 'owner_settings_service.dart';
 import 'pdf_download_service.dart';
 import 'pdf_layout_helpers.dart';
@@ -88,6 +89,14 @@ class InvoicePdfService {
         .format(invoice.createdAt.add(const Duration(days: invoiceDueDays)));
 
     final isPaid = invoice.status == InvoiceStatus.paid;
+    // the "Pay online" button. An unreachable backend leaves it off rather
+    // than blocking the PDF.
+    String? payUrl;
+    if (InvoiceStatus.isSent(invoice.status) && !invoice.isPaymentProcessing) {
+      try {
+        payUrl = await InvoicePaymentService.payLink(invoice.id);
+      } catch (_) {}
+    }
     const watermarkColor = PdfColor(0.1, 0.5, 0.2, 0.25);
 
     final pdf = pw.Document();
@@ -168,6 +177,10 @@ class InvoicePdfService {
                     ),
             ),
           ),
+          if (payUrl != null) ...[
+            pw.SizedBox(height: 14),
+            payOnline(payUrl),
+          ],
           if (invoice.notes.trim().isNotEmpty) ...[
             pw.SizedBox(height: 16),
             pw.Text('Notes',
@@ -190,6 +203,38 @@ class InvoicePdfService {
 
     return pdf.save();
   }
+
+  /// a tappable button, with the address printed under it for paper copies
+  static pw.Widget payOnline(String url) => pw.Align(
+        alignment: pw.Alignment.centerRight,
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.UrlLink(
+              destination: url,
+              child: pw.Container(
+                padding:
+                    const pw.EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                decoration: const pw.BoxDecoration(
+                  color: PdfLayoutHelpers.accentColor,
+                  borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
+                ),
+                child: pw.Text('Pay online by bank or card',
+                    style: pw.TextStyle(
+                        color: PdfColors.white,
+                        fontWeight: pw.FontWeight.bold)),
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            pw.UrlLink(
+              destination: url,
+              child: pw.Text(url,
+                  style:
+                      const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+            ),
+          ],
+        ),
+      );
 
   /// capitalize first letter of status string
   static String _capitalizeStatus(String status) {
