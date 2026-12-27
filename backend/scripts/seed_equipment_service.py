@@ -165,7 +165,10 @@ def main() -> int:
                 print(f"  ERROR: {eq_id} has no unit #{UNIT}; skipping its details and plan.\n")
                 machines.pop()
                 continue
-            wanted = {k: _str(v) for k, v in details.items() if k != "meterType"} | {"meterType": details["meterType"]}
+            # Only fill blanks: details someone already typed in the app are kept.
+            wanted = {k: _str(v) for k, v in details.items() if k != "meterType" and not _str(unit.get(k))}
+            if (unit.get("meterType") or "none") == "none":
+                wanted["meterType"] = details["meterType"]
             diff = {k: (_str(unit.get(k)) if k != "meterType" else unit.get("meterType") or "none", v)
                     for k, v in wanted.items()
                     if (_str(unit.get(k)) if k != "meterType" else (unit.get("meterType") or "none")) != v}
