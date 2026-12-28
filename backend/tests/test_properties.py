@@ -85,6 +85,12 @@ est = drafts.create_estimate_draft(cid, services=[
 check("several: each line has its own", est["propertyId"] is None and est["total"] == 360
       and [s["propertyAddress"] for s in est["services"]] == ["1 Maple St", "2 Oak St"], est)
 
+off = drafts.update_estimate_draft(est["id"], notes="Hi")["pricing"]
+store["owner_settings"]["default"]["cash_discount_percent"] = 3.5
+on = drafts.update_estimate_draft(est["id"], notes="")["pricing"]
+store["owner_settings"]["default"].pop("cash_discount_percent")
+check("a draft says whether the cash discount is on", "OFF" in off and "3.5%" in on, (off, on))
+
 # quote page and signed PDF
 doc = store["estimates"][est["id"]]
 doc.update(status="pending", sentAt=_now())

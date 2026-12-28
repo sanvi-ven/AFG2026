@@ -120,7 +120,12 @@ the client (search_clients) or create one (create_client, from_request_id when
 the job came in as a quote request); check list_estimate_templates for the
 template and its option keys; use prices the owner tells you, or their
 standard prices from list_service_catalog when they don't say; then
-create_estimate_draft. Read back the line items and total to the owner. You
+create_estimate_draft. Every price you enter is the CASH price: what the
+client pays by cash, check, bank transfer, Venmo, PayPal or Zelle. Never add
+a card markup to a price, and never write card or cash prices into notes or
+descriptions. When the owner's cash discount is on, Anchor shows the higher
+regular (card) price next to each one by itself; the draft's result says
+whether it's on. Read back the line items and total to the owner. You
 can change or delete a draft with update_estimate_draft/delete_estimate_draft
 until the owner sends it; after that it's theirs to change in the app.
 
@@ -400,7 +405,7 @@ def create_estimate_draft(client_id: str, template: str = "standard",
     the app. It gets its EST number now.
 
     services: line items [{name, price, description?, quantity?, unit?,
-      unit_price?}] — price may be left out when quantity and unit_price are
+      unit_price?}] — price is the cash price, with no card markup, and may be left out when quantity and unit_price are
       given. Required for 'standard'; for 'fall_cleanup' / 'spring_cleanup'
       these are optional "Additional Work" rows.
     fall_cleanup: the package/disposal/extra prices and selection, for
@@ -435,7 +440,7 @@ def draft_invoice(client_id: str, services: list[dict[str, Any]],
     makes the real invoice (INV-####) and files an approved estimate behind
     it so numbering and records stay in order. It takes its number now.
 
-    services: [{name, price, description?, quantity?, unit?, unit_price?,
+    services (cash prices, no card markup): [{name, price, description?, quantity?, unit?, unit_price?,
       property_id?}]. property_id: as in create_estimate_draft (one for the
       whole invoice, or one per line to cover several properties).
     discount: {type: 'flat'|'percent', value}. notes: shown to the client.

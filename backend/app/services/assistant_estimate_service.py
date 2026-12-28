@@ -112,6 +112,17 @@ def _properties_in(properties: Any, address: str) -> list[dict]:
     return out
 
 
+def _pricing_note() -> str:
+    """said with every draft, so prices aren't marked up for cards by hand"""
+    pct = templates.owner_cash_discount(_get("owner_settings", "default"))
+    if pct is None:
+        return ("Line prices are used exactly as entered, for every way of paying: the owner's cash discount is OFF. "
+                "If the owner wants card and cash prices shown, they turn on Owner Settings > Cash discount before "
+                "sending; don't add a markup or write a second price in the notes.")
+    return (f"Line prices are cash prices. Anchor shows the regular (card) prices itself when it's sent ({pct:g}% cash "
+            "discount). Don't add a markup or write card prices in the notes.")
+
+
 def _place(client: dict, tpl_key: str, rows: list[dict], property_id: Optional[str]) -> tuple[list[dict], dict]:
     """which of the client's properties a draft is for (the app's
     _PropertyChoice.apply): one for the document, or one per line"""
@@ -462,7 +473,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
             _notify_owner(record, data._client_name(client), created=True)
         except Exception:  # the draft exists; a missing notification isn't worth failing over
             pass
-    return {"created": created, "estimate": data.get_estimate(doc_id)}
+    return {"created": created, "estimate": data.get_estimate(doc_id), "pricing": _pricing_note()}
 
 
 _UNSET: Any = object()
@@ -549,7 +560,7 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
         "updatedAt": _now(),
     })
     FirestoreRepository("estimates").update(estimate_id.strip(), changes)
-    return data.get_estimate(estimate_id)
+    return data.get_estimate(estimate_id) | {"pricing": _pricing_note()}
 
 
 def delete_estimate_draft(estimate_id: str) -> dict:
