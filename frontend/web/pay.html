@@ -223,7 +223,8 @@
     if (d.notes) h += '<section class="card"><h2>Notes</h2><p class="pre small">' + esc(d.notes) + "</p></section>";
     if (d.terms) h += '<section class="card"><h2>Terms</h2><p class="pre small">' + esc(d.terms) + "</p></section>";
     if (a.on) h += '<section class="card"><h2>Autopay is on</h2><p class="small muted">Mowing invoices are charged to your ' + esc(a.label) +
-      '.</p><button type="button" class="link" id="auto-off">Turn off autopay</button><p class="err" id="off-err" role="alert" hidden></p></section>';
+      ".</p>" + (a.agreed ? '<details class="small" style="margin:0 0 10px"><summary>What you agreed to</summary><p class="pre">' + esc(a.agreed.text) +
+      '</p><p class="muted">Agreed ' + esc(fmtDate(a.agreed.at)) + ".</p></details>" : "") + '<button type="button" class="link" id="auto-off">Turn off autopay</button><p class="err" id="off-err" role="alert" hidden></p></section>';
     app.innerHTML = h + contactLine(d.business);
 
     Array.prototype.forEach.call(document.querySelectorAll(".pay"), function (b) {

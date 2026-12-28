@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
@@ -478,7 +479,74 @@ class _MowingBillingSettings extends StatelessWidget {
                   'Only matters while automatic sending is on in Owner Settings.'),
             ),
             _AutopayRow(clientId: clientId),
+            _AutopayAgreementsButton(clientId: clientId),
           ],
+        );
+      },
+    );
+  }
+}
+
+/// opens the client's autopay agreements; hidden when they've never made one
+class _AutopayAgreementsButton extends StatefulWidget {
+  const _AutopayAgreementsButton({required this.clientId});
+
+  final String clientId;
+
+  @override
+  State<_AutopayAgreementsButton> createState() =>
+      _AutopayAgreementsButtonState();
+}
+
+class _AutopayAgreementsButtonState extends State<_AutopayAgreementsButton> {
+  late final Future<List<AutopayAgreement>> _agreements =
+      InvoicePaymentService.fetchAgreements(widget.clientId);
+
+  static String _day(DateTime? at) =>
+      at == null ? 'unknown' : DateFormat('MMM d, yyyy h:mm a').format(at);
+
+  static String _describe(AutopayAgreement a) => [
+        a.text,
+        '',
+        'Agreed: ${_day(a.agreedAt)}, paying ${a.invoiceNumber}'
+            '${a.ip.isEmpty ? '' : ' (from ${a.ip})'}',
+        'Paying with: ${a.label}',
+        a.copySentAt == null
+            ? 'Copy: not sent. Send them this text yourself.'
+            : 'Copy sent by ${a.copyVia}: ${_day(a.copySentAt)}',
+        a.endedAt == null ? 'Still on' : 'Ended: ${_day(a.endedAt)}',
+      ].join('\n');
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<AutopayAgreement>>(
+      future: _agreements,
+      builder: (context, snapshot) {
+        final agreements = snapshot.data ?? const [];
+        if (agreements.isEmpty) return const SizedBox.shrink();
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Autopay agreements'),
+                content: SizedBox(
+                  width: 480,
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                        agreements.map(_describe).join('\n\n———\n\n')),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Close')),
+                ],
+              ),
+            ),
+            child: Text('Autopay agreements (${agreements.length})'),
+          ),
         );
       },
     );

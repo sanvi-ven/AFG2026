@@ -122,7 +122,7 @@ web = TestClient(app)
 
 
 def reset(**inv):
-    for c in ("invoices", "invoice_links", "invoice_payments", "client_autopay", "notifications", "scheduled_work",
+    for c in ("invoices", "invoice_links", "invoice_payments", "client_autopay", "autopay_consents", "notifications", "scheduled_work",
               "estimates", "comms_log", "requests"):
         store[c] = {}
     emails.clear()
@@ -285,7 +285,14 @@ session_event("checkout.session.completed", sid)
 session_event("checkout.session.completed", sid)
 saved = store["client_autopay"]["c1"]
 check("on once paid, consent kept", saved["status"] == "on" and saved["label"] == "Visa ending 4242"
-      and saved["consent"]["ip"] == "1.2.3.4" and "3 days later" in saved["consent"]["text"] and len(notes()) == 2)
+      and len(notes()) == 2)
+consent = store["autopay_consents"][saved["consentId"]]
+check("the agreement is on record", consent["ip"] == "1.2.3.4" and "3-day notice" in consent["text"]
+      and consent["endedAt"] is None and consent["copyVia"] == "email", consent)
+copies = [e for e in emails if "copy of what you agreed to" in e[2]]
+check("the client got one copy with the exact words", len(copies) == 1 and consent["text"] in copies[0][2]
+      and "Visa ending 4242" in copies[0][2] and "autopay" in copies[0][1], emails)
+check("and can see it on the pay page", pay.public_view(token())["autopay"]["agreed"]["text"] == consent["text"])
 
 make("i2", origin="mowing")
 r = pay.send_invoice("i2")
@@ -402,6 +409,23 @@ for label, value in (("never set", None), ("turned on after this invoice was mad
     check(f"{label}: no automatic invoice or reminder, no charge", not any(x["sent"] for x in r) and not emails
           and all(x["configured"] for x in r) and not inv().get("autopayStatus"), r)
     check(f"{label}: the owner can still send it", pay.send_invoice("i1", automatic=False)["sent"] and len(emails) == 1)
+
+# ---------- agreement records survive turning off and signing up again ----------
+reset(origin="mowing")
+for i in ("i1", "i2"):
+    if i == "i2":
+        make("i2", origin="mowing")
+    web.post(f"/api/v1/pay/{token(i)}/checkout", json={"method": "card", "autopay": True})
+    fake.finish(session(), "card", "paid")
+    for _ in range(2):  # the webhook and the client's return
+        pay.apply_session(session())
+    if i == "i1":
+        pay.turn_off_autopay("c1", "client")
+records = sorted(store["autopay_consents"].values(), key=lambda c: c["startedAt"])
+check("both agreements kept; the first ended, kept 2 years", len(records) == 2 and records[0]["endedBy"] == "client"
+      and (records[0]["keepUntil"] - records[0]["endedAt"]).days >= 730 and records[1]["endedAt"] is None
+      and store["client_autopay"]["c1"]["consentId"] == records[1]["id"], records)
+check("one copy each", len([e for e in emails if "copy of what you agreed to" in e[2]]) == 2)
 
 # mowing billing end to end
 reset()

@@ -15,6 +15,19 @@ typedef InvoiceSendResult = ({
   String reason
 });
 
+/// one autopay agreement a client made (backend autopay_consents, never
+/// changed or deleted): the proof a bank asks for in a dispute
+typedef AutopayAgreement = ({
+  String text,
+  String label,
+  String invoiceNumber,
+  DateTime? agreedAt,
+  DateTime? endedAt,
+  DateTime? copySentAt,
+  String copyVia,
+  String ip,
+});
+
 /// paying invoices online and autopay (backend services/payment_service.py,
 /// which is the only thing that talks to Stripe or marks an invoice paid
 /// from an online payment)
@@ -80,6 +93,33 @@ class InvoicePaymentService {
       if (data == null || data['status'] != 'on') return null;
       return (data['label'] as String? ?? 'saved payment method').trim();
     });
+  }
+
+  /// owner: every autopay agreement this client has made, newest first
+  static Future<List<AutopayAgreement>> fetchAgreements(
+      String clientId) async {
+    final snap = await FirebaseFirestore.instance
+        .collection('autopay_consents')
+        .where('clientId', isEqualTo: clientId)
+        .get();
+    DateTime? date(Object? v) => v is Timestamp ? v.toDate() : null;
+    String str(Object? v) => (v as String? ?? '').trim();
+    final list = <AutopayAgreement>[
+      for (final d in snap.docs.map((doc) => doc.data()))
+        (
+          text: str(d['text']),
+          label: str(d['label']),
+          invoiceNumber: str(d['invoiceNumber']),
+          agreedAt: date(d['at']),
+          endedAt: date(d['endedAt']),
+          copySentAt: date(d['copySentAt']),
+          copyVia: str(d['copyVia']),
+          ip: str(d['ip']),
+        ),
+    ];
+    list.sort((a, b) =>
+        (b.agreedAt ?? DateTime(0)).compareTo(a.agreedAt ?? DateTime(0)));
+    return list;
   }
 
   static Future<void> turnOffAutopay(String clientId) async {

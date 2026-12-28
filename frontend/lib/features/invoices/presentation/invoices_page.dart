@@ -14,6 +14,7 @@ import '../../../core/services/estimate_service.dart';
 import '../../../core/services/invoice_payment_service.dart';
 import '../../../core/services/invoice_pdf_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../../core/services/owner_settings_service.dart';
 import '../../../core/state/client_session.dart';
 import '../../../models/client_profile.dart';
 import '../../estimates/estimates_page.dart' show showDirectInvoiceDialog;
@@ -53,9 +54,16 @@ class _InvoicesPageState extends State<InvoicesPage> {
   @override
   void initState() {
     super.initState();
-    InvoicePaymentService.isEnabled().then((enabled) {
-      if (mounted && enabled) setState(() => _canPayOnline = true);
-    });
+    _checkPayOnline();
+  }
+
+  /// a client's Pay now also needs automatic sending to be on, like the
+  /// PDF's button. The owner can always send or copy a pay link.
+  Future<void> _checkPayOnline() async {
+    final enabled = await InvoicePaymentService.isEnabled() &&
+        (widget.role == 'owner' ||
+            await OwnerSettingsService.autoSendInvoicesNow());
+    if (mounted && enabled) setState(() => _canPayOnline = true);
   }
 
   @override

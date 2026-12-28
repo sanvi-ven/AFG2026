@@ -2034,7 +2034,8 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                   title: const Text('Send invoices automatically'),
                   subtitle: const Text(
                       'Off: clients never get an invoice or an unpaid '
-                      'reminder unless you send it yourself. On: new invoices '
+                      'reminder unless you send it yourself, and invoices '
+                      'have no Pay online button. On: new invoices '
                       'and reminders go out by themselves. Invoices made '
                       'before you turn it on are never sent automatically.'),
                 ),

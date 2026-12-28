@@ -109,6 +109,11 @@ service cloud.firestore {
       allow read: if isOwner();
       allow write: if false;
     }
+    // every autopay agreement a client made: proof for a bank, never edited
+    match /autopay_consents/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
 
     // Estimates: client can additionally approve or request changes on
     // their own estimate (the only two writes the client UI ever performs —

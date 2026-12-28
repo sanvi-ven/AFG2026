@@ -89,10 +89,13 @@ class InvoicePdfService {
         .format(invoice.createdAt.add(const Duration(days: invoiceDueDays)));
 
     final isPaid = invoice.status == InvoiceStatus.paid;
-    // the "Pay online" button. An unreachable backend leaves it off rather
+    // the "Pay online" button, only while automatic sending is on (the owner
+    // switches both off to bill the old way). An unreachable backend leaves it off rather
     // than blocking the PDF.
     String? payUrl;
-    if (InvoiceStatus.isSent(invoice.status) && !invoice.isPaymentProcessing) {
+    if (ownerSettings.autoSendInvoices &&
+        InvoiceStatus.isSent(invoice.status) &&
+        !invoice.isPaymentProcessing) {
       try {
         payUrl = await InvoicePaymentService.payLink(invoice.id);
       } catch (_) {}

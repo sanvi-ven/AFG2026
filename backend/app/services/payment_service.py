@@ -12,7 +12,10 @@ Documents:
   invoice_links/{invoiceId}    the pay link (token hash, url), the Checkout
                                that's open right now, a pending autopay consent
   invoice_payments/{piId}      one record per Stripe payment (owner-read)
-  client_autopay/{clientId}    the saved payment method and the consent
+  client_autopay/{clientId}    the saved payment method, and which consent it's on
+  autopay_consents/{sessionId} one record per opt-in, never overwritten or
+                               deleted: the exact words, when, from where, how
+                               they pay, the copy they were sent, when it ended
   invoices/{id}.onlinePayment  {status: processing|paid|failed, method, amount,
                                paymentIntentId, reason, auto, refunded, disputed}
   invoices/{id}.autopayStatus  scheduled|charging|done|failed|cancelled
@@ -57,6 +60,8 @@ logger = logging.getLogger(__name__)
 LINKS = "invoice_links"
 PAYMENTS = "invoice_payments"
 AUTOPAY = "client_autopay"
+CONSENTS = "autopay_consents"
+CONSENT_KEEP = timedelta(days=731)  # Nacha: keep each authorization 2 years after it ends
 AUTOPAY_NOTICE_DAYS = 3       # days between sending the invoice and charging it
 AUTOPAY_MAX_FAILURES = 2
 CHARGE_HOURS = (9, 18)        # only charge during the business day
@@ -270,11 +275,40 @@ def autopay_active(client_id: str) -> Optional[dict]:
 
 
 def consent_text(business: str) -> str:
-    return (f"Turn on autopay. I allow {business} to charge the payment method I use today for each of my future "
-            f"mowing invoices, for the full amount of that invoice. {business} sends me the invoice first and "
-            f"charges it {AUTOPAY_NOTICE_DAYS} days later. Bank payments are charged the cash price and cards the "
-            f"regular price. I can turn autopay off any time from any invoice's pay page or by contacting "
-            f"{business}.")
+    return (f"Turn on autopay. I authorize {business} to charge the payment method I use today for each of my future "
+            f"mowing invoices, for the full amount of that invoice, which can change from one invoice to the next. "
+            f"{business} sends me each invoice first and charges it {AUTOPAY_NOTICE_DAYS} days later, and I agree to "
+            f"that {AUTOPAY_NOTICE_DAYS}-day notice. Bank payments are charged the cash price and cards the regular "
+            f"price. I can turn autopay off any time from any invoice's pay page or by contacting {business}. "
+            f"{business} sends me a copy of this agreement.")
+
+
+def _end_consent(consent_id: str, by: str) -> None:
+    if consent_id:
+        now = _now()
+        _repo(CONSENTS).update(consent_id, {"endedAt": now, "endedBy": by, "keepUntil": now + CONSENT_KEEP})
+
+
+def _send_consent_copy(invoice: dict, record: dict) -> None:
+    """the client's own copy of what they agreed to (required for bank and
+    debit card autopay), on the channel they use"""
+    business = quotes._business()
+    contact = quotes._contact(_estimate_of(invoice))
+    at = (_as_datetime(record.get("at")) or _now()).astimezone(BUSINESS_TZ)
+    reach = " or ".join(v for v in (business["phone"], business["email"]) if v)
+    text = (f"Hi {quotes._first_name(contact['name'])}, autopay is on for your mowing invoices. Here's a copy of what "
+            f"you agreed to, for your records.\n\n"
+            f"\"{_str(record.get('text'))}\"\n\n"
+            f"Agreed: {at:%B} {at.day}, {at.year} at {at:%I:%M %p}\nPaying with: {_str(record.get('label'))}\n\n"
+            + (f"{business['name']}: {reach}\n\n" if reach else "")
+            + f"See this copy or turn off autopay any time: {pay_link(invoice['id'])}")
+    via = _send(invoice, text, f"Your autopay agreement with {business['name']}", "See or turn off autopay")
+    sent = via in {"text", "email"}
+    _repo(CONSENTS).update(record["id"], {"copyVia": via, "copySentAt": _now() if sent else None})
+    if not sent:
+        _notify(NOTIFY_PROBLEM, f"Send {contact['name']} their autopay agreement",
+                "Anchor couldn't send their copy. Open the client, tap Autopay agreements, and send it to them.",
+                invoice["id"])
 
 
 def turn_off_autopay(client_id: str, by: str) -> bool:
@@ -284,6 +318,7 @@ def turn_off_autopay(client_id: str, by: str) -> bool:
     if saved.get("status") != "on":
         return False
     _repo(AUTOPAY).update(client_id, {"status": "off", "offAt": _now(), "offBy": by, "paymentMethodId": None})
+    _end_consent(_str(saved.get("consentId")), by)
     for invoice in _where("invoices", clientId=client_id, autopayStatus="scheduled"):
         _transact("invoices", _str(invoice.get("id")), lambda cur: (
             {"autopayStatus": "cancelled", "updatedAt": _now()} if cur.get("autopayStatus") == "scheduled" else None))
@@ -316,12 +351,33 @@ def _activate_autopay(invoice: dict, session: Any, method: str) -> None:
     if consent.get("sessionId") != session.id or not intent.payment_method or not session.customer:
         return  # already handled, or not the payment they agreed on
     saved = _stripe().v1.payment_methods.retrieve(_id(intent.payment_method))
+    # the consent record first, so autopay is never on without one
+    record = {"id": session.id, "clientId": client_id, "invoiceId": invoice["id"],
+              "invoiceNumber": _str(invoice.get("invoiceNumber")), "method": method, "label": _label(saved),
+              "startedAt": _now(), "endedAt": None, "endedBy": None, "keepUntil": None} \
+        | {k: consent.get(k) for k in ("text", "at", "ip", "userAgent")}
+    if _repo(CONSENTS).get_by_id(session.id) is None:
+        _repo(CONSENTS).create_with_id(session.id, record)
+    before = _autopay(client_id)
+    if before.get("status") == "on" and before.get("consentId") != session.id:
+        _end_consent(_str(before.get("consentId")), "replaced")
     _repo(AUTOPAY).create_with_id(client_id, {
         "clientId": client_id, "status": "on", "customerId": _id(session.customer), "paymentMethodId": saved.id,
         "method": method, "label": _label(saved), "failures": 0, "onAt": _now(), "offAt": None, "offBy": None,
-        "consent": {k: consent.get(k) for k in ("text", "at", "ip", "userAgent")} | {"invoiceId": invoice["id"]},
+        "consentId": session.id,
     })
     _repo(LINKS).update(invoice["id"], {"pendingAutopay": None})
+    # the webhook and the client's return can both get here: tell people once
+    _, first = _transact(CONSENTS, session.id, lambda cur: None if cur.get("copyClaimedAt")
+                         else {"copyClaimedAt": _now()})
+    if not first:
+        return
+    try:
+        _send_consent_copy(invoice, record)
+    except Exception:  # the payment itself is already recorded; don't undo it
+        logger.exception("couldn't send the autopay agreement for %s", client_id)
+        _notify(NOTIFY_PROBLEM, "An autopay agreement copy didn't go out",
+                "Open the client, tap Autopay agreements, and send it to them.", invoice["id"])
     _notify(NOTIFY_PAID, f"{quotes._contact(_estimate_of(invoice))['name']} turned on autopay",
             f"Future mowing invoices are charged to their {_label(saved)}, {AUTOPAY_NOTICE_DAYS} days after each "
             "one is sent.", invoice["id"])
@@ -339,6 +395,8 @@ def public_view(token: str) -> dict:
     pct = invoice.get("cashDiscountPercent")
     total = float(invoice.get("total") or 0)
     saved = autopay_active(_str(invoice.get("clientId")))
+    agreed = (_repo(CONSENTS).get_by_id(_str(saved.get("consentId"))) or {}) if saved and saved.get("consentId") else {}
+    agreed_at = _as_datetime(agreed.get("at"))
     charge_on = _as_datetime(invoice.get("autopayChargeOn"))
     created = _as_datetime(invoice.get("createdAt"))
     return {
@@ -355,6 +413,8 @@ def public_view(token: str) -> dict:
             "offered": current == "open" and invoice.get("origin") == "mowing" and not saved,
             "consent": consent_text(business["name"]),
             "on": bool(saved), "label": _str((saved or {}).get("label")),
+            "agreed": {"text": _str(agreed.get("text")), "at": agreed_at.isoformat() if agreed_at else None}
+            if agreed else None,
             "chargeOn": charge_on.isoformat()
             if current == "open" and charge_on and invoice.get("autopayStatus") == "scheduled" else None,
         },
@@ -774,7 +834,7 @@ def _charge(invoice_id: str) -> str:
         "payment_method_configuration": settings.stripe_pmc_card if method == "card" else settings.stripe_pmc_bank,
         "description": f"Invoice {number} (autopay)",
         "metadata": {"invoiceId": invoice_id, "clientId": _str(invoice.get("clientId")), "invoiceNumber": number,
-                     "method": method, "kind": "autopay"},
+                     "method": method, "kind": "autopay", "consentId": _str(saved.get("consentId"))},
     }
     email = quotes._contact(_estimate_of(invoice))["email"]
     if email:
