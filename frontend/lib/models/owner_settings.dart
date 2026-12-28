@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'equipment_service.dart';
 
 /// stores owner company branding and contact information
@@ -13,6 +15,7 @@ class OwnerSettings {
     this.estimateFileNameTemplate = 'estimate_{EstimateNumber}',
     this.invoiceFileNameTemplate = 'invoice_{InvoiceNumber}',
     this.cashDiscountPercent,
+    this.autoSendInvoicesSince,
     this.serviceSeasonStart = ServiceSeason.defaultStart,
     this.serviceSeasonEnd = ServiceSeason.defaultEnd,
   });
@@ -28,6 +31,20 @@ class OwnerSettings {
   /// the cash discount new estimates and invoices get (see CashDiscount);
   /// null = off
   final double? cashDiscountPercent;
+
+  /// when automatic invoice sending was turned on; null = off (the default),
+  /// so no client is texted or emailed an invoice or an unpaid reminder
+  /// unless the owner sends it. The backend checks this too.
+  final DateTime? autoSendInvoicesSince;
+
+  bool get autoSendInvoices => autoSendInvoicesSince != null;
+
+  /// only invoices made after it was turned on, so turning it on never
+  /// messages anyone about an older one
+  bool mayAutoSend(DateTime invoiceCreatedAt) {
+    final since = autoSendInvoicesSince;
+    return since != null && !invoiceCreatedAt.isBefore(since);
+  }
 
   final String companyName;
   final String address;
@@ -81,6 +98,8 @@ class OwnerSettings {
               : (map['invoice_file_name_template'] as String).trim(),
       cashDiscountPercent:
           (map['cash_discount_percent'] as num?)?.toDouble(),
+      autoSendInvoicesSince:
+          (map['auto_send_invoices_since'] as Timestamp?)?.toDate(),
       serviceSeasonStart: ServiceSeason.parse(
               map['service_season_start'] as String?, null)
           .startText,
@@ -103,36 +122,9 @@ class OwnerSettings {
       'estimate_file_name_template': estimateFileNameTemplate.trim(),
       'invoice_file_name_template': invoiceFileNameTemplate.trim(),
       'cash_discount_percent': cashDiscountPercent,
+      'auto_send_invoices_since': autoSendInvoicesSince,
       'service_season_start': serviceSeasonStart,
       'service_season_end': serviceSeasonEnd,
     };
-  }
-
-  /// create copy with updated fields
-  OwnerSettings copyWith({
-    String? companyName,
-    String? address,
-    String? logoUrl,
-    String? logoBase64,
-    bool clearLogo = false,
-    int? nextEstimateNumber,
-    String? phone,
-    String? email,
-    String? estimateFileNameTemplate,
-    String? invoiceFileNameTemplate,
-  }) {
-    return OwnerSettings(
-      companyName: companyName ?? this.companyName,
-      address: address ?? this.address,
-      logoUrl: clearLogo ? null : (logoUrl ?? this.logoUrl),
-      logoBase64: clearLogo ? null : (logoBase64 ?? this.logoBase64),
-      nextEstimateNumber: nextEstimateNumber ?? this.nextEstimateNumber,
-      phone: phone ?? this.phone,
-      email: email ?? this.email,
-      estimateFileNameTemplate:
-          estimateFileNameTemplate ?? this.estimateFileNameTemplate,
-      invoiceFileNameTemplate:
-          invoiceFileNameTemplate ?? this.invoiceFileNameTemplate,
-    );
   }
 }

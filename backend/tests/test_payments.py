@@ -127,7 +127,8 @@ def reset(**inv):
         store[c] = {}
     emails.clear()
     fake.__init__()
-    store["owner_settings"] = {"default": {"company_name": "RP Landscaping", "phone": "555"}}
+    store["owner_settings"] = {"default": {"company_name": "RP Landscaping", "phone": "555",
+                                         "auto_send_invoices_since": _now() - timedelta(days=400)}}
     store["client_signups"] = {"c1": {"id": "c1", "first_name": "Pat", "last_name": "Lee", "email": "pat@example.com"}}
     make("i1", **inv)
 
@@ -392,6 +393,16 @@ inv()["archived"] = True
 check("an archived invoice can't be paid or sent", pay.public_view(token())["state"] == "closed"
       and refused(pay.start_checkout, token(), "card") and refused(pay.send_invoice, "i1"))
 
+# ---------- the owner's "Send invoices automatically" setting ----------
+for label, value in (("never set", None), ("turned on after this invoice was made", _now() + timedelta(hours=1))):
+    reset(origin="mowing")
+    autopay_on()
+    store["owner_settings"]["default"]["auto_send_invoices_since"] = value
+    r = [pay.send_invoice("i1"), pay.send_invoice("i1", "reminder")]
+    check(f"{label}: no automatic invoice or reminder, no charge", not any(x["sent"] for x in r) and not emails
+          and all(x["configured"] for x in r) and not inv().get("autopayStatus"), r)
+    check(f"{label}: the owner can still send it", pay.send_invoice("i1", automatic=False)["sent"] and len(emails) == 1)
+
 # mowing billing end to end
 reset()
 store["invoices"] = {}
@@ -405,6 +416,16 @@ mowing_service.bill_due()
 bill = next(iter(store["invoices"].values()))
 check("a finished mow bills, tells them, schedules the charge", bill["autopayStatus"] == "scheduled"
       and "You're on autopay" in emails[-1][2] and "Payment is due" not in emails[-1][2], (bill, emails))
+
+# same, with automatic sending off: billed, but only the owner is told
+store["invoices"].clear()
+emails.clear()
+store["owner_settings"]["default"]["auto_send_invoices_since"] = None
+store["scheduled_work"]["j1"].update(status="completed", invoiceId=None, billingClaimedAt=None)
+mowing_service.bill_due()
+bill = next(iter(store["invoices"].values()))
+check("auto-send off: a finished mow bills but nothing goes out or gets charged", not emails
+      and not bill.get("autopayStatus") and "Automatic sending is off, so" in notes("mowingInvoice")[-1]["body"], bill)
 
 # ---------- the safety switch ----------
 settings.use_mock_firestore = False

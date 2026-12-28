@@ -23,6 +23,16 @@ class OwnerSettingsService {
     }
   }
 
+  /// whether new invoices go to clients by themselves (off if settings can't
+  /// be read)
+  static Future<bool> autoSendInvoicesNow() async {
+    try {
+      return (await fetch()).autoSendInvoices;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<OwnerSettings> fetch() async {
     final snapshot = await _collection.doc(_docId).get();
     final data = snapshot.data();

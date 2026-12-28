@@ -823,6 +823,19 @@ def charge_due(now: Optional[datetime] = None) -> dict:
 
 # ---------- sending invoices ----------
 
+def auto_send_since() -> Optional[datetime]:
+    """when the owner turned on automatic invoice sending (Owner Settings).
+    None = off, which is also the default: nothing goes to a client by itself."""
+    return _as_datetime(quotes._owner().get("auto_send_invoices_since"))
+
+
+def may_auto_send(invoice: dict) -> bool:
+    """only invoices made after the switch was turned on, so turning it on
+    never messages anyone about an older one"""
+    since, created = auto_send_since(), _as_datetime(invoice.get("createdAt"))
+    return bool(since and created and created >= since)
+
+
 def email_body(text: str, url: str) -> str:
     """the same message without the bare link: the email's button carries it"""
     if not url:
@@ -876,7 +889,8 @@ def how_to_pay(invoice: dict) -> tuple[str, Optional[dict], Optional[datetime]]:
 def send_invoice(invoice_id: str, kind: str = "invoice", channel: Optional[str] = None,
                  automatic: bool = True) -> dict:
     """send (or remind about) an invoice with its pay link. `automatic` sends
-    respect the client's "send invoices automatically" switch."""
+    (new invoices and reminders) need the owner's "Send invoices
+    automatically" setting, and respect the client's own switch."""
     if not configured():
         return {"configured": False, "sent": False}
     invoice = _invoice(invoice_id)
@@ -884,6 +898,8 @@ def send_invoice(invoice_id: str, kind: str = "invoice", channel: Optional[str] 
         raise PaymentError("Only an unpaid invoice can be sent.", 409)
     if kind == "reminder" and is_settling(invoice):
         return {"configured": True, "sent": False, "reason": "A payment is already on its way."}
+    if automatic and not may_auto_send(invoice):
+        return {"configured": True, "sent": False, "reason": "Automatic invoice sending is off."}
     if automatic and kind == "invoice" and \
             (_repo("client_signups").get_by_id(_str(invoice.get("clientId"))) or {}).get("auto_send_invoices") is False:
         return {"configured": True, "sent": False, "reason": "Automatic sending is off for this client."}

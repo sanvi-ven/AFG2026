@@ -474,7 +474,8 @@ class _MowingBillingSettings extends StatelessWidget {
                   : (value) => _save(context, autoSend: value),
               title: const Text('Send invoices automatically'),
               subtitle: const Text(
-                  'Off = invoices are still made, but you send them yourself (you get a notification).'),
+                  'Off = invoices are still made, but you send them yourself (you get a notification). '
+                  'Only matters while automatic sending is on in Owner Settings.'),
             ),
             _AutopayRow(clientId: clientId),
           ],

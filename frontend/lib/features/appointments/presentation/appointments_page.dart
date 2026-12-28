@@ -116,11 +116,12 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
           workId: work.id, invoiceId: invoiceId);
       await EstimateService.markConverted(
           estimateId: work.estimateId, invoiceId: invoiceId);
+      final sentNote = await InvoiceService.autoSendNote();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content:
-                Text('Invoice ${Invoice.numberFromEstimate(invoiceNumber)} created and sent to client.')),
+                Text('Invoice ${Invoice.numberFromEstimate(invoiceNumber)} created. $sentNote')),
       );
     } catch (error) {
       if (!mounted) return;

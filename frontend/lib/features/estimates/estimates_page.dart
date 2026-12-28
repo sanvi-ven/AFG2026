@@ -883,8 +883,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
               content: Text(
-                  '${Invoice.numberFromEstimate(draft.estimateNumber)} created and sent to the client'
-                  '${result.notifySms ? ', with a text' : ''}.')));
+                  '${Invoice.numberFromEstimate(draft.estimateNumber)} created'
+                  '${result.notifySms ? ' and sent to the client' : '. Not sent yet'}.')));
         }
         return;
       }
@@ -1420,15 +1420,16 @@ class _EstimatesPageState extends State<EstimatesPage> {
       );
       await EstimateService.markConverted(
           estimateId: estimate.id, invoiceId: invoiceId);
+      final sentNote = await InvoiceService.autoSendNote();
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(isTwoVisit
-                ? 'Visit 1 invoice (50%) for ${estimate.estimateNumber} sent to client. '
+                ? 'Visit 1 invoice (50%) for ${estimate.estimateNumber} created. $sentNote '
                     'Invoice visit 2 once it\'s done.'
-                : '${estimate.estimateNumber} converted to invoice and sent to client.')),
+                : '${estimate.estimateNumber} converted to invoice. $sentNote')),
       );
     } catch (error) {
       if (!mounted) {
@@ -1481,11 +1482,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
       );
       await EstimateService.markSecondVisitInvoiced(
           estimateId: estimate.id, invoiceId: invoiceId);
+      final sentNote = await InvoiceService.autoSendNote();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(
-                'Visit 2 invoice (50%) for ${estimate.estimateNumber} sent to client.')),
+                'Visit 2 invoice (50%) for ${estimate.estimateNumber} created. $sentNote')),
       );
     } catch (error) {
       if (!mounted) return;

@@ -32,7 +32,7 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
   List<ClientProfile> _suggestions = const [];
   ClientProfile? _client;
   String _nextNumber = '';
-  bool _notifyClient = true;
+  bool _notifyClient = false; // starts ticked if automatic sending is on
   bool _isSaving = false;
   String? _error;
 
@@ -41,6 +41,9 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
     super.initState();
     _clientsSub = ClientProfileService.watchAllProfiles().listen((profiles) {
       if (mounted) setState(() => _knownClients = profiles);
+    });
+    OwnerSettingsService.autoSendInvoicesNow().then((on) {
+      if (mounted && on) setState(() => _notifyClient = true);
     });
     EstimateService.peekNextEstimateNumber().then((number) {
       if (mounted) {

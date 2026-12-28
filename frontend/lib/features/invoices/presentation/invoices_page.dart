@@ -84,7 +84,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
     final invoiceId = await showDirectInvoiceDialog(context);
     if (invoiceId == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Invoice created and sent to the client.')));
+        const SnackBar(content: Text('Invoice created.')));
     setState(() => _highlight = ListHighlightController(invoiceId));
   }
 

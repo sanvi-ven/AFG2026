@@ -11,7 +11,9 @@ contract priced per mow. The owner schedules it as a repeating series
     mow of a mowing estimate is invoiced by itself, unless the client is on
     monthly billing (`client_signups.mowing_billing == 'monthly'`), when the
     month's mows become one invoice once the month is over. Invoices go out
-    by themselves unless `auto_send_invoices` is false on the client.
+    by themselves only while the owner's "Send invoices automatically" setting
+    is on (payments.may_auto_send) and `auto_send_invoices` isn't false on the
+    client; otherwise the owner is told to send them.
       * A mow right after a mow the client asked to skip (the skipped visit
         is archived with `skipReason: 'client'`) costs more: weekly → the
         every-other-week rate (125% if none), every other week → 150%. Max 3 client skips a
@@ -258,9 +260,11 @@ def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: s
 def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool) -> None:
     number, total = _str(invoice.get("invoiceNumber")), float(invoice.get("total") or 0)
     name = quotes._contact(estimate)["name"]
-    if client.get("auto_send_invoices") is False:
+    owner_off = not payments.may_auto_send(invoice)
+    if owner_off or client.get("auto_send_invoices") is False:
         _notify(NOTIFY_INVOICE, f"{number} is ready to send ({name})",
-                f"${total:,.2f} for mowing. Auto-send is off for this client, so it hasn't gone out.",
+                f"${total:,.2f} for mowing. Automatic sending is off{'' if owner_off else ' for this client'}, "
+                "so it hasn't gone out.",
                 invoice["id"])
         return
     first = quotes._first_name(name)

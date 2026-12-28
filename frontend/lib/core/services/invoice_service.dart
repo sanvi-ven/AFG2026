@@ -147,16 +147,26 @@ class InvoiceService {
     return doc.id;
   }
 
+  /// what to tell the owner after an invoice is made from a job or estimate
+  static Future<String> autoSendNote() async =>
+      await OwnerSettingsService.autoSendInvoicesNow()
+          ? 'Sending it to the client.'
+          : 'Not sent: automatic sending is off.';
+
   /// best-effort: send the client their new invoice with its pay link, by
   /// text or email. Without online payment set up, it's the plain "ready"
-  /// text (only if they opted in). Never throws or blocks.
-  static void notifyInvoiceReady(Invoice invoice) {
-    unawaited(_sendOrNotify(invoice));
+  /// text (only if they opted in). [automatic] = nobody chose to send this
+  /// one, so it needs the owner's "Send invoices automatically" setting.
+  /// Never throws or blocks.
+  static void notifyInvoiceReady(Invoice invoice, {bool automatic = true}) {
+    unawaited(_sendOrNotify(invoice, automatic));
   }
 
-  static Future<void> _sendOrNotify(Invoice invoice) async {
+  static Future<void> _sendOrNotify(Invoice invoice, bool automatic) async {
+    if (automatic && !await OwnerSettingsService.autoSendInvoicesNow()) return;
     try {
-      final result = await InvoicePaymentService.send(invoice.id);
+      final result =
+          await InvoicePaymentService.send(invoice.id, automatic: automatic);
       if (result.configured) return;
     } catch (_) {
       // couldn't reach the backend: the text below goes through it too, so

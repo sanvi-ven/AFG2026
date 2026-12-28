@@ -231,14 +231,19 @@ class ReminderCheckService {
       final clientName = ClientProfileService.displayNameFor(clients, invoice.clientId);
       final client = _findClient(clients, invoice.clientId);
 
-      await NotificationService.create(
-        recipientRole: 'client',
-        recipientId: invoice.clientId,
-        type: NotificationType.invoiceOverdue,
-        title: 'Invoice reminder',
-        body: 'Invoice ${invoice.invoiceNumber} for \$${invoice.total.toStringAsFixed(2)} is still outstanding.',
-        relatedId: invoice.id,
-      );
+      // automatic sending off (or this invoice is from before it was turned
+      // on): only the owner hears about it
+      final tellClient = ownerSettings.mayAutoSend(invoice.createdAt);
+      if (tellClient) {
+        await NotificationService.create(
+          recipientRole: 'client',
+          recipientId: invoice.clientId,
+          type: NotificationType.invoiceOverdue,
+          title: 'Invoice reminder',
+          body: 'Invoice ${invoice.invoiceNumber} for \$${invoice.total.toStringAsFixed(2)} is still outstanding.',
+          relatedId: invoice.id,
+        );
+      }
       await NotificationService.create(
         recipientRole: 'owner',
         recipientId: ownerNotificationRecipientId,
@@ -250,10 +255,12 @@ class ReminderCheckService {
       // the reminder with a pay link, once online payment is set up;
       // otherwise the plain email and text
       var sentWithLink = false;
-      try {
-        sentWithLink = (await InvoicePaymentService.send(invoice.id, reminder: true)).configured;
-      } catch (_) {}
-      if (!sentWithLink && client != null && client.email.trim().isNotEmpty) {
+      if (tellClient) {
+        try {
+          sentWithLink = (await InvoicePaymentService.send(invoice.id, reminder: true)).configured;
+        } catch (_) {}
+      }
+      if (tellClient && !sentWithLink && client != null && client.email.trim().isNotEmpty) {
         unawaited(CommsService.sendEmail(
           to: client.email.trim(),
           template: 'invoice-reminder',
@@ -264,7 +271,7 @@ class ReminderCheckService {
           },
         ));
       }
-      if (!sentWithLink && client != null && client.phoneNumber.trim().isNotEmpty && client.smsOptIn) {
+      if (tellClient && !sentWithLink && client != null && client.phoneNumber.trim().isNotEmpty && client.smsOptIn) {
         final phoneLine = businessPhone.isEmpty ? '' : ' Questions? Call $businessPhone.';
         unawaited(CommsService.sendSms(
           to: client.phoneNumber.trim(),

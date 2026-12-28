@@ -278,7 +278,10 @@ class EstimateService {
       );
     }
     await batch.commit();
-    if (notifyClient) InvoiceService.notifyInvoiceReady(invoice);
+    // the owner ticked "send", so it isn't automatic
+    if (notifyClient) {
+      InvoiceService.notifyInvoiceReady(invoice, automatic: false);
+    }
     return invoiceRef.id;
   }
 

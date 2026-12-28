@@ -1832,6 +1832,7 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
       text: (widget.initialSettings.cashDiscountPercent ??
               CashDiscount.defaultPercent)
           .toString());
+  late bool _autoSendInvoices = widget.initialSettings.autoSendInvoices;
   late final _seasonStartController =
       TextEditingController(text: widget.initialSettings.serviceSeasonStart);
   late final _seasonEndController =
@@ -1937,6 +1938,9 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
         cashDiscountPercent: _cashDiscountOn
             ? double.tryParse(_cashDiscountController.text.trim())
             : null,
+        autoSendInvoicesSince: _autoSendInvoices
+            ? widget.initialSettings.autoSendInvoicesSince ?? DateTime.now()
+            : null,
         serviceSeasonStart: ServiceSeason.parse(
                 _seasonStartController.text, null)
             .startText,
@@ -2022,6 +2026,18 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _autoSendInvoices,
+                  onChanged: (value) =>
+                      setState(() => _autoSendInvoices = value),
+                  title: const Text('Send invoices automatically'),
+                  subtitle: const Text(
+                      'Off: clients never get an invoice or an unpaid '
+                      'reminder unless you send it yourself. On: new invoices '
+                      'and reminders go out by themselves. Invoices made '
+                      'before you turn it on are never sent automatically.'),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: _cashDiscountOn,
