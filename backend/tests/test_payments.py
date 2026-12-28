@@ -287,7 +287,8 @@ saved = store["client_autopay"]["c1"]
 check("on once paid, consent kept", saved["status"] == "on" and saved["label"] == "Visa ending 4242"
       and len(notes()) == 2)
 consent = store["autopay_consents"][saved["consentId"]]
-check("the agreement is on record", consent["ip"] == "1.2.3.4" and "3-day notice" in consent["text"]
+check("the agreement is on record", consent["ip"] == "1.2.3.4" and "$200 or less is made 3 days later" in consent["text"]
+      and consent["limit"] == saved["limit"] == 200
       and consent["endedAt"] is None and consent["copyVia"] == "email", consent)
 copies = [e for e in emails if "copy of what you agreed to" in e[2]]
 check("the client got one copy with the exact words", len(copies) == 1 and consent["text"] in copies[0][2]
@@ -352,7 +353,7 @@ check("next invoice goes back to a pay link", "autopayStatus" not in inv("i6") a
 
 def autopay_on(method="card"):
     store["client_autopay"]["c1"] = {"id": "c1", "status": "on", "customerId": "cus_1", "paymentMethodId": "pm_9",
-                                     "method": method, "label": "Chase account ending 6789", "failures": 0}
+                                     "method": method, "label": "Chase account ending 6789", "failures": 0, "limit": 200}
 
 
 # bank autopay
@@ -409,6 +410,18 @@ for label, value in (("never set", None), ("turned on after this invoice was mad
     check(f"{label}: no automatic invoice or reminder, no charge", not any(x["sent"] for x in r) and not emails
           and all(x["configured"] for x in r) and not inv().get("autopayStatus"), r)
     check(f"{label}: the owner can still send it", pay.send_invoice("i1", automatic=False)["sent"] and len(emails) == 1)
+
+# ---------- notice: 3 days up to the limit, 10 full days above it ----------
+for total, method, limit, days in ((200.0, "bank", 200, 3), (200.01, "bank", 200, 11), (195.0, "card", 200, 11),
+                                   (45.0, "card", 200, 3), (45.0, "bank", None, 11)):
+    reset(origin="mowing", total=total)
+    autopay_on(method)
+    store["client_autopay"]["c1"]["limit"] = limit
+    pay.send_invoice("i1")
+    on = inv()["autopayChargeOn"].astimezone(BUSINESS_TZ)
+    check(f"${total} by {method}, limit {limit}: charged {days} days later",
+          (on.date() - datetime.now(BUSINESS_TZ).date()).days == days and f"{on:%B} {on.day}" in emails[-1][2],
+          (on, emails[-1][2]))
 
 # ---------- agreement records survive turning off and signing up again ----------
 reset(origin="mowing")

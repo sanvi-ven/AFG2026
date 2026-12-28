@@ -29,7 +29,8 @@ of order.
 
 Autopay (mowing invoices only): the client opts in on the pay page, and it
 starts once that payment clears. After that each mowing invoice is sent first,
-then charged AUTOPAY_NOTICE_DAYS later by `charge_due` (hourly, from the
+then charged AUTOPAY_NOTICE_DAYS later (AUTOPAY_LONG_NOTICE_DAYS when it's over
+the limit the client agreed to) by `charge_due` (hourly, from the
 lead-outbox timer), with an idempotency key per invoice so it can't be
 charged twice. Two failures in a row turn it off.
 
@@ -63,6 +64,11 @@ AUTOPAY = "client_autopay"
 CONSENTS = "autopay_consents"
 CONSENT_KEEP = timedelta(days=731)  # Nacha: keep each authorization 2 years after it ends
 AUTOPAY_NOTICE_DAYS = 3       # days between sending the invoice and charging it
+# Reg E (12 CFR 1005.10(d)): 10 days' notice when the amount varies, unless the
+# client chose to get that only outside a range. The limit is saved with each
+# agreement, so changing it here only affects new ones.
+AUTOPAY_LONG_NOTICE_DAYS = 10
+AUTOPAY_LIMIT = 200.0
 AUTOPAY_MAX_FAILURES = 2
 CHARGE_HOURS = (9, 18)        # only charge during the business day
 STUCK_AFTER = timedelta(minutes=30)
@@ -277,8 +283,10 @@ def autopay_active(client_id: str) -> Optional[dict]:
 def consent_text(business: str) -> str:
     return (f"Turn on autopay. I authorize {business} to charge the payment method I use today for each of my future "
             f"mowing invoices, for the full amount of that invoice, which can change from one invoice to the next. "
-            f"{business} sends me each invoice first and charges it {AUTOPAY_NOTICE_DAYS} days later, and I agree to "
-            f"that {AUTOPAY_NOTICE_DAYS}-day notice. Bank payments are charged the cash price and cards the regular "
+            f"{business} sends me each invoice first. A charge of ${AUTOPAY_LIMIT:,.0f} or less is made "
+            f"{AUTOPAY_NOTICE_DAYS} days later. I have the right to at least {AUTOPAY_LONG_NOTICE_DAYS} days' notice "
+            f"when the amount changes, and I choose to get that longer notice only for a charge over "
+            f"${AUTOPAY_LIMIT:,.0f}. Bank payments are charged the cash price and cards the regular "
             f"price. I can turn autopay off any time from any invoice's pay page or by contacting {business}. "
             f"{business} sends me a copy of this agreement.")
 
@@ -355,7 +363,7 @@ def _activate_autopay(invoice: dict, session: Any, method: str) -> None:
     record = {"id": session.id, "clientId": client_id, "invoiceId": invoice["id"],
               "invoiceNumber": _str(invoice.get("invoiceNumber")), "method": method, "label": _label(saved),
               "startedAt": _now(), "endedAt": None, "endedBy": None, "keepUntil": None} \
-        | {k: consent.get(k) for k in ("text", "at", "ip", "userAgent")}
+        | {k: consent.get(k) for k in ("text", "limit", "at", "ip", "userAgent")}
     if _repo(CONSENTS).get_by_id(session.id) is None:
         _repo(CONSENTS).create_with_id(session.id, record)
     before = _autopay(client_id)
@@ -364,7 +372,7 @@ def _activate_autopay(invoice: dict, session: Any, method: str) -> None:
     _repo(AUTOPAY).create_with_id(client_id, {
         "clientId": client_id, "status": "on", "customerId": _id(session.customer), "paymentMethodId": saved.id,
         "method": method, "label": _label(saved), "failures": 0, "onAt": _now(), "offAt": None, "offBy": None,
-        "consentId": session.id,
+        "consentId": session.id, "limit": record["limit"],
     })
     _repo(LINKS).update(invoice["id"], {"pendingAutopay": None})
     # the webhook and the client's return can both get here: tell people once
@@ -380,7 +388,7 @@ def _activate_autopay(invoice: dict, session: Any, method: str) -> None:
                 "Open the client, tap Autopay agreements, and send it to them.", invoice["id"])
     _notify(NOTIFY_PAID, f"{quotes._contact(_estimate_of(invoice))['name']} turned on autopay",
             f"Future mowing invoices are charged to their {_label(saved)}, {AUTOPAY_NOTICE_DAYS} days after each "
-            "one is sent.", invoice["id"])
+            f"one is sent ({AUTOPAY_LONG_NOTICE_DAYS} days if it's over ${AUTOPAY_LIMIT:,.0f}).", invoice["id"])
 
 
 # ---------- the client's page ----------
@@ -503,7 +511,8 @@ def start_checkout(token: str, method: str, autopay: bool = False, *, ip: str = 
         raise PaymentError("The payment page couldn't open. Please try again in a minute.", 502) from exc
     _repo(LINKS).update(invoice["id"], {
         "openSessionId": session.id,
-        "pendingAutopay": {"sessionId": session.id, "text": consent_text(quotes._business()["name"]), "at": _now(),
+        "pendingAutopay": {"sessionId": session.id, "text": consent_text(quotes._business()["name"]),
+                           "limit": AUTOPAY_LIMIT, "at": _now(),
                            "ip": ip[:64], "userAgent": user_agent[:300]} if autopay else None,
     })
     return {"url": session.url}
@@ -782,8 +791,14 @@ def read_event(payload: bytes, signature: str) -> Any:
 
 # ---------- charging autopay ----------
 
-def next_charge_date(now: Optional[datetime] = None) -> datetime:
-    local = (now or _now()).astimezone(BUSINESS_TZ) + timedelta(days=AUTOPAY_NOTICE_DAYS)
+def next_charge_date(amount: float, limit: Any, now: Optional[datetime] = None) -> datetime:
+    """`limit` is the one in the client's own agreement; without one, every
+    charge gets the long notice"""
+    if amount <= float(limit or 0):
+        days = AUTOPAY_NOTICE_DAYS
+    else:
+        days = AUTOPAY_LONG_NOTICE_DAYS + 1  # charges run in the morning: a full 10 days, never 9 and a bit
+    local = (now or _now()).astimezone(BUSINESS_TZ) + timedelta(days=days)
     return local.replace(hour=CHARGE_HOURS[0], minute=0, second=0, microsecond=0)
 
 
@@ -939,9 +954,9 @@ def how_to_pay(invoice: dict) -> tuple[str, Optional[dict], Optional[datetime]]:
     url = pay_link(invoice["id"])
     saved = autopay_active(_str(invoice.get("clientId"))) if invoice.get("origin") == "mowing" else None
     if saved and state(invoice) == "open" and not invoice.get("autopayStatus"):
-        when = next_charge_date()
-        amount = _money(amount_due(invoice, _str(saved.get("method"))))
-        return (f"You're on autopay, so there's nothing to do. We'll charge {amount} to your {_str(saved['label'])} "
+        amount = amount_due(invoice, _str(saved.get("method")))
+        when = next_charge_date(amount, saved.get("limit"))
+        return (f"You're on autopay, so there's nothing to do. We'll charge {_money(amount)} to your {_str(saved['label'])} "
                 f"on {_day(when)}. See this invoice or turn off autopay here: {url}", saved, when)
     return f"Pay online by bank or card: {url}", None, None
 
