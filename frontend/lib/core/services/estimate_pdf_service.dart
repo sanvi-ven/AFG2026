@@ -12,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
 import '../../models/estimate.dart';
 import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
@@ -157,11 +158,12 @@ class EstimatePdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Expanded(
-                  child: estimate.isCleanup || estimate.isMowing
-                      ? EstimateFallCleanupPdf.billTo(
-                          client: client, fallbackClientId: estimate.clientId)
-                      : PdfLayoutHelpers.buildBillTo(
-                          client: client, fallbackClientId: estimate.clientId)),
+                  child: PdfLayoutHelpers.buildBillTo(
+                      client: client,
+                      fallbackClientId: estimate.clientId,
+                      property: estimate.property,
+                      several: PropertySplit.hasSeveral(estimate.services),
+                      template: estimate.isCleanup || estimate.isMowing)),
               pw.Expanded(
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -181,22 +183,8 @@ class EstimatePdfService {
           else if (estimate.isCleanup)
             ...EstimateFallCleanupPdf.body(estimate)
           else ...[
-            PdfLayoutHelpers.buildItemsTable(
-              headers: const <String>['Line Item', 'Amount'],
-              data: estimate.services.map((item) {
-                final lines = <String>[item.name];
-                if (item.description.isNotEmpty) lines.add(item.description);
-                if (item.isPerUnit) {
-                  lines.add(
-                      '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
-                }
-                return <Object>[
-                  lines.join('\n'),
-                  PdfLayoutHelpers.amountCell(
-                      item.price, estimate.cashDiscountPercent),
-                ];
-              }).toList(),
-            ),
+            ...PdfLayoutHelpers.lineItems(
+                estimate.services, estimate.cashDiscountPercent),
             pw.SizedBox(height: 14),
             pw.Align(
               alignment: pw.Alignment.centerRight,

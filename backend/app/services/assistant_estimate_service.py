@@ -20,6 +20,7 @@ from google.cloud import firestore as gcf
 
 from app.repositories.firestore_repository import FirestoreRepository
 from app.services import anchor_data_service as data
+from app.services import estimate_templates as templates
 from app.services.anchor_data_service import AnchorDataError, _clip, _get, _now, _str
 from app.services.estimate_templates import (
     TEMPLATES,
@@ -87,8 +88,69 @@ def _likely_duplicates(phone: str, email: str) -> list[dict]:
     return matches
 
 
+def _properties_in(properties: Any, address: str) -> list[dict]:
+    """ClientProperty.toMap() rows; `address`, when given too, is the first"""
+    if not properties:
+        return []
+    if not isinstance(properties, list) or len(properties) > 100:
+        raise AnchorDataError("properties must be a list of {address, name?, tenants?}.")
+    rows = list(properties)
+    if address and not any(isinstance(r, dict) and _str(r.get("address")).lower() == address.lower() for r in rows):
+        rows.insert(0, {"address": address})
+    out = []
+    for i, row in enumerate(rows):
+        place = _clip(_str(row.get("address")), 300) if isinstance(row, dict) else ""
+        if not place:
+            raise AnchorDataError(f"Property {i + 1} needs an address.")
+        out.append({
+            "id": "main" if i == 0 else f"p{uuid.uuid4().hex[:12]}", "address": place,
+            "name": _clip(_str(row.get("name")), 100),
+            "tenants": [{"name": _clip(_str(t.get("name")), 100), "phone": _clip(_str(t.get("phone")), 40),
+                         "email": _clip(_str(t.get("email")), 200)}
+                        for t in (row.get("tenants") or []) if isinstance(t, dict)],
+        })
+    return out
+
+
+def _place(client: dict, tpl_key: str, rows: list[dict], property_id: Optional[str]) -> tuple[list[dict], dict]:
+    """which of the client's properties a draft is for (the app's
+    _PropertyChoice.apply): one for the document, or one per line"""
+    known = {p["id"]: p["address"] for p in data.client_properties(client)}
+
+    def address_of(pid: str) -> str:
+        if pid not in known:
+            raise AnchorDataError(f"That client has no property {pid!r}. Their properties: "
+                                  + "; ".join(f"{k} = {v}" for k, v in known.items()))
+        return known[pid]
+
+    if templates.has_several_properties(rows):
+        if tpl_key != "standard":
+            raise AnchorDataError("A cleanup or mowing estimate is for one property: pass property_id for the "
+                                  "whole estimate and make one per property.")
+        fallback = _str(property_id)
+        tagged = []
+        for row in rows:
+            pid = _str(row.get("propertyId")) or fallback
+            if not pid:
+                raise AnchorDataError(f"{row['name']!r} needs a property_id too: give one on every line, or "
+                                      "property_id for the ones without.")
+            tagged.append(row | {"propertyId": pid, "propertyAddress": address_of(pid)})
+        return templates.normalize_properties(tagged)
+    if property_id:
+        return templates.normalize_properties(rows, _str(property_id), address_of(_str(property_id)))
+    separate = _str(client.get("billing_name")) or _str(client.get("billing_address"))
+    if len(known) > 1:
+        raise AnchorDataError("That client has several properties. Say which with property_id, or give each line "
+                              "its own. " + "; ".join(f"{k} = {v}" for k, v in known.items()))
+    if separate and known:
+        pid = next(iter(known))
+        return templates.normalize_properties(rows, pid, known[pid])
+    return templates.normalize_properties(rows)
+
+
 def create_client(first_name: str, last_name: str = "", phone: str = "", email: str = "",
-                  address: str = "", from_request_id: Optional[str] = None, force: bool = False) -> dict:
+                  address: str = "", from_request_id: Optional[str] = None, force: bool = False,
+                  billing_name: str = "", billing_address: str = "", properties: Any = None) -> dict:
     request = None
     if from_request_id:
         request = _get("requests", from_request_id)
@@ -108,6 +170,9 @@ def create_client(first_name: str, last_name: str = "", phone: str = "", email: 
     if email and not _EMAIL_RE.match(email):
         raise AnchorDataError(f"{email!r} doesn't look like an email address.")
 
+    places = _properties_in(properties, address)
+    address = places[0]["address"] if places else address
+
     duplicates = _likely_duplicates(phone, email)
     if duplicates and not force:
         return {"created": False, "reason": "possible_duplicate", "possibleDuplicates": duplicates,
@@ -126,6 +191,9 @@ def create_client(first_name: str, last_name: str = "", phone: str = "", email: 
         "last_name": last_name,
         "phone_number": phone,
         "address": address,
+        "properties": places,
+        "billing_name": _clip(billing_name or "", 200),
+        "billing_address": _clip(billing_address or "", 300),
         # text consent can only come from the person: the requester's own
         # checkbox on the request form carries over, nothing else does
         "sms_opt_in": bool(request.get("smsOptIn")) if request else False,
@@ -169,7 +237,8 @@ def _services_in(services: Any) -> list[dict]:
             "unitPrice": unit_price,
             "quantity": quantity,
             "unit": _clip(_str(row.get("unit")), 30) or None,
-        })
+        } | ({"propertyId": _str(row.get("property_id") or row.get("propertyId"))}
+             if _str(row.get("property_id") or row.get("propertyId")) else {}))
     return out
 
 
@@ -306,7 +375,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
                           terms: Optional[str] = None, deposit_percent: Any = None,
                           source_request_id: Optional[str] = None,
                           external_id: Optional[str] = None, origin: Optional[str] = None,
-                          mowing: Any = None) -> dict:
+                          mowing: Any = None, property_id: Optional[str] = None) -> dict:
     from app.api.v1.routes.integrations import _create_once
 
     if origin == DIRECT_INVOICE_ORIGIN:
@@ -326,6 +395,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
     _check_mowing(tpl, rows, discount)
     disc = _discount_in(discount)
     deposit = _deposit_in(tpl, deposit_percent)
+    rows, place = _place(client, tpl.key, rows, property_id)
     total = _compute(tpl, rows, details, disc)
 
     if source_request_id:
@@ -384,6 +454,7 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         "createdBy": CREATED_BY_ASSISTANT,
         "sourceRequestId": source_request_id.strip() if source_request_id else None,
         "origin": origin,
+        **place,
     }
     created = _create_once("estimates", doc_id, record)
     if created:
@@ -400,7 +471,8 @@ _UNSET: Any = object()
 def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: Any = _UNSET,
                           services: Any = _UNSET, fall_cleanup: Any = _UNSET, discount: Any = _UNSET,
                           notes: Any = _UNSET, terms: Any = _UNSET, deposit_percent: Any = _UNSET,
-                          source_request_id: Any = _UNSET, mowing: Any = _UNSET) -> dict:
+                          source_request_id: Any = _UNSET, mowing: Any = _UNSET,
+                          property_id: Any = _UNSET) -> dict:
     doc = _draft_or_error(estimate_id)
     changes: dict[str, Any] = {}
     if doc.get("origin") == DIRECT_INVOICE_ORIGIN:
@@ -432,6 +504,14 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
         raise AnchorDataError("A standard estimate needs at least one line item.")
     if tpl.key == "mowing" and services is _UNSET and switching:
         rows = []
+    new_client = "clientId" in changes and changes["clientId"] != _str(doc.get("clientId"))
+    if new_client or switching or services is not _UNSET or property_id is not _UNSET:
+        if new_client or (property_id is not _UNSET and services is _UNSET):
+            rows = [templates.untag(r) for r in rows]  # the old client's, or being set for the whole draft
+        keep = None if new_client else _str(doc.get("propertyId")) or None
+        rows, place = _place(_client_or_error(changes.get("clientId") or _str(doc.get("clientId"))), tpl.key, rows,
+                             property_id if property_id is not _UNSET else keep)
+        changes.update(place)
     _check_mowing(tpl, rows, discount if discount is not _UNSET else (None if switching else doc.get("discount")))
     disc = _discount_in(discount) if discount is not _UNSET else doc.get("discount")
     if tpl.key == "mowing":

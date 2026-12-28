@@ -173,6 +173,13 @@
     });
   }
 
+  // "12 Maple St" above the first line of each property, when there are several
+  function placeRow(lines, i) {
+    var p = lines[i].property;
+    if (!p || (i && lines[i - 1].property === p)) return "";
+    return '<div class="row"><strong>' + esc(p) + "</strong></div>";
+  }
+
   function render() {
     var d = data, a = d.autopay, h = brand(d.business);
     document.title = "Invoice " + d.number + " from " + d.business.name;
@@ -197,9 +204,10 @@
     h += '<section class="card"><h2>' + (d.state === "open" ? "What it's for" : "Invoice " + esc(d.number)) + "</h2>";
     // a card receipt shows the regular prices that were charged, not the cash ones
     var byCard = d.state === "paid" && d.cashDiscountLabel && d.total > 0 && d.paid.amount === d.cardAmount;
-    d.lines.forEach(function (l) {
+    if (d.address) h += '<p class="muted small">' + esc(d.address) + "</p>";
+    d.lines.forEach(function (l, i) {
       var price = byCard ? Math.sign(l.price) * Math.round(Math.abs(l.price) * d.cardAmount / d.total * 100) / 100 : l.price;
-      h += '<div class="row"><div><div>' + esc(l.name) + "</div>" +
+      h += placeRow(d.lines, i) + '<div class="row"><div><div>' + esc(l.name) + "</div>" +
         (l.description ? '<div class="muted small">' + esc(l.description) + "</div>" : "") +
         '</div><div class="price">' + money(price) + "</div></div>";
     });

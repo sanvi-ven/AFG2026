@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
+import 'scheduled_work_service.dart';
 import 'shared_snapshots.dart';
 
 /// characters used for claim codes; ambiguous-looking characters (0/O, 1/I) are excluded
@@ -58,6 +60,9 @@ class ClientProfileService {
         profile.lastName,
         profile.address,
         profile.email,
+        profile.billingName,
+        profile.billingAddress,
+        for (final p in profile.properties) ...[p.name, p.address],
       ].map((value) => value.trim().toLowerCase()).where((value) => value.isNotEmpty);
 
       for (final value in searchable) {
@@ -148,6 +153,9 @@ class ClientProfileService {
     required String address,
     String email = '',
     bool smsOptIn = false,
+    List<ClientProperty> properties = const [],
+    String billingName = '',
+    String billingAddress = '',
   }) async {
     final doc = _signupsCollection.doc();
     // a real email is saved for quotes and invoices only: the client still
@@ -171,14 +179,52 @@ class ClientProfileService {
       phoneNumber: phoneNumber.trim(),
       address: address.trim(),
       smsOptIn: smsOptIn,
+      properties: properties,
+      billingName: billingName.trim(),
+      billingAddress: billingAddress.trim(),
     );
 
     await doc.set({
       ...profile.toMap(),
+      ..._placesMap(properties, billingName, billingAddress),
       'created_at': FieldValue.serverTimestamp(),
     });
 
     return profile;
+  }
+
+  static Map<String, dynamic> _placesMap(List<ClientProperty> properties,
+          String billingName, String billingAddress) =>
+      {
+        'properties': [for (final p in properties) p.toMap()],
+        'billing_name': billingName.trim(),
+        'billing_address': billingAddress.trim(),
+      };
+
+  /// owner action: a client's properties, tenants and billing address.
+  /// `address` always follows the first property, for everything that only
+  /// knows one address. Jobs already on the schedule pick up the change;
+  /// sent estimates and invoices keep the address they were sent with.
+  static Future<void> savePlaces({
+    required ClientProfile before,
+    required List<ClientProperty> properties,
+    required String billingName,
+    required String billingAddress,
+  }) async {
+    final address = properties.isEmpty ? '' : properties.first.address.trim();
+    final stored = properties.length == 1 && properties.first.isPlain
+        ? const <ClientProperty>[]
+        : properties;
+    await _signupsCollection.doc(before.signupId).set({
+      'address': address,
+      ..._placesMap(stored, billingName, billingAddress),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await ScheduledWorkService.syncProperties(
+      clientId: before.signupId,
+      before: before.allProperties,
+      after: before.copyWith(address: address, properties: stored).allProperties,
+    );
   }
 
   /// change a client's email, rejecting the change if another account already uses it

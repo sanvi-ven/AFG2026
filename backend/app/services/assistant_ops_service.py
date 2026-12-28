@@ -211,15 +211,16 @@ def _checklist(template_id: Optional[str]) -> list[dict]:
             if _str(i.get("label") if isinstance(i, dict) else i)]
 
 
-def _quick_estimate(client_id: str, services: Any) -> dict:
+def _quick_estimate(client_id: str, services: Any, property_id: Optional[str] = None) -> dict:
     """Quick Add Job: an already-approved estimate made on the spot
     (EstimateService.createApprovedEstimate), so the job has one behind it."""
     from app.services import assistant_estimate_service as drafts
 
-    drafts._client_or_error(client_id)
+    client = drafts._client_or_error(client_id)
     rows = drafts._services_in(services)
     if not rows:
         raise AnchorDataError("Give at least one service line, or schedule an approved estimate.")
+    rows, place = drafts._place(client, "standard", rows, property_id)
     now = _now()
     estimate_id = f"assistant-{uuid.uuid4().hex[:20]}"
     record = {
@@ -234,6 +235,7 @@ def _quick_estimate(client_id: str, services: Any) -> dict:
         "createdBy": drafts.CREATED_BY_ASSISTANT, "sourceRequestId": None, "origin": None,
         "cashDiscountPercent": templates.owner_cash_discount(
             FirestoreRepository("owner_settings").get_by_id("default")),
+        **place,
     }
     FirestoreRepository("estimates").create_with_id(estimate_id, record)
     return record
@@ -243,7 +245,9 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
                services: Any = None, team_id: Optional[str] = None, employee_ids: Optional[list] = None,
                repeat: Optional[str] = None, occurrences: int = 1,
                checklist_template_id: Optional[str] = None, note: str = "",
-               external_id: Optional[str] = None) -> dict:
+               external_id: Optional[str] = None, property_id: Optional[str] = None) -> dict:
+    if property_id and estimate_id:
+        raise AnchorDataError("property_id is only for a quick job; an estimate already says where it is.")
     if bool(estimate_id) == bool(client_id):
         raise AnchorDataError("Give estimate_id (schedule an approved estimate) or client_id + services "
                               "(a quick job), not both.")
@@ -288,12 +292,16 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
             if not selection.get("frequency"):
                 raise AnchorDataError("No mowing frequency is picked on that estimate yet.")
     else:
-        estimate = _quick_estimate(_str(client_id), services)
+        estimate = _quick_estimate(_str(client_id), services, property_id)
 
     client = _get("client_signups", _str(estimate.get("clientId"))) or {}
-    lines = billable_services(estimate)
-    total = _money(sum(float(s.get("price") or 0) for s in lines))
-    group_id = uuid.uuid4().hex[:20] if count > 1 else None
+    # one job per property the estimate covers (ScheduledWorkService.scheduleVisit)
+    parts = templates.split_by_property(billable_services(estimate), _str(estimate.get("propertyId")) or None,
+                                        _str(estimate.get("propertyAddress")))
+    if len(parts) * count > MAX_OCCURRENCES:
+        raise AnchorDataError(f"That would make {len(parts) * count} jobs; at most {MAX_OCCURRENCES} at a time.")
+    known = data.client_properties(client)
+    group_ids = [uuid.uuid4().hex[:20] if count > 1 else None for _ in parts]
     now = _now()
     job_ids = []
     repo = FirestoreRepository("scheduled_work")
@@ -302,19 +310,26 @@ def create_job(day: str, at: str, estimate_id: Optional[str] = None, client_id: 
             when = _add_months(first_when, n)
         else:
             when = first_when + timedelta(days=REPEAT_DAYS.get(repeat or "", 0) * n)
-        job_id = f"{prefix}-{n + 1}" if prefix else f"assistant-{uuid.uuid4().hex[:20]}"
-        repo.create_with_id(job_id, {
-            # ScheduledWork.toMap()
-            "id": job_id, "estimateId": estimate["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
-            "clientId": _str(estimate.get("clientId")), "services": lines, "total": total,
-            "scheduledDate": when, "status": "scheduled", "invoiceId": None, "teamId": team,
-            "employeeIds": people, "address": data._client_address(client),
-            "phoneNumber": _str(client.get("phone_number") or client.get("phone")),
-            "createdAt": now, "updatedAt": now, "archived": False, "recurringGroupId": group_id,
-            "reminderSentAt": None, "checklistItems": checklist, "routeOrder": None,
-            "createdBy": "assistant", "jobType": "mowing" if estimate.get("type") == "mowing" else None,
-        })
-        job_ids.append(job_id)
+        visit = uuid.uuid4().hex[:20] if len(parts) > 1 else None
+        for part, group_id in zip(parts, group_ids):
+            place = next((p for p in known if p["id"] == part["id"]), None) if part["id"] else \
+                (known[0] if known else None)
+            job_id = f"{prefix}-{len(job_ids) + 1}" if prefix else f"assistant-{uuid.uuid4().hex[:20]}"
+            repo.create_with_id(job_id, {
+                # ScheduledWork.toMap()
+                "id": job_id, "estimateId": estimate["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
+                "clientId": _str(estimate.get("clientId")), "services": part["lines"],
+                "total": _money(services_sum(part["lines"])),
+                "scheduledDate": when, "status": "scheduled", "invoiceId": None, "teamId": team,
+                "employeeIds": people,
+                "address": (place or {}).get("address") or part["address"] or data._client_address(client),
+                "propertyId": part["id"], "tenants": (place or {}).get("tenants") or [], "visitGroupId": visit,
+                "phoneNumber": _str(client.get("phone_number") or client.get("phone")),
+                "createdAt": now, "updatedAt": now, "archived": False, "recurringGroupId": group_id,
+                "reminderSentAt": None, "checklistItems": checklist, "routeOrder": None,
+                "createdBy": "assistant", "jobType": "mowing" if estimate.get("type") == "mowing" else None,
+            })
+            job_ids.append(job_id)
     FirestoreRepository("estimates").update(estimate["id"], {
         "isScheduled": True, "scheduledWorkId": job_ids[0], "updatedAt": now})
     if _clip(note or ""):

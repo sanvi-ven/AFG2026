@@ -159,6 +159,22 @@ def _client_address(doc: dict) -> str:
     return ""
 
 
+def client_properties(doc: dict) -> list[dict]:
+    """every place we work on for a client (ClientProfile.allProperties): the
+    stored list, the first always at the client's `address`; just that
+    address for a client with no list"""
+    address = _client_address(doc)
+    rows = [r for r in (doc.get("properties") or []) if isinstance(r, dict)]
+    if not rows:
+        return [{"id": "main", "name": "", "address": address, "tenants": []}] if address else []
+    return [{
+        "id": _str(r.get("id")), "name": _str(r.get("name")),
+        "address": (address if i == 0 and address else _str(r.get("address"))),
+        "tenants": [{"name": _str(t.get("name")), "phone": _str(t.get("phone")), "email": _str(t.get("email"))}
+                    for t in (r.get("tenants") or []) if isinstance(t, dict)],
+    } for i, r in enumerate(rows)]
+
+
 def _client_names() -> dict[str, str]:
     return {_str(c.get("id")): _client_name(c) for c in _all("client_signups")}
 
@@ -173,6 +189,8 @@ def _services(doc: dict) -> list[dict]:
     rows = doc.get("services") or []
     return [
         {"name": _str(s.get("name")), "price": s.get("price")}
+        | ({"propertyId": _str(s.get("propertyId")), "propertyAddress": _str(s.get("propertyAddress"))}
+           if s.get("propertyId") else {})
         for s in rows
         if isinstance(s, dict)
     ]
@@ -185,6 +203,10 @@ def _client_out(doc: dict) -> dict:
         "email": _str(doc.get("email")).lower(),
         "phone": _str(doc.get("phone_number") or doc.get("phone")),
         "address": _client_address(doc),
+        # who's billed when it isn't the client's own name / property
+        "billingName": _str(doc.get("billing_name")) or None,
+        "billingAddress": _str(doc.get("billing_address")) or None,
+        "properties": client_properties(doc),
         "smsOptIn": bool(doc.get("sms_opt_in", doc.get("smsOptIn", False))),
         "hasLogin": bool(_str(doc.get("uid"))),
         "archived": bool(doc.get("archived", False)),
@@ -202,6 +224,9 @@ def _job_out(doc: dict, names: dict[str, str], teams: dict[str, str]) -> dict:
         "scheduledDate": _iso(doc.get("scheduledDate")),
         "status": _str(doc.get("status")) or "scheduled",
         "address": _str(doc.get("address")),
+        "propertyId": _str(doc.get("propertyId")) or None,
+        "tenants": [{"name": _str(t.get("name")), "phone": _str(t.get("phone"))}
+                    for t in (doc.get("tenants") or []) if isinstance(t, dict)],
         "phone": _str(doc.get("phoneNumber")),
         "services": _services(doc),
         "total": doc.get("total", 0),
@@ -224,6 +249,9 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         "status": _str(doc.get("status")) or "pending",
         "total": doc.get("total", 0),
         "services": _services(doc),
+        # one property for the whole estimate; null when each line has its own
+        "propertyId": _str(doc.get("propertyId")) or None,
+        "propertyAddress": _str(doc.get("propertyAddress")) or None,
         "changeRequestMessage": _str(doc.get("changeRequestMessage")) or None,
         "isScheduled": bool(doc.get("isScheduled", False)),
         "convertedToInvoice": bool(doc.get("convertedToInvoice", False)),
@@ -334,7 +362,9 @@ def search_clients(query: str, include_archived: bool = False, limit: int = 25) 
         client = _client_out(doc)
         if client["archived"] and not include_archived:
             continue
-        haystack = " ".join([client["name"], client["email"], client["address"]]).lower()
+        haystack = " ".join([client["name"], client["email"], client["address"], client["billingName"] or "",
+                             client["billingAddress"] or "",
+                             *(f"{p['name']} {p['address']}" for p in client["properties"])]).lower()
         phone_digits = re.sub(r"\D", "", client["phone"])
         if needle in haystack or (len(digits) >= 4 and digits in phone_digits):
             matches.append(client)

@@ -364,16 +364,24 @@ def list_estimate_templates() -> list[dict]:
 @mcp.tool()
 @_audited
 def create_client(first_name: str, last_name: str = "", phone: str = "", email: str = "",
-                  address: str = "", from_request_id: Optional[str] = None, force: bool = False) -> dict:
+                  address: str = "", from_request_id: Optional[str] = None, force: bool = False,
+                  billing_name: str = "", billing_address: str = "",
+                  properties: Optional[list[dict[str, Any]]] = None) -> dict:
     """Add a client (no app login; they can claim one later). With
     from_request_id, any detail you leave blank is copied from that quote
     request, including whether the requester agreed to texts; otherwise text
     consent is recorded as NOT given. Sends nothing.
 
+    For a landlord, house flipper or anyone billed somewhere other than the
+    property: the client is whoever pays. billing_address is where they're
+    billed and billing_name a company name; properties lists the places we
+    work on, [{address, name?, tenants?: [{name, phone, email}]}].
+
     If a client with the same phone or email exists, nothing is created and
     the matches come back (created: false) — use one of them, or ask the
     owner and pass force=true if it really is a different person."""
-    return drafts.create_client(first_name, last_name, phone, email, address, from_request_id, force)
+    return drafts.create_client(first_name, last_name, phone, email, address, from_request_id, force,
+                                billing_name, billing_address, properties)
 
 
 @mcp.tool()
@@ -385,7 +393,8 @@ def create_estimate_draft(client_id: str, template: str = "standard",
                           terms: Optional[str] = None, deposit_percent: Optional[float] = None,
                           source_request_id: Optional[str] = None,
                           external_id: Optional[str] = None,
-                          mowing: Optional[dict[str, Any]] = None) -> dict:
+                          mowing: Optional[dict[str, Any]] = None,
+                          property_id: Optional[str] = None) -> dict:
     """Draft an estimate for the owner to review. The client can't see it and
     nothing is sent; the owner gets an in-app notification and sends it from
     the app. It gets its EST number now.
@@ -400,33 +409,41 @@ def create_estimate_draft(client_id: str, template: str = "standard",
     mowing: for template 'mowing' only (per-mow prices, season dates) — see
       list_estimate_templates. A mowing estimate takes no discount; its services are one-time work billed with the first mow.
     discount: {type: 'flat'|'percent', value}.
+    property_id: which of the client's properties (get_client lists them) this
+      is for; needed when they have several. To cover several on one standard
+      estimate, put property_id on each line instead. Cleanup and mowing
+      estimates are for one property each.
     notes: shown to the client. terms: omit for the template's default.
     deposit_percent: 0-100, standard only. Omit for no deposit.
     source_request_id: the quote request this answers; it's marked converted
       when the owner sends the estimate.
     external_id: a stable id so a retry doesn't make a second draft."""
     return drafts.create_estimate_draft(client_id, template, services, fall_cleanup, discount, notes,
-                                        terms, deposit_percent, source_request_id, external_id, mowing=mowing)
+                                        terms, deposit_percent, source_request_id, external_id, mowing=mowing,
+                                        property_id=property_id)
 
 
 @mcp.tool()
 @_audited
 def draft_invoice(client_id: str, services: list[dict[str, Any]],
                   discount: Optional[dict[str, Any]] = None, notes: str = "", terms: str = "",
-                  source_request_id: Optional[str] = None, external_id: Optional[str] = None) -> dict:
+                  source_request_id: Optional[str] = None, external_id: Optional[str] = None,
+                  property_id: Optional[str] = None) -> dict:
     """Draft an invoice for work that never had an estimate (contract work,
     extra work done on the spot). The client can't see it and nothing is
     sent: the owner reviews it in the app and taps Create Invoice, which
     makes the real invoice (INV-####) and files an approved estimate behind
     it so numbering and records stay in order. It takes its number now.
 
-    services: [{name, price, description?, quantity?, unit?, unit_price?}].
+    services: [{name, price, description?, quantity?, unit?, unit_price?,
+      property_id?}]. property_id: as in create_estimate_draft (one for the
+      whole invoice, or one per line to cover several properties).
     discount: {type: 'flat'|'percent', value}. notes: shown to the client.
     It's an estimate draft underneath (origin 'direct_invoice'), so change or
     delete it with update_estimate_draft / delete_estimate_draft."""
     return drafts.create_estimate_draft(client_id, "standard", services, None, discount, notes, terms,
                                         None, source_request_id, external_id,
-                                        origin=drafts.DIRECT_INVOICE_ORIGIN)
+                                        origin=drafts.DIRECT_INVOICE_ORIGIN, property_id=property_id)
 
 
 @mcp.tool()
@@ -438,7 +455,8 @@ def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, tem
                           notes: Optional[str] = None, terms: Optional[str] = None,
                           deposit_percent: Optional[float] = None, remove_deposit: bool = False,
                           source_request_id: Optional[str] = None,
-                          mowing: Optional[dict[str, Any]] = None) -> dict:
+                          mowing: Optional[dict[str, Any]] = None,
+                          property_id: Optional[str] = None) -> dict:
     """Change a draft that hasn't been sent yet. Only the fields you pass
     change; services, when given, replaces the whole list. fall_cleanup
     (used for both fall and spring cleanup) prices you leave out keep their current values. Switching template
@@ -447,7 +465,7 @@ def update_estimate_draft(estimate_id: str, client_id: Optional[str] = None, tem
     kwargs: dict[str, Any] = {}
     for name, value in [("client_id", client_id), ("template", template), ("services", services),
                         ("fall_cleanup", fall_cleanup), ("mowing", mowing), ("notes", notes), ("terms", terms),
-                        ("source_request_id", source_request_id)]:
+                        ("source_request_id", source_request_id), ("property_id", property_id)]:
         if value is not None:
             kwargs[name] = value
     if remove_discount:
@@ -477,11 +495,14 @@ def create_job(date: str, time: str, estimate_id: Optional[str] = None, client_i
                services: Optional[list[dict[str, Any]]] = None, team_id: Optional[str] = None,
                employee_ids: Optional[list[str]] = None, repeat: Optional[str] = None, occurrences: int = 1,
                checklist_template_id: Optional[str] = None, note: str = "",
-               external_id: Optional[str] = None) -> dict:
+               external_id: Optional[str] = None, property_id: Optional[str] = None) -> dict:
     """Schedule a job. Either estimate_id (an approved, not-yet-scheduled
     estimate; the job carries its line items and total) or client_id +
     services [{name, price, description?}] for a quick job, which files an
     approved estimate behind it with the next EST number, like Quick Add Job.
+
+    property_id: for a quick job, which of the client's properties (get_client
+    lists them). An estimate covering several properties makes one job for each.
 
     date YYYY-MM-DD, time like 09:00 or 2:30 PM (business local time).
     Assign with team_id OR employee_ids (not both), or leave unassigned.
@@ -490,7 +511,7 @@ def create_job(date: str, time: str, estimate_id: Optional[str] = None, client_i
     note: a staff-only internal note on the (first) job. external_id makes a
     retry safe. Texts nobody."""
     return ops.create_job(date, time, estimate_id, client_id, services, team_id, employee_ids, repeat,
-                          occurrences, checklist_template_id, note, external_id)
+                          occurrences, checklist_template_id, note, external_id, property_id)
 
 
 @mcp.tool()

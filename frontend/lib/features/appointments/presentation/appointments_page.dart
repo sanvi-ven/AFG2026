@@ -16,6 +16,7 @@ import '../../../core/services/mowing_service.dart';
 import '../../../core/services/scheduled_work_service.dart';
 import '../../../core/services/team_service.dart';
 import '../../../core/state/client_session.dart';
+import '../../../models/client_property.dart';
 import '../../../models/client_profile.dart';
 import '../../../models/employee_profile.dart';
 import '../../../models/internal_note.dart';
@@ -24,6 +25,7 @@ import '../../../models/scheduled_work.dart';
 import '../../../models/team.dart';
 import '../../../shared/utils/list_highlight_controller.dart';
 import '../../../shared/utils/stream_cache.dart';
+import '../../../shared/widgets/property_widgets.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/archived_badge.dart';
 import '../../../shared/widgets/google_calendar_booking_button.dart';
@@ -99,21 +101,65 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   }
 
   Future<void> _convertToInvoice(ScheduledWork work) async {
+    // an estimate covering several properties made one job for each: they
+    // all go on the same invoice
+    List<ScheduledWork> jobs;
+    try {
+      jobs = await ScheduledWorkService.visitGroup(work);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to convert to invoice: $error')));
+      return;
+    }
+    if (!mounted || jobs.isEmpty) return;
+    if (jobs.length > 1) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Invoice ${jobs.length} properties together?'),
+          content: Text([
+            for (final job in jobs)
+              '${job.address}: \$${job.total.toStringAsFixed(2)}'
+                  '${job.isCompleted ? '' : ' (not marked done)'}',
+          ].join('\n')),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Make one invoice')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     setState(() => _convertingWorkId = work.id);
     try {
       final invoiceNumber = work.estimateNumber;
       final sourceEstimate = await EstimateService.fetchById(work.estimateId);
 
+      final placed = PropertySplit.normalize(
+        [for (final job in jobs) ...job.services],
+        work.propertyId == null
+            ? null
+            : PropertyRef(id: work.propertyId!, address: work.address),
+      );
+
       final invoiceId = await InvoiceService.createInvoiceFromEstimate(
         invoiceNumber: invoiceNumber,
         clientId: work.clientId,
-        services: work.services,
+        services: placed.lines,
+        property: placed.property,
         sourceEstimateId: work.estimateId,
         notes: sourceEstimate?.notes ?? '',
         terms: sourceEstimate?.terms ?? '',
       );
-      await ScheduledWorkService.markInvoiced(
-          workId: work.id, invoiceId: invoiceId);
+      for (final job in jobs) {
+        await ScheduledWorkService.markInvoiced(
+            workId: job.id, invoiceId: invoiceId);
+      }
       await EstimateService.markConverted(
           estimateId: work.estimateId, invoiceId: invoiceId);
       final sentNote = await InvoiceService.autoSendNote();
@@ -892,6 +938,7 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
                   clientId: work.clientId,
                   address: work.address,
                 ),
+                TenantContacts(tenants: work.tenants),
                 const SizedBox(height: 8),
                 SegmentedButton<bool>(
                   segments: const [

@@ -3,6 +3,7 @@ library;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../models/client_property.dart';
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import '../../models/mowing.dart';
@@ -44,6 +45,10 @@ class EstimateService {
           season.detailsField:
               details?.season == season ? details!.toMap() : null,
       };
+
+  /// which property it's for; null clears it (see PropertySplit.normalize)
+  static Map<String, dynamic> _propertyFields(PropertyRef? property) =>
+      {'propertyId': property?.id, 'propertyAddress': property?.address};
 
   static String _formatEstimateNumber(int n) =>
       'EST-${n.toString().padLeft(4, '0')}';
@@ -124,6 +129,7 @@ class EstimateService {
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
     MowingDetails? mowing,
+    PropertyRef? property,
   }) async {
     final now = DateTime.now();
     final cashDiscount = draft.cashDiscountPercent ??
@@ -132,6 +138,7 @@ class EstimateService {
       {
         'cashDiscountPercent': cashDiscount,
         'type': type,
+        ..._propertyFields(property),
         'services': services.map((item) => item.toMap()).toList(),
         'total': _totalFor(services, fallCleanup, discount, mowing),
         'mowing': mowing?.toMap(),
@@ -168,6 +175,7 @@ class EstimateService {
     String terms = '',
     EstimateDiscount? discount,
     bool notifyClient = true,
+    PropertyRef? property,
   }) async {
     final estimateNumber = await consumeNextEstimateNumber();
     return _writeDirectInvoice(
@@ -179,6 +187,7 @@ class EstimateService {
       terms: terms,
       discount: discount,
       notifyClient: notifyClient,
+      property: property,
     );
   }
 
@@ -191,6 +200,7 @@ class EstimateService {
     String terms = '',
     EstimateDiscount? discount,
     bool notifyClient = true,
+    PropertyRef? property,
   }) {
     return _writeDirectInvoice(
       estimateRef: _collection.doc(draft.id),
@@ -201,6 +211,7 @@ class EstimateService {
       terms: terms,
       discount: discount,
       notifyClient: notifyClient,
+      property: property,
       existing: draft,
     );
   }
@@ -215,6 +226,7 @@ class EstimateService {
     required EstimateDiscount? discount,
     required bool notifyClient,
     Estimate? existing,
+    PropertyRef? property,
   }) async {
     if (services.isEmpty) {
       throw Exception('Add at least one line item.');
@@ -246,6 +258,7 @@ class EstimateService {
       sentAt: now,
       origin: EstimateOrigin.directInvoice,
       cashDiscountPercent: cashDiscount,
+      property: property,
     );
     // billableServices carries the discount as a trailing negative line, so
     // the invoice totals to exactly the estimate's discounted total
@@ -264,6 +277,7 @@ class EstimateService {
       terms: terms.trim(),
       origin: EstimateOrigin.directInvoice,
       cashDiscountPercent: cashDiscount,
+      property: property,
     );
 
     final batch = _firestore.batch()
@@ -343,6 +357,7 @@ class EstimateService {
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
     MowingDetails? mowing,
+    PropertyRef? property,
   }) async {
     final now = DateTime.now();
     final total = _totalFor(services, fallCleanup, discount, mowing);
@@ -371,6 +386,7 @@ class EstimateService {
       mowing: mowing,
       discount: discount,
       cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
+      property: property,
     );
 
     await doc.set(estimate.toMap());
@@ -387,6 +403,7 @@ class EstimateService {
     required String estimateNumber,
     required String clientId,
     required List<InvoiceServiceItem> services,
+    PropertyRef? property,
   }) async {
     final now = DateTime.now();
     final total = services.fold<double>(
@@ -405,6 +422,7 @@ class EstimateService {
       convertedToInvoice: false,
       revisionNumber: 1,
       cashDiscountPercent: await OwnerSettingsService.cashDiscountNow(),
+      property: property,
     );
 
     await doc.set(estimate.toMap());
@@ -438,6 +456,7 @@ class EstimateService {
     FallCleanupDetails? fallCleanup,
     EstimateDiscount? discount,
     MowingDetails? mowing,
+    PropertyRef? property,
   }) async {
     final now = DateTime.now();
     final total = _totalFor(services, fallCleanup ?? estimate.fallCleanup,
@@ -459,6 +478,7 @@ class EstimateService {
       {
         'services': services.map((item) => item.toMap()).toList(),
         'total': total,
+        ..._propertyFields(property),
         'status': InvoiceStatus.pending,
         'revisionNumber': estimate.revisionNumber + 1,
         'resentAt': now,
@@ -515,12 +535,14 @@ class EstimateService {
     EstimateDiscount? discount,
     String? type,
     MowingDetails? mowing,
+    PropertyRef? property,
   }) async {
     final total = _totalFor(services, fallCleanup, discount, mowing);
     await _collection.doc(estimateId).set(
       {
         'services': services.map((item) => item.toMap()).toList(),
         'total': total,
+        ..._propertyFields(property),
         'notes': notes.trim(),
         'terms': terms.trim(),
         'depositPercent': depositPercent,

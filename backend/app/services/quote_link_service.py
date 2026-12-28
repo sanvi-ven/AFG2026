@@ -238,6 +238,34 @@ def _contact(estimate: dict) -> dict:
     }
 
 
+def bill_to_lines(client: dict, address: str, doc: dict, *, template: bool = False) -> list[str]:
+    """PdfLayoutHelpers.billToLines: who pays and where they're billed, then
+    where the work is when that's somewhere else"""
+    name, email = _client_name(client), _real_email(client.get("email")) or ""
+    billing_name, billing_address = _str(client.get("billing_name")), _str(client.get("billing_address"))
+    billed = billing_address or address
+    several = templates.has_several_properties(doc.get("services") or [])
+    service = "" if several else (_str(doc.get("propertyAddress")) if doc.get("propertyId") else address)
+    lines = [billing_name or name]
+    if billing_name and billing_name != name:
+        lines.append(f"Attn: {name}")
+    if billing_name or billing_address or not template:
+        lines.append(billed)
+    if not template:
+        lines.append(_str(client.get("phone_number") or client.get("phone")))
+    lines.append(email)
+    if service and (template or service != billed):
+        lines.append(f"Service address: {service}")
+    return [line for line in lines if line]
+
+
+def grouped_lines(lines: list[dict], out: Any) -> list[dict]:
+    """line items for a web page, in property order, each carrying the
+    address to show above it when the document covers several properties"""
+    return [out(line) | ({"property": group["address"]} if group["address"] else {})
+            for group in templates.property_groups(lines) for line in group["lines"]]
+
+
 def _conversation(contact: dict, estimate: dict) -> list[dict]:
     """every logged text/email with this client, oldest first"""
     rows: dict[str, dict] = {}
@@ -536,8 +564,8 @@ def _lines_with_descriptions(estimate: dict) -> list[dict]:
                     lines.append({"name": option["name"], "description": option["description"],
                                   "price": option["price"], "group": group["title"]})
     one_time = template.key == "mowing"
-    lines += [_line_out(s) | ({"oneTime": True} if one_time else {})
-              for s in (estimate.get("services") or []) if isinstance(s, dict)]
+    lines += [s | ({"oneTime": True} if one_time else {})
+              for s in grouped_lines(estimate.get("services") or [], _line_out)]
     return lines
 
 
@@ -596,7 +624,10 @@ def public_view(token: str, preview: bool = False) -> dict:
         "revision": int(estimate.get("revisionNumber") or 1),
         "date": _iso(estimate.get("sentAt") or estimate.get("createdAt")),
         "template": template.key, "templateName": template.name,
-        "client": {"name": contact["name"], "firstName": _first_name(contact["name"]), "address": contact["address"]},
+        "client": {"name": contact["name"], "firstName": _first_name(contact["name"]),
+                   # where the work is; with several, each group of lines says
+                   "address": "" if templates.has_several_properties(estimate.get("services") or [])
+                   else _str(estimate.get("propertyAddress")) or contact["address"]},
         "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
         "depositPercent": estimate.get("depositPercent"), "expiresAt": _iso(link.get("expiresAt")),
         # prices are cash prices; the page shows the regular price under each
@@ -619,7 +650,7 @@ def public_view(token: str, preview: bool = False) -> dict:
     view |= {
         "groups": template.public_groups(details),
         "picks": template.public_picks(details) if details is not None else {},
-        "lines": [_line_out(s) for s in (estimate.get("services") or []) if isinstance(s, dict)],
+        "lines": grouped_lines(estimate.get("services") or [], _line_out),
         "linesTitle": "Additional work" if template.key in templates.CLEANUPS else "Services",
         **_public_info(template, details),  # mowing overrides linesTitle
         "discount": {"type": discount.get("type"), "value": discount.get("value"),
@@ -1031,15 +1062,8 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     summary = _summary(estimate)
     total = float(approval.get("total", summary["total"]))
 
-    email = _real_email(client.get("email"))
     if client:
-        bill_to = [_client_name(client)]
-        if fall_cleanup or mowing:
-            bill_to += [email] if email else []
-            bill_to += [f"Service address: {contact['address']}"] if contact["address"] else []
-        else:
-            phone = _str(client.get("phone_number") or client.get("phone"))
-            bill_to += [x for x in [contact["address"], phone, email] if x]
+        bill_to = bill_to_lines(client, contact["address"], estimate, template=fall_cleanup or mowing)
     else:
         bill_to = [contact["name"]] + ([contact["address"]] if contact["address"] else [])
 
@@ -1060,6 +1084,10 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
         "status": status[:1].upper() + status[1:],
         "billTo": bill_to,
         "items": _item_rows(estimate.get("services") or [], estimate.get("cashDiscountPercent")),
+        "itemGroups": [{"label": g["address"], "subtotal": templates.services_sum(g["lines"]) if g["id"] else None,
+                        "items": _item_rows(g["lines"], estimate.get("cashDiscountPercent"))}
+                       for g in templates.property_groups(estimate.get("services") or [])]
+        if templates.has_several_properties(estimate.get("services") or []) else None,
         "cashDiscount": {"regular": templates.regular_price(total, estimate["cashDiscountPercent"]),
                          "label": templates.cash_discount_label(estimate["cashDiscountPercent"]),
                          "amount": templates.cash_discount_amount(total, estimate["cashDiscountPercent"])}

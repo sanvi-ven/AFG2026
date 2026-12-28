@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'checklist_template.dart';
+import 'client_property.dart';
 import 'invoice.dart';
 
 /// represents scheduled work orders from approved estimates
@@ -29,6 +30,9 @@ class ScheduledWork {
     this.jobType,
     this.skipReason,
     this.paymentHold = false,
+    this.propertyId,
+    this.tenants = const [],
+    this.visitGroupId,
   });
 
   final String id;
@@ -77,6 +81,20 @@ class ScheduledWork {
   /// unpaid mowing invoices, so per the policy the crew doesn't mow until one
   /// is paid. Lifts by itself once one is marked paid.
   final bool paymentHold;
+
+  /// which of the client's properties this is at; null = their own address
+  final String? propertyId;
+
+  /// who lives there, copied in like [address] so the crew can call them
+  final List<PropertyTenant> tenants;
+
+  /// shared by the jobs made together from one estimate covering several
+  /// properties: they go on one invoice (see appointments_page)
+  final String? visitGroupId;
+
+  /// " at 12 Maple St" for messages to a client with several properties
+  String get atAddress =>
+      propertyId == null || address.isEmpty ? '' : ' at $address';
 
   /// check if this work is scheduled
   bool get isScheduled => status == ScheduledWorkStatus.scheduled;
@@ -136,6 +154,9 @@ class ScheduledWork {
       jobType: (map['jobType'] as String?)?.trim(),
       skipReason: (map['skipReason'] as String?)?.trim(),
       paymentHold: map['paymentHold'] as bool? ?? false,
+      propertyId: (map['propertyId'] as String?)?.trim(),
+      tenants: PropertyTenant.listFrom(map['tenants']),
+      visitGroupId: (map['visitGroupId'] as String?)?.trim(),
     );
   }
 
@@ -164,6 +185,9 @@ class ScheduledWork {
       'routeOrder': routeOrder,
       'jobType': jobType,
       'skipReason': skipReason,
+      'propertyId': propertyId,
+      'tenants': [for (final t in tenants) t.toMap()],
+      'visitGroupId': visitGroupId,
     };
   }
 }

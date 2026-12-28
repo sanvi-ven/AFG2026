@@ -4,6 +4,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/checklist_template.dart';
+import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
+import '../../models/estimate.dart';
 import '../../models/invoice.dart';
 import '../../models/scheduled_work.dart';
 import 'client_profile_service.dart';
@@ -156,10 +159,6 @@ class ScheduledWorkService {
     });
   }
 
-  /// mint a shared group key to stamp on every job created in one recurring
-  /// batch — not a real doc, just a unique string.
-  static String newRecurringGroupId() => _collection.doc().id;
-
   /// all jobs belonging to one recurring batch, sorted by date
   static Stream<List<ScheduledWork>> watchSeries(String recurringGroupId) {
     return _collection.where('recurringGroupId', isEqualTo: recurringGroupId.trim()).sharedSnapshots().map((snapshot) {
@@ -230,6 +229,8 @@ class ScheduledWorkService {
     String? recurringGroupId,
     List<ChecklistItem> checklistItems = const [],
     String? jobType,
+    String? propertyId,
+    List<PropertyTenant> tenants = const [],
   }) async {
     final now = DateTime.now();
     final doc = _collection.doc();
@@ -251,10 +252,123 @@ class ScheduledWorkService {
       recurringGroupId: recurringGroupId,
       checklistItems: checklistItems,
       jobType: jobType,
+      propertyId: propertyId,
+      tenants: tenants,
     );
 
     await doc.set(work.toMap());
     return doc.id;
+  }
+
+  /// put one visit of an estimate on the schedule: one job, or one per
+  /// property when it covers several (they share a [ScheduledWork.visitGroupId]
+  /// so they can go on one invoice). Returns the new ids. [recurringGroupIds]
+  /// maps a property id ('' for none) to its series, so each property's
+  /// repeats can be cancelled by themselves; missing ones are added to it.
+  static Future<List<String>> scheduleVisit({
+    required Estimate estimate,
+    required ClientProfile? client,
+    required DateTime date,
+    List<InvoiceServiceItem>? services,
+    double? total,
+    Map<String, String>? recurringGroupIds,
+    List<ChecklistItem> checklistItems = const [],
+    String? jobType,
+  }) async {
+    final now = DateTime.now();
+    final parts =
+        PropertySplit.jobs(services ?? estimate.billableServices, estimate.property);
+    final visitGroupId = parts.length > 1 ? _collection.doc().id : null;
+    final batch = _firestore.batch();
+    final ids = <String>[];
+    for (final part in parts) {
+      final ref = part.property;
+      final known = client?.allProperties ?? const <ClientProperty>[];
+      final property = ref == null
+          ? (known.isEmpty ? null : known.first)
+          : client?.propertyById(ref.id);
+      final doc = _collection.doc();
+      ids.add(doc.id);
+      batch.set(
+          doc,
+          ScheduledWork(
+            id: doc.id,
+            estimateId: estimate.id,
+            estimateNumber: estimate.estimateNumber,
+            clientId: estimate.clientId,
+            services: part.lines,
+            total: parts.length > 1 ? part.subtotal : total ?? estimate.total,
+            scheduledDate: date,
+            status: ScheduledWorkStatus.scheduled,
+            address: property?.address ?? ref?.address ?? client?.address ?? '',
+            phoneNumber: client?.phoneNumber ?? '',
+            createdAt: now,
+            updatedAt: now,
+            recurringGroupId: recurringGroupIds?.putIfAbsent(
+                ref?.id ?? '', () => _collection.doc().id),
+            checklistItems: checklistItems,
+            jobType: jobType,
+            propertyId: ref?.id,
+            tenants: property?.tenants ?? const [],
+            visitGroupId: visitGroupId,
+          ).toMap());
+    }
+    await batch.commit();
+    return ids;
+  }
+
+  /// the jobs made together with [work] for one estimate covering several
+  /// properties (including itself), leaving out cancelled and billed ones
+  static Future<List<ScheduledWork>> visitGroup(ScheduledWork work) async {
+    final groupId = work.visitGroupId;
+    if (groupId == null || groupId.isEmpty) return [work];
+    final snapshot =
+        await _collection.where('visitGroupId', isEqualTo: groupId).get();
+    final jobs = [
+      for (final doc in snapshot.docs)
+        ScheduledWork.fromMap({...doc.data(), 'id': doc.id}),
+    ].where((j) => !j.isArchived && !j.isInvoiced).toList()
+      ..sort((a, b) => a.address.compareTo(b.address));
+    return jobs;
+  }
+
+  /// an address or tenant change reaches the client's jobs still to be done
+  static Future<void> syncProperties({
+    required String clientId,
+    required List<ClientProperty> before,
+    required List<ClientProperty> after,
+  }) async {
+    String key(ClientProperty p) => '${p.toMap()}';
+    final changed = [
+      for (var i = 0; i < after.length; i++)
+        if (!before.any((b) => key(b) == key(after[i]))) after[i],
+    ];
+    if (changed.isEmpty || before.isEmpty) return;
+    final snapshot = await _collection
+        .where('clientId', isEqualTo: clientId)
+        .where('status', isEqualTo: ScheduledWorkStatus.scheduled)
+        .get();
+    final batch = _firestore.batch();
+    var count = 0;
+    for (final doc in snapshot.docs) {
+      final work = ScheduledWork.fromMap({...doc.data(), 'id': doc.id});
+      if (work.isArchived) continue;
+      // a job with no property is at the address the client had then
+      final id = work.propertyId ??
+          (work.address == before.first.address ? before.first.id : null);
+      final property = changed.where((p) => p.id == id).firstOrNull;
+      if (property == null) continue;
+      batch.set(
+          doc.reference,
+          {
+            'address': property.address,
+            'tenants': [for (final t in property.tenants) t.toMap()],
+            'updatedAt': DateTime.now(),
+          },
+          SetOptions(merge: true));
+      count++;
+    }
+    if (count > 0) await batch.commit();
   }
 
   /// employee action: toggle one checklist item's done state on a job.
@@ -295,7 +409,7 @@ class ScheduledWorkService {
     final work = ScheduledWork.fromMap({...data, 'id': workId});
     unawaited(_notifyClient(
       work.clientId,
-      (businessName) => '$businessName: Your appointment (Est #${work.estimateNumber}) has been rescheduled to '
+      (businessName) => '$businessName: Your appointment (Est #${work.estimateNumber})${work.atAddress} has been rescheduled to '
           '${DateFormat('MM/dd/yyyy').format(work.scheduledDate)} at '
           '${DateFormat('h:mm a').format(work.scheduledDate)}. Reply STOP to opt out.',
     ));
@@ -425,7 +539,7 @@ class ScheduledWorkService {
     final work = ScheduledWork.fromMap({...data, 'id': workId});
     unawaited(_notifyClient(
       work.clientId,
-      (businessName) => '$businessName: Your appointment (Est #${work.estimateNumber}) has been completed. '
+      (businessName) => '$businessName: Your appointment (Est #${work.estimateNumber})${work.atAddress} has been completed. '
           'Thank you for choosing $businessName! Reply STOP to opt out.',
     ));
   }

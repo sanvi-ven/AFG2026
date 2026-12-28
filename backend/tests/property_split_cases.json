@@ -1,0 +1,288 @@
+[
+ {
+  "name": "nothing tagged: one job for the whole document",
+  "lines": [
+   [
+    "Mow",
+    null,
+    45.0
+   ],
+   [
+    "Discount",
+    null,
+    -5.0
+   ]
+  ],
+  "document": "a",
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "Mow",
+      45.0
+     ],
+     [
+      "Discount",
+      -5.0
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "two properties, no discount",
+  "lines": [
+   [
+    "Mow",
+    "a",
+    45.0
+   ],
+   [
+    "Trim",
+    "b",
+    60.0
+   ],
+   [
+    "Edge",
+    "a",
+    20.0
+   ]
+  ],
+  "document": null,
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "Mow",
+      45.0
+     ],
+     [
+      "Edge",
+      20.0
+     ]
+    ]
+   ],
+   [
+    "b",
+    [
+     [
+      "Trim",
+      60.0
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "discount split by price",
+  "lines": [
+   [
+    "Mulch",
+    "a",
+    300.0
+   ],
+   [
+    "Mow",
+    "b",
+    100.0
+   ],
+   [
+    "Discount (10%)",
+    null,
+    -40.0
+   ]
+  ],
+  "document": null,
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "Mulch",
+      300.0
+     ],
+     [
+      "Discount (10%)",
+      -30.0
+     ]
+    ]
+   ],
+   [
+    "b",
+    [
+     [
+      "Mow",
+      100.0
+     ],
+     [
+      "Discount (10%)",
+      -10.0
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "odd cent goes to the last property",
+  "lines": [
+   [
+    "A",
+    "a",
+    10.0
+   ],
+   [
+    "B",
+    "b",
+    10.0
+   ],
+   [
+    "C",
+    "c",
+    10.0
+   ],
+   [
+    "Discount",
+    null,
+    -10.0
+   ]
+  ],
+  "document": null,
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "A",
+      10.0
+     ],
+     [
+      "Discount",
+      -3.33
+     ]
+    ]
+   ],
+   [
+    "b",
+    [
+     [
+      "B",
+      10.0
+     ],
+     [
+      "Discount",
+      -3.33
+     ]
+    ]
+   ],
+   [
+    "c",
+    [
+     [
+      "C",
+      10.0
+     ],
+     [
+      "Discount",
+      -3.34
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "half a cent rounds away from zero",
+  "lines": [
+   [
+    "A",
+    "a",
+    10.0
+   ],
+   [
+    "B",
+    "b",
+    10.0
+   ],
+   [
+    "Discount",
+    null,
+    -0.05
+   ]
+  ],
+  "document": null,
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "A",
+      10.0
+     ],
+     [
+      "Discount",
+      -0.03
+     ]
+    ]
+   ],
+   [
+    "b",
+    [
+     [
+      "B",
+      10.0
+     ],
+     [
+      "Discount",
+      -0.02
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "free property takes none of the discount",
+  "lines": [
+   [
+    "A",
+    "a",
+    0.0
+   ],
+   [
+    "B",
+    "b",
+    50.0
+   ],
+   [
+    "Discount",
+    null,
+    -5.0
+   ]
+  ],
+  "document": null,
+  "jobs": [
+   [
+    "a",
+    [
+     [
+      "A",
+      0.0
+     ]
+    ]
+   ],
+   [
+    "b",
+    [
+     [
+      "B",
+      50.0
+     ],
+     [
+      "Discount",
+      -5.0
+     ]
+    ]
+   ]
+  ]
+ }
+]

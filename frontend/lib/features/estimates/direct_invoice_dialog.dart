@@ -31,6 +31,7 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
   List<ClientProfile> _knownClients = const [];
   List<ClientProfile> _suggestions = const [];
   ClientProfile? _client;
+  final _place = _PropertyChoice();
   String _nextNumber = '';
   bool _notifyClient = false; // starts ticked if automatic sending is on
   bool _isSaving = false;
@@ -75,7 +76,10 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
 
   void _onClientQuery(String value) {
     setState(() {
-      if (_client != null && value.trim() != _client!.fullName) _client = null;
+      if (_client != null && value.trim() != _client!.fullName) {
+        _client = null;
+        _place.reset(null, _rows);
+      }
       _suggestions = value.trim().isEmpty
           ? const []
           : ClientProfileService.searchProfiles(
@@ -89,6 +93,7 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
   void _pickClient(ClientProfile profile) {
     setState(() {
       _client = profile;
+      _place.reset(profile, _rows);
       _clientController.text = profile.fullName;
       _suggestions = const [];
     });
@@ -126,6 +131,10 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
       return;
     }
 
+    final placed = _place.apply(services,
+        allowSeveral: true, onError: (error) => setState(() => _error = error));
+    if (placed == null) return;
+
     setState(() {
       _isSaving = true;
       _error = null;
@@ -133,7 +142,8 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
     try {
       final invoiceId = await EstimateService.createDirectInvoice(
         clientId: client.signupId,
-        services: services,
+        services: placed.lines,
+        property: placed.property,
         notes: _notesController.text,
         terms: _termsController.text,
         discount: _discount.discount,
@@ -200,14 +210,22 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
                     ListTile(
                       dense: true,
                       title: Text(profile.fullName),
-                      subtitle: Text([profile.phoneNumber, profile.address]
+                      subtitle: Text([profile.phoneNumber, profile.placesSummary]
                           .where((s) => s.trim().isNotEmpty)
                           .join(' · ')),
                       onTap: () => _pickClient(profile),
                     ),
                   const SizedBox(height: 12),
+                  PropertyDropdown(
+                    options: _place.options,
+                    value: _place.valueFor(allowSeveral: true),
+                    allowSeveral: true,
+                    onChanged: (value) =>
+                        setState(() => _place.select(value, _rows)),
+                  ),
                   _ServiceRowList(
                     rows: _rows,
+                    properties: _place.lineOptions(allowSeveral: true),
                     catalog: catalog,
                     onRemove: (index) {
                       if (_rows.length == 1) return;
@@ -221,7 +239,7 @@ class _DirectInvoiceDialogState extends State<_DirectInvoiceDialog> {
                     child: TextButton.icon(
                       onPressed: _isSaving
                           ? null
-                          : () => setState(() => _rows.add(_ServiceRowController())),
+                          : () => setState(() => _rows.add(_place.newRow(_rows))),
                       icon: const Icon(Icons.add),
                       label: const Text('Add line'),
                     ),

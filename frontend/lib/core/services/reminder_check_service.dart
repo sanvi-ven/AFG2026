@@ -182,7 +182,7 @@ class ReminderCheckService {
       if (client != null && client.phoneNumber.trim().isNotEmpty && client.smsOptIn) {
         unawaited(CommsService.sendSms(
           to: client.phoneNumber.trim(),
-          body: '$businessName: This is a reminder that your appointment is scheduled for '
+          body: '$businessName: This is a reminder that your appointment${job.atAddress} is scheduled for '
               '${DateFormat('MM/dd/yyyy').format(job.scheduledDate)} at '
               '${DateFormat('h:mm a').format(job.scheduledDate)}. Reply STOP to opt out.',
         ));

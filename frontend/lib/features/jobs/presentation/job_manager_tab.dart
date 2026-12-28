@@ -9,6 +9,7 @@ import '../../../models/estimate.dart';
 import '../../../models/internal_note.dart';
 import '../../../models/scheduled_work.dart';
 import '../../../models/team.dart';
+import '../../../shared/widgets/property_widgets.dart';
 import '../../../shared/widgets/get_directions_button.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
 
@@ -82,21 +83,15 @@ class _JobManagerTabState extends State<JobManagerTab> {
     final scheduledDateTime = DateTime(day.year, day.month, day.day, hour);
     try {
       final client = await ClientProfileService.fetchBySignupId(estimate.clientId);
-      final workId = await ScheduledWorkService.createScheduledWork(
-        estimateId: estimate.id,
-        estimateNumber: estimate.estimateNumber,
-        clientId: estimate.clientId,
-        services: estimate.billableServices,
-        total: estimate.total,
-        scheduledDate: scheduledDateTime,
-        address: client?.address ?? '',
-        phoneNumber: client?.phoneNumber ?? '',
-      );
-      await EstimateService.markScheduled(estimateId: estimate.id, scheduledWorkId: workId);
+      final ids = await ScheduledWorkService.scheduleVisit(
+          estimate: estimate, client: client, date: scheduledDateTime);
+      await EstimateService.markScheduled(
+          estimateId: estimate.id, scheduledWorkId: ids.first);
       if (mounted) {
         final formatted = DateFormat('MMM d, h:mm a').format(scheduledDateTime);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${estimate.estimateNumber} scheduled for $formatted.')),
+          SnackBar(content: Text('${estimate.estimateNumber} scheduled for $formatted'
+              '${ids.length > 1 ? ' (${ids.length} jobs, one per property)' : ''}.')),
         );
       }
     } catch (error) {
@@ -662,6 +657,7 @@ class _JobDetailsSheet extends StatelessWidget {
             GetDirectionsButton(address: job.address),
             const SizedBox(height: 12),
           ],
+          TenantContacts(tenants: job.tenants),
           if (job.phoneNumber.isNotEmpty) ...[
             Row(
               children: [

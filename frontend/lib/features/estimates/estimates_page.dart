@@ -23,6 +23,7 @@ import '../../core/services/service_catalog_service.dart';
 import '../../core/state/client_session.dart';
 import '../../models/checklist_template.dart';
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
 import '../../models/common_service.dart';
 import '../../models/estimate.dart';
 import '../../models/estimate_template.dart';
@@ -34,6 +35,7 @@ import '../../shared/utils/stream_cache.dart';
 import '../../shared/widgets/app_scaffold.dart';
 import '../../shared/widgets/internal_notes_section.dart';
 import '../../shared/widgets/list_search_field.dart';
+import '../../shared/widgets/property_widgets.dart';
 import '../../shared/widgets/sort_control.dart';
 import '../clients/presentation/quick_add_client_dialog.dart';
 import '../../models/mowing.dart';
@@ -123,6 +125,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   List<ClientProfile> _knownClients = const [];
   List<ClientProfile> _clientSuggestions = const [];
   ClientProfile? _selectedClient;
+  final _place = _PropertyChoice();
   bool _isLoadingClientSuggestions = true;
   ListSortMode _sortMode = ListSortMode.newestFirst;
   final _listSearchController = TextEditingController();
@@ -187,6 +190,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 .toList();
             if (match.isNotEmpty) {
               _selectedClient = match.first;
+              _place.reset(match.first, _serviceRows);
               _clientSuggestions = const [];
             }
           }
@@ -262,7 +266,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   ///https://api.flutter.dev/flutter/widgets/TextEditingController-class.html
   void _addServiceRow() {
     setState(() {
-      _serviceRows.add(_ServiceRowController());
+      _serviceRows.add(_place.newRow(_serviceRows));
     });
   }
 
@@ -282,6 +286,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     if (_selectedClient != null && value.trim() != _selectedClient!.signupId) {
       setState(() {
         _selectedClient = null;
+        _place.reset(null, _serviceRows);
       });
     }
 
@@ -312,6 +317,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _clientIdController.text = profile.signupId;
     setState(() {
       _selectedClient = profile;
+      _place.reset(profile, _serviceRows);
       _clientSuggestions = const [];
     });
   }
@@ -364,6 +370,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _clientIdController.text = profile.signupId;
     setState(() {
       _selectedClient = profile;
+      _place.reset(profile, _serviceRows);
       _clientSuggestions = const [];
     });
   }
@@ -554,6 +561,14 @@ class _EstimatesPageState extends State<EstimatesPage> {
         }
         return;
       }
+      _place.client = existingClient;
+      final placed = _place.apply(
+        services,
+        allowSeveral: !isCleanup && !isMowing,
+        onError: (error) => ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error))),
+      );
+      if (placed == null) return;
 
       // Always advance the counter once per estimate created, regardless of
       // whether the owner overrode the suggested number below.
@@ -565,7 +580,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
       final newEstimateId = await EstimateService.createEstimate(
         estimateNumber: estimateNumber,
         clientId: clientId,
-        services: services,
+        services: placed.lines,
+        property: placed.property,
         notes: _notesController.text.trim(),
         terms: _termsController.text.trim(),
         depositPercent: _requireDeposit && !isCleanup && !isMowing
@@ -633,6 +649,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       setState(() {
         _estimateNumberController.text = nextPreview;
         _selectedClient = null;
+        _place.reset(null, _serviceRows);
         _clientSuggestions = const [];
       });
       if (isCleanup || isMowing) await _fillFallCleanupTerms();
@@ -754,6 +771,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
         initialDiscount: estimate.discount,
         initialFallCleanup: estimate.fallCleanup,
         initialMowing: estimate.mowing,
+        initialProperty: estimate.property,
+        client: ClientProfileService.findIn(_knownClients, estimate.clientId),
       ),
     );
     if (revised == null) {
@@ -765,6 +784,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       await EstimateService.reviseAndResendEstimate(
         estimate: estimate,
         services: revised.services,
+        property: revised.property,
         fallCleanup: revised.fallCleanup,
         discount: revised.mowing != null ? null : revised.discount,
         mowing: revised.mowing,
@@ -795,7 +815,10 @@ class _EstimatesPageState extends State<EstimatesPage> {
   Future<void> _editEstimate(Estimate estimate) async {
     final result = await showDialog<_EditEstimateResult>(
       context: context,
-      builder: (_) => _EditPendingEstimateDialog(estimate: estimate),
+      builder: (_) => _EditPendingEstimateDialog(
+        estimate: estimate,
+        client: ClientProfileService.findIn(_knownClients, estimate.clientId),
+      ),
     );
     if (result == null) {
       return;
@@ -806,6 +829,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       await EstimateService.updateEstimate(
         estimateId: estimate.id,
         services: result.services,
+        property: result.property,
         notes: result.notes,
         terms: result.terms,
         depositPercent: result.depositPercent,
@@ -841,6 +865,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       context: context,
       builder: (_) => _EditPendingEstimateDialog(
         estimate: draft,
+        client: client,
         reviewMode: true,
         clientName: ClientProfileService.displayNameFor(
             _knownClients, draft.clientId),
@@ -856,6 +881,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         await EstimateService.updateEstimate(
           estimateId: draft.id,
           services: result.services,
+          property: result.property,
           notes: result.notes,
           terms: result.terms,
           depositPercent: result.depositPercent,
@@ -875,6 +901,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         await EstimateService.finalizeDirectInvoiceDraft(
           draft: draft,
           services: result.services,
+          property: result.property,
           notes: result.notes,
           terms: result.terms,
           discount: result.discount,
@@ -893,6 +920,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         draft: draft,
         type: result.type,
         services: result.services,
+        property: result.property,
         notes: result.notes,
         terms: result.terms,
         depositPercent: result.depositPercent,
@@ -1085,33 +1113,21 @@ class _EstimatesPageState extends State<EstimatesPage> {
             .toList();
 
     setState(() => _schedulingEstimateId = estimate.id);
+    var jobCount = 0;
     try {
-      // Denormalize the client's address/phone onto the job record so employee
-      // screens never need read access to the client_signups collection.
+      // the address, phone and tenants are copied onto each job so employee
+      // screens never need read access to the client_signups collection
       final client =
           await ClientProfileService.fetchBySignupId(estimate.clientId);
-      final address = client?.address ?? '';
-      final phoneNumber = client?.phoneNumber ?? '';
-
-      if (recurrence.cadence == _RecurrenceCadence.none) {
-        final workId = await ScheduledWorkService.createScheduledWork(
-          estimateId: estimate.id,
-          estimateNumber: estimate.estimateNumber,
-          clientId: estimate.clientId,
-          services: estimate.billableServices,
-          total: estimate.total,
-          scheduledDate: scheduledDateTime,
-          address: address,
-          phoneNumber: phoneNumber,
-          checklistItems: checklistItems,
-        );
-        await EstimateService.markScheduled(
-            estimateId: estimate.id, scheduledWorkId: workId);
-      } else {
-        final groupId = ScheduledWorkService.newRecurringGroupId();
-        for (var n = 0; n < recurrence.occurrences; n++) {
-          final occurrenceDate =
-              recurrence.cadence == _RecurrenceCadence.monthly
+      final repeats = recurrence.cadence != _RecurrenceCadence.none;
+      final groupIds = repeats ? <String, String>{} : null;
+      for (var n = 0; n < (repeats ? recurrence.occurrences : 1); n++) {
+        final ids = await ScheduledWorkService.scheduleVisit(
+          estimate: estimate,
+          client: client,
+          date: !repeats
+              ? scheduledDateTime
+              : recurrence.cadence == _RecurrenceCadence.monthly
                   ? DateTime(
                       scheduledDateTime.year,
                       scheduledDateTime.month + n,
@@ -1120,24 +1136,14 @@ class _EstimatesPageState extends State<EstimatesPage> {
                       scheduledDateTime.minute,
                     )
                   : scheduledDateTime
-                      .add(Duration(days: recurrence.cadenceDays! * n));
-
-          final workId = await ScheduledWorkService.createScheduledWork(
-            estimateId: estimate.id,
-            estimateNumber: estimate.estimateNumber,
-            clientId: estimate.clientId,
-            services: estimate.billableServices,
-            total: estimate.total,
-            scheduledDate: occurrenceDate,
-            address: address,
-            phoneNumber: phoneNumber,
-            recurringGroupId: groupId,
-            checklistItems: checklistItems,
-          );
-          if (n == 0) {
-            await EstimateService.markScheduled(
-                estimateId: estimate.id, scheduledWorkId: workId);
-          }
+                      .add(Duration(days: recurrence.cadenceDays! * n)),
+          recurringGroupIds: groupIds,
+          checklistItems: checklistItems,
+        );
+        jobCount += ids.length;
+        if (n == 0) {
+          await EstimateService.markScheduled(
+              estimateId: estimate.id, scheduledWorkId: ids.first);
         }
       }
 
@@ -1145,8 +1151,11 @@ class _EstimatesPageState extends State<EstimatesPage> {
       final formatted =
           DateFormat('MMM d, yyyy · h:mm a').format(scheduledDateTime);
       final message = recurrence.cadence == _RecurrenceCadence.none
-          ? 'Work scheduled for $formatted.'
-          : '${recurrence.occurrences} jobs scheduled starting $formatted.';
+          ? (jobCount == 1
+              ? 'Work scheduled for $formatted.'
+              : '$jobCount jobs, one per property, scheduled for $formatted. '
+                  'Move any of them in Appointments.')
+          : '$jobCount jobs scheduled starting $formatted.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     } catch (error) {
@@ -1242,26 +1251,23 @@ class _EstimatesPageState extends State<EstimatesPage> {
     setState(() => _schedulingEstimateId = estimate.id);
     try {
       final client = await ClientProfileService.fetchBySignupId(estimate.clientId);
-      final groupId = ScheduledWorkService.newRecurringGroupId();
+      final groupIds = dates.length > 1 ? <String, String>{} : null;
       for (var n = 0; n < dates.length; n++) {
-        final workId = await ScheduledWorkService.createScheduledWork(
-          estimateId: estimate.id,
-          estimateNumber: estimate.estimateNumber,
-          clientId: estimate.clientId,
+        final ids = await ScheduledWorkService.scheduleVisit(
+          estimate: estimate,
+          client: client,
+          date: dates[n],
           // the first mow also carries the one-time work, so the crew sees it
           services: n == 0
               ? [...estimate.billableServices, ...estimate.services]
               : estimate.billableServices,
           total: estimate.total,
-          scheduledDate: dates[n],
-          address: client?.address ?? '',
-          phoneNumber: client?.phoneNumber ?? '',
-          recurringGroupId: dates.length > 1 ? groupId : null,
+          recurringGroupIds: groupIds,
           jobType: 'mowing',
         );
         if (n == 0) {
           await EstimateService.markScheduled(
-              estimateId: estimate.id, scheduledWorkId: workId);
+              estimateId: estimate.id, scheduledWorkId: ids.first);
         }
       }
       var note = '';
@@ -1417,6 +1423,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         sourceEstimateId: estimate.id,
         notes: estimate.notes,
         terms: estimate.terms,
+        property: estimate.property,
       );
       await EstimateService.markConverted(
           estimateId: estimate.id, invoiceId: invoiceId);
@@ -1479,6 +1486,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         sourceEstimateId: estimate.id,
         notes: estimate.notes,
         terms: estimate.terms,
+        property: estimate.property,
       );
       await EstimateService.markSecondVisitInvoiced(
           estimateId: estimate.id, invoiceId: invoiceId);
@@ -1591,6 +1599,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
               estimateNumberController: _estimateNumberController,
               clientIdController: _clientIdController,
               selectedClient: _selectedClient,
+              place: _place,
+              onPropertyChanged: (value) =>
+                  setState(() => _place.select(value, _serviceRows)),
               isLoadingClientSuggestions: _isLoadingClientSuggestions,
               clientSuggestions: _clientSuggestions,
               onClientIdChanged: _onClientSearchChanged,
@@ -1865,6 +1876,8 @@ class _OwnerEstimateForm extends StatelessWidget {
     required this.estimateNumberController,
     required this.clientIdController,
     required this.selectedClient,
+    required this.place,
+    required this.onPropertyChanged,
     required this.isLoadingClientSuggestions,
     required this.clientSuggestions,
     required this.onClientIdChanged,
@@ -1894,6 +1907,8 @@ class _OwnerEstimateForm extends StatelessWidget {
   final TextEditingController estimateNumberController;
   final TextEditingController clientIdController;
   final ClientProfile? selectedClient;
+  final _PropertyChoice place;
+  final ValueChanged<String?> onPropertyChanged;
   final bool isLoadingClientSuggestions;
   final List<ClientProfile> clientSuggestions;
   final ValueChanged<String> onClientIdChanged;
@@ -1996,7 +2011,7 @@ class _OwnerEstimateForm extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  '${selectedClient!.signupId} · ${selectedClient!.fullName}\n${selectedClient!.address.isEmpty ? 'Address unavailable' : selectedClient!.address}',
+                  '${selectedClient!.signupId} · ${selectedClient!.fullName}\n${selectedClient!.placesSummary.isEmpty ? 'Address unavailable' : selectedClient!.placesSummary}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -2030,6 +2045,13 @@ class _OwnerEstimateForm extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
+            PropertyDropdown(
+              options: place.options,
+              value: place.valueFor(
+                  allowSeveral: template == EstimateType.standard),
+              allowSeveral: template == EstimateType.standard,
+              onChanged: onPropertyChanged,
+            ),
             if (EstimateType.isCleanup(template)) ...[
               FallCleanupEditor(
                   key: ValueKey(template), controller: fallCleanupForm),
@@ -2060,6 +2082,8 @@ class _OwnerEstimateForm extends StatelessWidget {
               const SizedBox(height: 8),
               _ServiceRowList(
                 rows: serviceRows,
+                properties: place.lineOptions(
+                    allowSeveral: template == EstimateType.standard),
                 catalog: catalog,
                 onRemove: onRemoveService,
                 onReorder: onReorderService,
@@ -2391,7 +2415,10 @@ class _EstimateCard extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
                         fontWeight: FontWeight.w700)),
-              ClientInfoLine(client: client, clientId: estimate.clientId),
+              ClientInfoLine(
+                  client: client,
+                  clientId: estimate.clientId,
+                  address: estimate.property?.address),
               if (estimate.revisionNumber > 1) ...[
                 const SizedBox(height: 4),
                 Text(
@@ -2457,29 +2484,7 @@ class _EstimateCard extends StatelessWidget {
               else ...[
                 Text('Services', style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 6),
-                for (final item in estimate.services)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(child: Text(item.name)),
-                            Text(item.priceLabel),
-                          ],
-                        ),
-                        if (item.description.isNotEmpty)
-                          Text(item.description,
-                              style: Theme.of(context).textTheme.bodySmall),
-                        if (item.isPerUnit)
-                          Text(
-                            '${item.quantity} ${item.unit?.isEmpty ?? true ? 'unit(s)' : item.unit} × \$${item.unitPrice!.toStringAsFixed(2)}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-                  ),
+                LineItemsList(services: estimate.services),
                 const Divider(height: 16),
                 if (estimate.discountAmount > 0) ...[
                   Row(
@@ -3081,9 +3086,14 @@ class _RequestEstimateChangesDialogState
 /// revising a fall cleanup estimate
 class _ReviseEstimateResult {
   const _ReviseEstimateResult(
-      {required this.services, this.fallCleanup, this.discount, this.mowing});
+      {required this.services,
+      this.fallCleanup,
+      this.discount,
+      this.mowing,
+      this.property});
 
   final List<InvoiceServiceItem> services;
+  final PropertyRef? property;
   final FallCleanupDetails? fallCleanup;
   final MowingDetails? mowing;
 
@@ -3099,7 +3109,12 @@ class _ReviseEstimateDialog extends StatefulWidget {
     this.initialFallCleanup,
     this.initialDiscount,
     this.initialMowing,
+    this.initialProperty,
+    this.client,
   });
+
+  final PropertyRef? initialProperty;
+  final ClientProfile? client;
 
   final String estimateNumber;
   final int currentVersion;
@@ -3122,7 +3137,21 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
       ? null
       : MowingFormController(widget.initialMowing);
   late final _discount = _DiscountController(widget.initialDiscount);
+  late final _place = _PropertyChoice(
+      client: widget.client,
+      property: widget.initialProperty,
+      lines: widget.initialServices);
   bool _isSaving = false;
+
+  void _showError(String error) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(error)));
+
+  Widget _propertyPicker({required bool allowSeveral}) => PropertyDropdown(
+        options: _place.options,
+        value: _place.valueFor(allowSeveral: allowSeveral),
+        allowSeveral: allowSeveral,
+        onChanged: (value) => setState(() => _place.select(value, _rows)),
+      );
 
   @override
   void initState() {
@@ -3149,7 +3178,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
   }
 
   void _addRow() {
-    setState(() => _rows.add(_ServiceRowController()));
+    setState(() => _rows.add(_place.newRow(_rows)));
   }
 
   void _removeRow(int index) {
@@ -3182,9 +3211,12 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
         }
         oneTime.add(item);
       }
+      final placed =
+          _place.apply(oneTime, allowSeveral: false, onError: _showError);
+      if (placed == null) return;
       setState(() => _isSaving = true);
-      Navigator.of(context)
-          .pop(_ReviseEstimateResult(services: oneTime, mowing: mowing));
+      Navigator.of(context).pop(_ReviseEstimateResult(
+          services: placed.lines, property: placed.property, mowing: mowing));
       return;
     }
     final parsed = <InvoiceServiceItem>[];
@@ -3218,9 +3250,13 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
       return;
     }
 
+    final placed = _place.apply(parsed,
+        allowSeveral: fallCleanupForm == null, onError: _showError);
+    if (placed == null) return;
     setState(() => _isSaving = true);
     Navigator.of(context).pop(_ReviseEstimateResult(
-      services: parsed,
+      services: placed.lines,
+      property: placed.property,
       fallCleanup: fallCleanup,
       discount: _discount.discount,
     ));
@@ -3243,6 +3279,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _propertyPicker(allowSeveral: false),
                     MowingEditor(controller: _mowingForm!),
                     const SizedBox(height: 12),
                     Text('One-Time Work (optional)',
@@ -3268,6 +3305,7 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  _propertyPicker(allowSeveral: _fallCleanupForm == null),
                   if (_fallCleanupForm != null) ...[
                     FallCleanupEditor(
                         key: ValueKey(_fallCleanupForm!.season),
@@ -3282,6 +3320,8 @@ class _ReviseEstimateDialogState extends State<_ReviseEstimateDialog> {
                   ],
                   _ServiceRowList(
                     rows: _rows,
+                    properties: _place.lineOptions(
+                        allowSeveral: _fallCleanupForm == null),
                     catalog: catalog,
                     onRemove: _removeRow,
                     onReorder: (oldIndex, newIndex) => setState(
@@ -3341,7 +3381,11 @@ class _EditEstimateResult {
     this.discount,
     this.send = false,
     this.notifySms = false,
+    this.property,
   });
+
+  /// null = the client's own address, or each line has its own
+  final PropertyRef? property;
 
   /// the template ([EstimateType]); can only change in review mode
   final String type;
@@ -3378,7 +3422,10 @@ class _EditPendingEstimateDialog extends StatefulWidget {
     this.reviewMode = false,
     this.clientName,
     this.clientCanReceiveSms = false,
+    this.client,
   });
+
+  final ClientProfile? client;
 
   final Estimate estimate;
 
@@ -3417,7 +3464,23 @@ class _EditPendingEstimateDialogState
           ? FallCleanupFormController(widget.estimate.fallCleanup)
           : null;
   bool _notifySms = false;
+  late final _place = _PropertyChoice(
+      client: widget.client,
+      property: widget.estimate.property,
+      lines: widget.estimate.services);
   bool _isSaving = false;
+
+  bool get _isStandard => _fallCleanupForm == null && _mowingForm == null;
+
+  void _showError(String error) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(error)));
+
+  Widget _propertyPicker({required bool allowSeveral}) => PropertyDropdown(
+        options: _place.options,
+        value: _place.valueFor(allowSeveral: allowSeveral),
+        allowSeveral: allowSeveral,
+        onChanged: (value) => setState(() => _place.select(value, _rows)),
+      );
 
   /// review mode: switch templates the way the create form does, swapping
   /// in Fall Cleanup's policy terms when Terms is empty and clearing them
@@ -3483,7 +3546,7 @@ class _EditPendingEstimateDialogState
   }
 
   void _addRow() {
-    setState(() => _rows.add(_ServiceRowController()));
+    setState(() => _rows.add(_place.newRow(_rows)));
   }
 
   void _removeRow(int index) {
@@ -3514,9 +3577,13 @@ class _EditPendingEstimateDialogState
         }
         oneTime.add(item);
       }
+      final placed =
+          _place.apply(oneTime, allowSeveral: false, onError: _showError);
+      if (placed == null) return;
       setState(() => _isSaving = true);
       Navigator.of(context).pop(_EditEstimateResult(
-        services: oneTime,
+        services: placed.lines,
+        property: placed.property,
         notes: _notesController.text,
         terms: _termsController.text,
         depositPercent: null,
@@ -3558,9 +3625,13 @@ class _EditPendingEstimateDialogState
       return;
     }
 
+    final placed = _place.apply(parsed,
+        allowSeveral: _isStandard, onError: _showError);
+    if (placed == null) return;
     setState(() => _isSaving = true);
     Navigator.of(context).pop(_EditEstimateResult(
-      services: parsed,
+      services: placed.lines,
+      property: placed.property,
       notes: _notesController.text,
       terms: _termsController.text,
       depositPercent: _requireDeposit &&
@@ -3628,6 +3699,7 @@ class _EditPendingEstimateDialogState
                     ),
                     const SizedBox(height: 12),
                   ],
+                  _propertyPicker(allowSeveral: _isStandard),
                   if (_fallCleanupForm != null) ...[
                     FallCleanupEditor(
                         key: ValueKey(_fallCleanupForm!.season),
@@ -3647,6 +3719,8 @@ class _EditPendingEstimateDialogState
                   ...[
                     _ServiceRowList(
                       rows: _rows,
+                      properties:
+                          _place.lineOptions(allowSeveral: _isStandard),
                       catalog: catalog,
                       onRemove: _removeRow,
                       onReorder: (oldIndex, newIndex) => setState(
@@ -3817,7 +3891,12 @@ class _DraftEstimateCard extends StatelessWidget {
                   line.price == null ? 'Upon Request' : money.format(line.price)),
             for (final s in estimate.services) (s.name, s.priceLabel),
           ]
-        : [for (final s in estimate.services) (s.name, s.priceLabel)];
+        : [
+            for (final group in PropertySplit.groups(estimate.services))
+              for (final s in group.lines)
+                (group.property == null ? s.name : '${group.label}: ${s.name}',
+                    s.priceLabel),
+          ];
 
     return Container(
       decoration: BoxDecoration(
@@ -3863,6 +3942,9 @@ class _DraftEstimateCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(clientName, style: theme.textTheme.bodyLarge),
+              if (estimate.property != null)
+                Text(estimate.property!.address,
+                    style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),
               if (estimate.isCleanup && !fallCleanup!.hasPackage)
                 Text('Menu: the client picks a package when approving.',
@@ -4214,6 +4296,96 @@ class _DiscountEditor extends StatelessWidget {
   }
 }
 
+/// which property an estimate or invoice form is for: one of the client's,
+/// or "several" with each line picking its own (standard line items only)
+class _PropertyChoice {
+  _PropertyChoice(
+      {this.client,
+      PropertyRef? property,
+      List<InvoiceServiceItem> lines = const []})
+      : _used = [property, for (final line in lines) line.property],
+        _value =
+            PropertySplit.hasSeveral(lines) ? severalProperties : property?.id;
+
+  ClientProfile? client;
+
+  /// already on the document, even if since removed from the client
+  List<PropertyRef?> _used;
+  String? _value;
+
+  List<ClientProperty> get options =>
+      PropertyDropdown.optionsFor(client, _used);
+
+  String? valueFor({required bool allowSeveral}) {
+    final options = this.options;
+    if (allowSeveral && _value == severalProperties && options.length > 1) {
+      return severalProperties;
+    }
+    if (options.any((o) => o.id == _value)) return _value;
+    return options.isEmpty ? null : options.first.id;
+  }
+
+  /// the choices for each line's own picker; empty when lines don't have one
+  List<ClientProperty> lineOptions({required bool allowSeveral}) =>
+      valueFor(allowSeveral: allowSeveral) == severalProperties
+          ? options
+          : const [];
+
+  void select(String? value, List<_ServiceRowController> rows) {
+    if (value == severalProperties) {
+      final before = valueFor(allowSeveral: false);
+      for (final row in rows) {
+        row.propertyId ??= before;
+      }
+    }
+    _value = value;
+  }
+
+  void reset(ClientProfile? next, List<_ServiceRowController> rows) {
+    client = next;
+    _used = const [];
+    _value = null;
+    for (final row in rows) {
+      row.propertyId = null;
+    }
+  }
+
+  /// a blank line, for the same property as the one above it
+  _ServiceRowController newRow(List<_ServiceRowController> rows) =>
+      _ServiceRowController()
+        ..propertyId = rows.isEmpty ? null : rows.last.propertyId;
+
+  /// the lines and document property to save, or null after [onError]
+  ({List<InvoiceServiceItem> lines, PropertyRef? property})? apply(
+      List<InvoiceServiceItem> services,
+      {required bool allowSeveral,
+      required void Function(String error) onError}) {
+    final options = this.options;
+    PropertyRef? find(String? id) =>
+        options.where((o) => o.id == id).firstOrNull?.ref;
+    final value = valueFor(allowSeveral: allowSeveral);
+    if (value == severalProperties) {
+      final tagged = <InvoiceServiceItem>[];
+      for (final item in services) {
+        final ref = find(item.property?.id);
+        if (ref == null) {
+          onError('Pick a property for "${item.name}".');
+          return null;
+        }
+        tagged.add(item.withProperty(ref));
+      }
+      return PropertySplit.normalize(tagged, null);
+    }
+    final needed = options.length > 1 ||
+        (client?.hasSeparateBilling ?? false) ||
+        _used.any((ref) => ref != null);
+    return (
+      lines: [for (final item in services) item.withProperty(null)],
+      property: needed ? find(value) : null,
+    );
+  }
+}
+
 class _ServiceRowController {
   _ServiceRowController({
     String name = '',
@@ -4240,11 +4412,14 @@ class _ServiceRowController {
       quantity: item.quantity?.toString() ?? '',
       unit: item.unit ?? '',
       isPerUnit: item.isPerUnit,
-    );
+    )..propertyId = item.property?.id;
   }
 
   final TextEditingController nameController;
   final TextEditingController descriptionController;
+
+  /// which property this line is for, on a form covering several
+  String? propertyId;
 
   /// flat price, or price-per-unit when [isPerUnit] is true
   final TextEditingController priceController;
@@ -4307,6 +4482,8 @@ class _ServiceRowController {
       quantity:
           isPerUnit ? double.tryParse(quantityController.text.trim()) : null,
       unit: isPerUnit ? unitController.text.trim() : null,
+      // the address is filled in by _PropertyChoice.apply
+      property: PropertyRef.from(propertyId, ''),
     );
   }
 
@@ -4331,8 +4508,11 @@ class _ServiceRowList extends StatelessWidget {
     required this.catalog,
     required this.onRemove,
     required this.onReorder,
+    this.properties = const [],
   });
 
+  /// when not empty, each line picks which of these it's for
+  final List<ClientProperty> properties;
   final List<_ServiceRowController> rows;
   final List<CommonService> catalog;
   final void Function(int index) onRemove;
@@ -4357,6 +4537,7 @@ class _ServiceRowList extends StatelessWidget {
             row: rows[i],
             onRemove: () => onRemove(i),
             catalog: catalog,
+            properties: properties,
             reorderButtons: rows.length > 1
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
@@ -4393,8 +4574,11 @@ class _ServiceRowEditor extends StatefulWidget {
     required this.row,
     required this.onRemove,
     required this.catalog,
+    this.properties = const [],
     this.reorderButtons,
   });
+
+  final List<ClientProperty> properties;
 
   final _ServiceRowController row;
   final VoidCallback onRemove;
@@ -4490,6 +4674,11 @@ class _ServiceRowEditorState extends State<_ServiceRowEditor> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          PropertyDropdown(
+            options: widget.properties,
+            value: row.propertyId,
+            onChanged: (value) => setState(() => row.propertyId = value),
+          ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

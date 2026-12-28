@@ -7,7 +7,6 @@ library;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-import '../../models/client_profile.dart';
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import 'pdf_layout_helpers.dart';
@@ -46,35 +45,6 @@ class EstimateFallCleanupPdf {
     if (price == null) return 'Upon Request';
     if (zeroIsIncluded && price == 0) return 'Included';
     return PdfLayoutHelpers.currency.format(price);
-  }
-
-  /// Bill To with a service address line (the standard block lists the
-  /// address unlabeled alongside the phone number)
-  static pw.Widget billTo(
-      {required ClientProfile? client, required String fallbackClientId}) {
-    final lines = <String>[];
-    if (client != null) {
-      lines.add(client.fullName.trim().isEmpty
-          ? fallbackClientId
-          : client.fullName.trim());
-      if (client.email.trim().isNotEmpty) lines.add(client.email.trim());
-      if (client.address.trim().isNotEmpty) {
-        lines.add('Service address: ${client.address.trim()}');
-      }
-    } else {
-      lines.add('Client ID: $fallbackClientId');
-    }
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text('BILL TO',
-            style: pw.TextStyle(
-                fontSize: 10, fontWeight: pw.FontWeight.bold, color: _accent)),
-        pw.SizedBox(height: 4),
-        for (final line in lines)
-          pw.Text(line, style: const pw.TextStyle(fontSize: 11)),
-      ],
-    );
   }
 
   static pw.Widget sectionHeading(String title, String hint) =>

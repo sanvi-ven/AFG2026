@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'client_property.dart';
+
 /// represents an invoice with services items and payment status
 class Invoice {
   const Invoice({
@@ -24,6 +26,7 @@ class Invoice {
     this.autopayStatus,
     this.autopayChargeOn,
     this.autopayLabel,
+    this.property,
   });
 
   final String id;
@@ -74,6 +77,10 @@ class Invoice {
 
   /// "Visa ending 4242"
   final String? autopayLabel;
+
+  /// the one property this is for; null when it's the client's own address,
+  /// or when it covers several (then each line has its own)
+  final PropertyRef? property;
 
   /// a bank payment is clearing or an autopay charge is under way
   bool get isPaymentProcessing =>
@@ -145,6 +152,7 @@ class Invoice {
       autopayStatus: (map['autopayStatus'] as String?)?.trim(),
       autopayChargeOn: readOptionalDate(map['autopayChargeOn']),
       autopayLabel: (map['autopayLabel'] as String?)?.trim(),
+      property: PropertyRef.from(map['propertyId'], map['propertyAddress']),
     );
   }
 
@@ -168,6 +176,8 @@ class Invoice {
       'cashDiscountPercent': cashDiscountPercent,
       'paymentMethod': paymentMethod,
       'amountPaid': amountPaid,
+      'propertyId': property?.id,
+      'propertyAddress': property?.address,
     };
   }
 }
@@ -210,6 +220,7 @@ class InvoiceServiceItem {
     this.unitPrice,
     this.quantity,
     this.unit,
+    this.property,
   });
 
   final String name;
@@ -219,6 +230,19 @@ class InvoiceServiceItem {
   final double? unitPrice;
   final double? quantity;
   final String? unit;
+
+  /// set on every line of a document that covers several properties
+  final PropertyRef? property;
+
+  InvoiceServiceItem withProperty(PropertyRef? value) => InvoiceServiceItem(
+        name: name,
+        price: price,
+        description: description,
+        unitPrice: unitPrice,
+        quantity: quantity,
+        unit: unit,
+        property: value,
+      );
 
   bool get isPerUnit => unitPrice != null && quantity != null;
 
@@ -236,6 +260,7 @@ class InvoiceServiceItem {
       unitPrice: (map['unitPrice'] as num?)?.toDouble(),
       quantity: (map['quantity'] as num?)?.toDouble(),
       unit: (map['unit'] as String?)?.trim(),
+      property: PropertyRef.from(map['propertyId'], map['propertyAddress']),
     );
   }
 
@@ -247,6 +272,10 @@ class InvoiceServiceItem {
       'unitPrice': unitPrice,
       'quantity': quantity,
       'unit': unit,
+      if (property != null) ...{
+        'propertyId': property!.id,
+        'propertyAddress': property!.address,
+      },
     };
   }
 }

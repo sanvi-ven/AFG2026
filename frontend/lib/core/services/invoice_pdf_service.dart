@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
 import '../../models/invoice.dart';
 import '../../models/owner_settings.dart';
 import 'client_profile_service.dart';
@@ -128,7 +129,10 @@ class InvoicePdfService {
             children: [
               pw.Expanded(
                   child: PdfLayoutHelpers.buildBillTo(
-                      client: client, fallbackClientId: invoice.clientId)),
+                      client: client,
+                      fallbackClientId: invoice.clientId,
+                      property: invoice.property,
+                      several: PropertySplit.hasSeveral(invoice.services))),
               pw.Expanded(
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -143,22 +147,8 @@ class InvoicePdfService {
             ],
           ),
           pw.SizedBox(height: 18),
-          PdfLayoutHelpers.buildItemsTable(
-            headers: const <String>['Line Item', 'Amount'],
-            data: invoice.services.map((item) {
-              final lines = <String>[item.name];
-              if (item.description.isNotEmpty) lines.add(item.description);
-              if (item.isPerUnit) {
-                lines.add(
-                    '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}');
-              }
-              return <Object>[
-                lines.join('\n'),
-                PdfLayoutHelpers.amountCell(
-                    item.price, invoice.cashDiscountPercent),
-              ];
-            }).toList(),
-          ),
+          ...PdfLayoutHelpers.lineItems(
+              invoice.services, invoice.cashDiscountPercent),
           pw.SizedBox(height: 14),
           pw.Align(
             alignment: pw.Alignment.centerRight,

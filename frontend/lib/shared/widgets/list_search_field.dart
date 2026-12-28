@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
 
 /// search box shown above the estimates / invoices / appointments lists
 class ListSearchField extends StatelessWidget {
@@ -62,6 +63,13 @@ List<String?> clientSearchFields(ClientProfile? client, String clientId) => [
       client?.address,
       client?.email,
       client?.phoneNumber,
+      client?.billingName,
+      client?.billingAddress,
+      for (final p in client?.properties ?? const <ClientProperty>[]) ...[
+        p.name,
+        p.address,
+        for (final t in p.tenants) t.name,
+      ],
     ];
 
 /// client name + address line shown on list cards in place of the raw client id

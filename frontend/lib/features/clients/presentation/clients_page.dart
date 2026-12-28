@@ -9,6 +9,7 @@ import '../../../models/internal_note.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
 import '../../../models/client_profile.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import 'client_places_editor.dart';
 import 'quick_add_client_dialog.dart';
 
 /// owner-only page listing every client, including "dummy" (no-login) clients
@@ -94,7 +95,8 @@ class _ClientsPageState extends State<ClientsPage> {
         subtitle: Text(
           [
             if (profile.phoneNumber.isNotEmpty) profile.phoneNumber,
-            if (profile.address.isNotEmpty) profile.address,
+            if (profile.placesSummary.isNotEmpty) profile.placesSummary,
+            if (profile.hasSeparateBilling) 'billed separately',
           ].join(' · '),
         ),
         trailing: Row(
@@ -232,7 +234,7 @@ class _EditClientDialogState extends State<_EditClientDialog> {
   late final TextEditingController _firstNameController;
   late final TextEditingController _lastNameController;
   late final TextEditingController _phoneController;
-  late final TextEditingController _addressController;
+  late final ClientPlacesController _places;
   late final TextEditingController _emailController;
   bool _isSaving = false;
   bool _isGeneratingCode = false;
@@ -245,7 +247,7 @@ class _EditClientDialogState extends State<_EditClientDialog> {
     _firstNameController = TextEditingController(text: widget.profile.firstName);
     _lastNameController = TextEditingController(text: widget.profile.lastName);
     _phoneController = TextEditingController(text: widget.profile.phoneNumber);
-    _addressController = TextEditingController(text: widget.profile.address);
+    _places = ClientPlacesController(widget.profile);
     // a client with no login can still have a real email (for quotes and
     // invoices); only the placeholder is hidden
     _emailController = TextEditingController(
@@ -257,7 +259,7 @@ class _EditClientDialogState extends State<_EditClientDialog> {
     _firstNameController.dispose();
     _lastNameController.dispose();
     _phoneController.dispose();
-    _addressController.dispose();
+    _places.dispose();
     _emailController.dispose();
     super.dispose();
   }
@@ -280,6 +282,11 @@ class _EditClientDialogState extends State<_EditClientDialog> {
   }
 
   Future<void> _save() async {
+    final problem = _places.validate();
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
     setState(() {
       _isSaving = true;
       _error = null;
@@ -289,9 +296,14 @@ class _EditClientDialogState extends State<_EditClientDialog> {
         firstName: _firstNameController.text,
         lastName: _lastNameController.text,
         phoneNumber: _phoneController.text,
-        address: _addressController.text,
       );
       await ClientProfileService.save(updated);
+      await ClientProfileService.savePlaces(
+        before: widget.profile,
+        properties: _places.properties,
+        billingName: _places.resolvedBillingName,
+        billingAddress: _places.resolvedBillingAddress,
+      );
 
       final newEmail = _emailController.text.trim();
       if (newEmail.isNotEmpty && newEmail.toLowerCase() != widget.profile.email.toLowerCase()) {
@@ -344,15 +356,12 @@ class _EditClientDialogState extends State<_EditClientDialog> {
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _addressController,
-                decoration: const InputDecoration(labelText: 'Address'),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
                 controller: _emailController,
                 decoration: const InputDecoration(labelText: 'Email'),
                 keyboardType: TextInputType.emailAddress,
               ),
+              const SizedBox(height: 16),
+              ClientPlacesEditor(controller: _places),
               const SizedBox(height: 16),
               InternalNotesSection(
                 entityType: InternalNoteEntityType.client,

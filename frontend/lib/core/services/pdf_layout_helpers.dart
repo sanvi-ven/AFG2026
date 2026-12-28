@@ -14,6 +14,8 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/cash_discount.dart';
 import '../../models/client_profile.dart';
+import '../../models/client_property.dart';
+import '../../models/invoice.dart';
 import '../../models/legal_document.dart';
 import '../../models/owner_settings.dart';
 
@@ -103,24 +105,47 @@ class PdfLayoutHelpers {
     );
   }
 
-  /// "Bill To" block; falls back to the raw client id if the profile
-  /// couldn't be resolved (deleted client, fetch failure, etc.)
-  static pw.Widget buildBillTo(
-      {required ClientProfile? client, required String fallbackClientId}) {
-    final lines = <String>[];
-    if (client != null) {
-      lines.add(client.fullName.trim().isEmpty
-          ? fallbackClientId
-          : client.fullName.trim());
-      if (client.address.trim().isNotEmpty) lines.add(client.address.trim());
-      if (client.phoneNumber.trim().isNotEmpty) {
-        lines.add(client.phoneNumber.trim());
-      }
-      if (client.email.trim().isNotEmpty) lines.add(client.email.trim());
-    } else {
-      lines.add('Client ID: $fallbackClientId');
-    }
+  /// the "Bill To" text: who pays and where they're billed, then where the
+  /// work is when that's somewhere else. [property] is the document's one
+  /// property; with [several], each group of lines names its own instead.
+  /// [template] (cleanup and mowing) always labels the service address and
+  /// leaves out the phone. Mirrored by bill_to_lines() in backend
+  /// quote_link_service.py.
+  static List<String> billToLines({
+    required ClientProfile? client,
+    required String fallbackClientId,
+    PropertyRef? property,
+    bool several = false,
+    bool template = false,
+  }) {
+    if (client == null) return ['Client ID: $fallbackClientId'];
+    final name = client.fullName.trim();
+    final billed = client.billToAddress.trim();
+    final service = several ? '' : (property?.address ?? client.address).trim();
+    final showBilled = client.hasSeparateBilling || !template;
+    return [
+      client.billToName.trim().isEmpty ? fallbackClientId : client.billToName.trim(),
+      if (client.billingName.isNotEmpty && client.billingName != name) 'Attn: $name',
+      if (showBilled) billed,
+      if (!template) client.phoneNumber.trim(),
+      client.realEmail.trim(),
+      if (service.isNotEmpty && (template || service != billed))
+        'Service address: $service',
+    ].where((line) => line.isNotEmpty).toList();
+  }
 
+  static pw.Widget buildBillTo(
+      {required ClientProfile? client,
+      required String fallbackClientId,
+      PropertyRef? property,
+      bool several = false,
+      bool template = false}) {
+    final lines = billToLines(
+        client: client,
+        fallbackClientId: fallbackClientId,
+        property: property,
+        several: several,
+        template: template);
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -134,6 +159,50 @@ class PdfLayoutHelpers {
           pw.Text(line, style: const pw.TextStyle(fontSize: 11)),
       ],
     );
+  }
+
+  /// the line items: one table, or one per property with its address above
+  /// and its subtotal below
+  static List<pw.Widget> lineItems(
+      List<InvoiceServiceItem> services, double? cashDiscountPercent) {
+    pw.Widget table(List<InvoiceServiceItem> items) => buildItemsTable(
+          headers: const <String>['Line Item', 'Amount'],
+          data: [
+            for (final item in items)
+              <Object>[
+                [
+                  item.name,
+                  if (item.description.isNotEmpty) item.description,
+                  if (item.isPerUnit)
+                    '${item.quantity} ${item.unit ?? 'unit'} x ${currency.format(item.unitPrice!)}',
+                ].join('\n'),
+                amountCell(item.price, cashDiscountPercent),
+              ],
+          ],
+        );
+    if (!PropertySplit.hasSeveral(services)) return [table(services)];
+    final groups = PropertySplit.groups(services);
+    return [
+      for (final (i, group) in groups.indexed) ...[
+        if (i > 0) pw.SizedBox(height: 14),
+        pw.Text(group.label,
+            style: pw.TextStyle(
+                fontSize: 12,
+                fontWeight: pw.FontWeight.bold,
+                color: accentColor)),
+        pw.SizedBox(height: 4),
+        table(group.lines),
+        if (group.property != null)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 4),
+            child: pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Text('Subtotal: ${currency.format(group.subtotal)}',
+                  style: const pw.TextStyle(fontSize: 10)),
+            ),
+          ),
+      ],
+    ];
   }
 
   /// page theme carrying the standard letter format/margin, plus an optional

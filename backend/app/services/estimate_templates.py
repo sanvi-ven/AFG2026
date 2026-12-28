@@ -739,6 +739,85 @@ def discount_label(discount: dict) -> str:
     return "Discount"
 
 
+# ---------- several properties on one document (models/client_property.dart) ----------
+# An estimate/invoice for one property has propertyId/propertyAddress on the
+# document; for several, every line has its own and the document has none.
+# Mirrors PropertySplit in Dart; both run backend/tests/property_split_cases.json.
+
+SHARED_PROPERTY_LABEL = "All properties"
+
+
+def has_several_properties(lines: list) -> bool:
+    return any(isinstance(l, dict) and l.get("propertyId") for l in lines or [])
+
+
+def property_groups(lines: list) -> list[dict]:
+    """[{id, address, lines}] in order of first appearance; lines that aren't
+    for one property (a discount) come last with id None"""
+    groups: dict[str, dict] = {}
+    shared: list[dict] = []
+    for line in lines or []:
+        if not isinstance(line, dict):
+            continue
+        pid = line.get("propertyId")
+        if pid:
+            groups.setdefault(pid, {"id": pid, "address": (line.get("propertyAddress") or "").strip(),
+                                    "lines": []})["lines"].append(line)
+        else:
+            shared.append(line)
+    out = list(groups.values())
+    if shared:
+        out.append({"id": None, "address": SHARED_PROPERTY_LABEL if groups else "", "lines": shared})
+    return out
+
+
+def untag(line: dict) -> dict:
+    return {k: v for k, v in line.items() if k not in ("propertyId", "propertyAddress")}
+
+
+def normalize_properties(lines: list[dict], property_id: Optional[str] = None,
+                         property_address: Optional[str] = None) -> tuple[list[dict], dict]:
+    """(lines, {propertyId, propertyAddress}) to store: lines all for one
+    property become a document-level property with plain lines"""
+    tagged = {l["propertyId"]: l.get("propertyAddress") for l in lines if l.get("propertyId")}
+    if not tagged:
+        return lines, {"propertyId": property_id or None,
+                       "propertyAddress": property_address if property_id else None}
+    if len(tagged) > 1 or any(not l.get("propertyId") for l in lines):
+        return lines, {"propertyId": None, "propertyAddress": None}
+    pid, address = next(iter(tagged.items()))
+    return [untag(l) for l in lines], {"propertyId": pid, "propertyAddress": address}
+
+
+def split_by_property(lines: list[dict], property_id: Optional[str] = None,
+                      property_address: Optional[str] = None) -> list[dict]:
+    """one job per property: [{id, address, lines}]. A shared line (the
+    discount) is split by price to the cent, the last property taking what's left."""
+    groups = property_groups(lines)
+    parts = [g | {"lines": list(g["lines"])} for g in groups if g["id"]]
+    if not parts:
+        return [{"id": property_id or None, "address": property_address or "", "lines": lines}]
+
+    def cents(value: float) -> int:
+        n = math.floor(abs(float(value)) * 100 + 0.5 + 1e-9)
+        return -n if value < 0 else n
+
+    weights = [cents(services_sum(p["lines"])) for p in parts]
+    total = sum(weights)
+    for line in (l for g in groups if not g["id"] for l in g["lines"]):
+        amount = left = cents(line.get("price") or 0)
+        for i, part in enumerate(parts):
+            if i == len(parts) - 1:
+                share = left
+            else:
+                share = cents(amount * weights[i] / total / 100) if total else 0
+            left -= share
+            if share:
+                part["lines"].append(_line(line.get("name") or "", share / 100, line.get("description") or "")
+                                     | {"propertyId": part["id"], "propertyAddress": part["address"]})
+    return parts
+
+
 def billable_services(estimate: dict) -> list[dict]:
     """Estimate.billableServices: what a job or invoice made from this
     estimate carries. Fall cleanup options become line items (Upon Request

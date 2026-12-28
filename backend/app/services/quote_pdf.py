@@ -235,7 +235,20 @@ def _total_box(pdf: _Pdf, lines: list[tuple[str, float, str]]) -> None:
 
 
 def _standard_body(pdf: _Pdf, doc: dict) -> None:
-    _items_table(pdf, ("Line Item", "Amount"), doc.get("items") or [])
+    # several properties: a table each (PdfLayoutHelpers.lineItems)
+    for i, group in enumerate(doc.get("itemGroups") or []):
+        if i:
+            pdf.ln(14)
+        pdf.keep(_lh(12) + 4 + 60)
+        y = pdf.get_y()
+        pdf.set_y(y + pdf.text_at(pdf.l_margin, y, pdf.content_w, group["label"], 12, "B", ACCENT) + 4)
+        _items_table(pdf, ("Line Item", "Amount"), group["items"])
+        if group.get("subtotal") is not None:
+            y = pdf.get_y() + 4
+            pdf.set_y(y + pdf.text_at(pdf.l_margin, y, pdf.content_w, f"Subtotal: {money(group['subtotal'])}", 10,
+                                      align="R"))
+    if not doc.get("itemGroups"):
+        _items_table(pdf, ("Line Item", "Amount"), doc.get("items") or [])
     pdf.ln(14)
     lines: list[tuple[str, float, str]] = []
     if doc.get("discountAmount"):

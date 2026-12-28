@@ -9,7 +9,9 @@ import '../../core/services/internal_note_service.dart';
 import '../../core/services/scheduled_work_service.dart';
 import '../../models/client_profile.dart';
 import '../../models/internal_note.dart';
+import '../../models/client_property.dart';
 import '../../models/invoice.dart';
+import 'property_widgets.dart';
 
 /// owner-only dialog: schedule a job directly, with no estimate/approval
 /// step — for work that's already agreed with the client (in person, by
@@ -38,6 +40,7 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
   List<ClientProfile> _knownClients = const [];
   List<ClientProfile> _clientSuggestions = const [];
   ClientProfile? _selectedClient;
+  String? _propertyId;
   bool _isLoadingClients = true;
 
   DateTime _date = DateTime.now();
@@ -85,6 +88,7 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
   void _selectClient(ClientProfile profile) {
     setState(() {
       _selectedClient = profile;
+      _propertyId = profile.allProperties.firstOrNull?.id;
       _clientController.text = profile.fullName;
       _clientSuggestions = const [];
     });
@@ -138,11 +142,16 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
       );
       final services = [InvoiceServiceItem(name: serviceName, price: price)];
 
+      final property = client.propertyById(_propertyId);
+      final PropertyRef? propertyRef =
+          client.needsProperty ? property?.ref : null;
+
       final estimateNumber = await EstimateService.consumeNextEstimateNumber();
       final estimateId = await EstimateService.createApprovedEstimate(
         estimateNumber: estimateNumber,
         clientId: client.signupId,
         services: services,
+        property: propertyRef,
       );
       final workId = await ScheduledWorkService.createScheduledWork(
         estimateId: estimateId,
@@ -151,7 +160,9 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
         services: services,
         total: price,
         scheduledDate: scheduledDateTime,
-        address: client.address,
+        address: property?.address ?? client.address,
+        propertyId: propertyRef?.id,
+        tenants: property?.tenants ?? const [],
         phoneNumber: client.phoneNumber,
       );
       await EstimateService.markScheduled(
@@ -236,7 +247,7 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
                       return ListTile(
                         dense: true,
                         title: Text(profile.fullName),
-                        subtitle: Text(profile.address),
+                        subtitle: Text(profile.placesSummary),
                         onTap: () => _selectClient(profile),
                       );
                     },
@@ -250,6 +261,14 @@ class _QuickAddJobDialogState extends State<QuickAddJobDialog> {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
+              if (_selectedClient != null) ...[
+                const SizedBox(height: 12),
+                PropertyDropdown(
+                  options: _selectedClient!.allProperties,
+                  value: _propertyId,
+                  onChanged: (value) => setState(() => _propertyId = value),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [

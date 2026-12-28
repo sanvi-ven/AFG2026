@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/cash_discount.dart';
+import '../../models/client_property.dart';
 import '../../models/invoice.dart';
 import 'client_profile_service.dart';
 import 'comms_service.dart';
@@ -122,6 +123,7 @@ class InvoiceService {
     required String sourceEstimateId,
     String notes = '',
     String terms = '',
+    PropertyRef? property,
   }) async {
     final now = DateTime.now();
     final total = services.fold<double>(0, (runningTotal, item) => runningTotal + item.price);
@@ -140,6 +142,7 @@ class InvoiceService {
       sourceEstimateId: sourceEstimateId.trim(),
       notes: notes.trim(),
       terms: terms.trim(),
+      property: PropertySplit.hasSeveral(services) ? null : property,
     );
 
     await doc.set(invoice.toMap());

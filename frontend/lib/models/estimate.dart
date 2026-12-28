@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'client_property.dart';
 import 'fall_cleanup.dart';
 import 'invoice.dart';
 import 'mowing.dart';
@@ -44,6 +45,7 @@ class Estimate {
     this.origin,
     this.clientApproval,
     this.cashDiscountPercent,
+    this.property,
   });
 
   final String id;
@@ -128,6 +130,10 @@ class Estimate {
   /// quote_link_service.py); the full record, with the signature, is the
   /// owner-only `estimate_approvals/{id}`
   final EstimateClientApproval? clientApproval;
+
+  /// the one property this is for; null when it's the client's own address,
+  /// or when it covers several (then each line in [services] has its own)
+  final PropertyRef? property;
 
   bool get isDirectInvoice => origin == EstimateOrigin.directInvoice;
 
@@ -274,6 +280,7 @@ class Estimate {
       sentAt: readOptionalDate(map['sentAt']),
       origin: (map['origin'] as String?)?.trim(),
       clientApproval: EstimateClientApproval.fromMapOrNull(map['clientApproval']),
+      property: PropertyRef.from(map['propertyId'], map['propertyAddress']),
     );
   }
 
@@ -318,6 +325,8 @@ class Estimate {
       'sentAt': sentAt,
       'origin': origin,
       'clientApproval': clientApproval?.toMap(),
+      'propertyId': property?.id,
+      'propertyAddress': property?.address,
     };
   }
 }

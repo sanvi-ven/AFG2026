@@ -10,7 +10,8 @@ contract priced per mow. The owner schedules it as a repeating series
   - Billing (run every 5 minutes by the lead-outbox timer): every finished
     mow of a mowing estimate is invoiced by itself, unless the client is on
     monthly billing (`client_signups.mowing_billing == 'monthly'`), when the
-    month's mows become one invoice once the month is over. Invoices go out
+    month's mows become one invoice once the month is over (all their
+    properties' contracts together). Invoices go out
     by themselves only while the owner's "Send invoices automatically" setting
     is on (payments.may_auto_send) and `auto_send_invoices` isn't false on the
     client; otherwise the owner is told to send them.
@@ -236,8 +237,29 @@ def _one_time_items(estimate: dict) -> list[dict]:
             for s in (estimate.get("services") or []) if isinstance(s, dict)]
 
 
-def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: str) -> dict:
-    items = items + _one_time_items(estimate)
+def _tag(items: list[dict], estimate: dict, client: dict) -> list[dict]:
+    """each line with its contract's property, for an invoice covering several"""
+    known = quotes._client_address(client)
+    return [i | {"propertyId": _str(estimate.get("propertyId")) or "main",
+                 "propertyAddress": _str(estimate.get("propertyAddress")) or known} for i in items]
+
+
+def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: str,
+                    others: Optional[list[dict]] = None) -> dict:
+    """[others]: the client's other contracts on this invoice (their items are
+    already in `items`, tagged). It's numbered from `estimate`."""
+    if others:
+        client = _client(_str(estimate.get("clientId")))
+        for contract in [estimate, *others]:
+            items = items + _tag(_one_time_items(contract), contract, client)
+        for contract in others:  # their one-time work is billed now
+            _repo("estimates").update(_str(contract.get("id")),
+                                      {"mowingInvoiceCount": int(contract.get("mowingInvoiceCount") or 0) + 1})
+        items, place = templates.normalize_properties(items)
+    else:
+        items, place = templates.normalize_properties(
+            items + _one_time_items(estimate), _str(estimate.get("propertyId")) or None,
+            _str(estimate.get("propertyAddress")) or None)
     now = _now()
     total = round(sum(float(i.get("price") or 0) for i in items), 2)
     invoice = _repo("invoices").create({
@@ -245,7 +267,7 @@ def _create_invoice(estimate: dict, jobs: list[dict], items: list[dict], note: s
         "services": items, "total": total, "status": "paid" if total <= 0 else "sent",
         "createdAt": now, "updatedAt": now, "sourceEstimateId": _str(estimate.get("id")), "archived": False,
         "notes": note, "terms": INVOICE_TERMS, "lastReminderSentAt": None, "origin": "mowing",
-        "mowingVisitIds": [_str(j.get("id")) for j in jobs],
+        "mowingVisitIds": [_str(j.get("id")) for j in jobs], **place,
         # the contract's own cash discount, else the owner's current one
         "cashDiscountPercent": (float(estimate["cashDiscountPercent"])
                                 if templates.cash_discount_on(estimate.get("cashDiscountPercent"))
@@ -268,9 +290,12 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
                 invoice["id"])
         return
     first = quotes._first_name(name)
+    at = f", for {_str(invoice.get('propertyAddress'))}" if invoice.get("propertyAddress") else ""
     business = _business()
-    lines = "\n".join(f"- {_str(i.get('name'))}: ${float(i.get('price') or 0):,.2f}"
-                      for i in invoice.get("services") or [])
+    lines = "\n".join(
+        (f"{g['address']}\n" if g["address"] else "")
+        + "\n".join(f"- {_str(i.get('name'))}: ${float(i.get('price') or 0):,.2f}" for i in g["lines"])
+        for g in templates.property_groups(invoice.get("services") or []))
     pay, saved, charge_on, url = "", None, None, ""
     if total > 0 and payments.configured():
         pay, saved, charge_on = payments.how_to_pay(invoice)
@@ -283,7 +308,7 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
         regular = (f" with the cash discount for paying by {templates.CASH_DISCOUNT_METHODS} "
                    f"(regular price ${templates.regular_price(total, pct):,.2f})"
                    if templates.cash_discount_on(pct) else "")
-        text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}{regular}.\n\n"
+        text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}{regular}{at}.\n\n"
                 f"{lines}\n\n" + (f"{pay}\n\n" if pay else "")
                 + ("Thank you!" if saved else "Payment is due within 7 days. Thank you!")
                 + (" Your last mow of the season is on us." if free_final else ""))
@@ -308,7 +333,9 @@ def bill_due(now: Optional[datetime] = None) -> dict:
     now = now or _now()
     today = now.astimezone(BUSINESS_TZ).date()
     estimates: dict[str, Optional[dict]] = {}
-    monthly: dict[tuple[str, int, int], list[dict]] = {}
+    # (client, cash discount, month) -> jobs: a landlord's properties are
+    # separate contracts but share the month's invoice
+    monthly: dict[tuple, list[dict]] = {}
     billed = 0
     # invoiceId is always written (null) by the app, so this only ever reads
     # finished mows that haven't been billed yet
@@ -326,7 +353,8 @@ def bill_due(now: Optional[datetime] = None) -> dict:
         if _str(client.get("mowing_billing")) == "monthly":
             day = _local_day(job.get("scheduledDate")) or today
             if (day.year, day.month) < (today.year, today.month):
-                monthly.setdefault((estimate_id, day.year, day.month), []).append(job)
+                key = (_str(estimate.get("clientId")), _str(estimate.get("cashDiscountPercent")), day.year, day.month)
+                monthly.setdefault(key, []).append(job)
             continue
         if not _claim([_str(job.get("id"))]):
             continue
@@ -342,26 +370,31 @@ def bill_due(now: Optional[datetime] = None) -> dict:
             logger.exception("mowing billing failed for job %s", job.get("id"))
             _repo("scheduled_work").update(_str(job.get("id")), {"billingClaimedAt": None})
 
-    for (estimate_id, year, month), jobs in monthly.items():
-        estimate = estimates[estimate_id]
+    for (client_id, _pct, year, month), jobs in monthly.items():
         claimed = set(_claim([_str(j.get("id")) for j in jobs]))
         jobs = [j for j in jobs if _str(j.get("id")) in claimed]
         if not jobs:
             continue
         try:
+            contracts = [estimates[i] for i in dict.fromkeys(_str(j.get("estimateId")) for j in jobs)]
+            client = _client(client_id)
             items, free_final = [], False
-            for job in sorted(jobs, key=lambda j: _as_datetime(j.get("scheduledDate"))):
-                series = _series(job)
-                day = _local_day(job.get("scheduledDate"))
-                for item in visit_items(job, estimate, series):
-                    items.append(item | {"name": f"{day:%b} {day.day}: {item['name']}"})
-                free_final = free_final or is_final_mow(job, estimate.get("mowing") or {}, series)
+            for estimate in contracts:
+                mine = [j for j in jobs if _str(j.get("estimateId")) == _str(estimate.get("id"))]
+                for job in sorted(mine, key=lambda j: _as_datetime(j.get("scheduledDate"))):
+                    series = _series(job)
+                    day = _local_day(job.get("scheduledDate"))
+                    visit = [i | {"name": f"{day:%b} {day.day}: {i['name']}"} for i in visit_items(job, estimate, series)]
+                    items += _tag(visit, estimate, client) if len(contracts) > 1 else visit
+                    free_final = free_final or is_final_mow(job, estimate.get("mowing") or {}, series)
             label = date(year, month, 1).strftime("%B %Y")
-            invoice = _create_invoice(estimate, jobs, items, f"Mowing for {label} ({len(jobs)} mows).")
+            places = f" at {len(contracts)} properties" if len(contracts) > 1 else ""
+            invoice = _create_invoice(contracts[0], jobs, items, f"Mowing for {label} ({len(jobs)} mows{places}).",
+                                      contracts[1:])
             billed += 1
-            _send_invoice(estimate, invoice, _client(_str(estimate.get("clientId"))), free_final)
+            _send_invoice(contracts[0], invoice, client, free_final)
         except Exception:
-            logger.exception("monthly mowing billing failed for %s", estimate_id)
+            logger.exception("monthly mowing billing failed for client %s", client_id)
             for job in jobs:
                 _repo("scheduled_work").update(_str(job.get("id")), {"billingClaimedAt": None})
     return {"invoiced": billed}
@@ -385,7 +418,8 @@ def schedule_text(estimate: dict, jobs: list[dict]) -> str:
     name = quotes._first_name(quotes._contact(estimate)["name"])
     every = "every other week" if selection.get("frequency") == "biweekly" else "every week"
     per = templates.mowing_per_mow(details)
-    parts = [f"Hi {name}, you're all set for mowing with {_business()}!",
+    where = f" at {_str(estimate.get('propertyAddress'))}" if estimate.get("propertyAddress") else ""
+    parts = [f"Hi {name}, you're all set for mowing{where} with {_business()}!",
              f"Your first mow is {start:%A, %B} {start.day}."]
     if len(jobs) > 1:
         parts.append(f"After that we come {every}, usually on {start:%A}s, through {last:%B} {last.day}.")
@@ -466,7 +500,8 @@ def on_the_way(job_id: str, minutes: int, claims: dict) -> dict:
     estimate = _repo("estimates").get_by_id(_str(nxt.get("estimateId"))) or {"clientId": nxt.get("clientId")}
     estimate = estimate | {"id": _str(estimate.get("id") or nxt.get("estimateId"))}
     first = quotes._first_name(quotes._contact(estimate)["name"])
-    text = (f"Hi {first}, the {_business()} crew is on the way. We should be there in about {minutes} "
+    where = f" to {_str(nxt.get('address'))}" if nxt.get("propertyId") and nxt.get("address") else ""
+    text = (f"Hi {first}, the {_business()} crew is on the way{where}. We should be there in about {minutes} "
             f"minute{'s' if minutes != 1 else ''}.")
     try:
         via = _send(estimate, text, f"{_business()} is on the way", prefer="text", kind="message")

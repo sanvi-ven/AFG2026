@@ -14,6 +14,7 @@ import '../../../models/equipment_reservation.dart';
 import '../../../models/internal_note.dart';
 import '../../../models/job_completion_form.dart';
 import '../../../models/scheduled_work.dart';
+import '../../../shared/widgets/property_widgets.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/get_directions_button.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
@@ -282,6 +283,7 @@ class _JobDetailPageState extends State<JobDetailPage> {
                   const SizedBox(height: 8),
                   Align(alignment: Alignment.centerLeft, child: GetDirectionsButton(address: job.address)),
                 ],
+                TenantContacts(tenants: job.tenants),
                 if (job.phoneNumber.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Row(children: [const Icon(Icons.phone_outlined, size: 16), const SizedBox(width: 6), Text(job.phoneNumber)]),

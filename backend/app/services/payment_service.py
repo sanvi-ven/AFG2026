@@ -410,8 +410,10 @@ def public_view(token: str) -> dict:
     return {
         "state": current, "business": business, "number": _str(invoice.get("invoiceNumber")),
         "firstName": quotes._first_name(contact["name"]), "date": created.isoformat() if created else None,
-        "lines": [{"name": _str(i.get("name")), "description": _str(i.get("description")),
-                   "price": float(i.get("price") or 0)} for i in invoice.get("services") or [] if isinstance(i, dict)],
+        "address": _str(invoice.get("propertyAddress")),
+        "lines": quotes.grouped_lines(invoice.get("services") or [], lambda i: {
+            "name": _str(i.get("name")), "description": _str(i.get("description")),
+            "price": float(i.get("price") or 0)}),
         "notes": _str(invoice.get("notes")), "terms": _str(invoice.get("terms")),
         "total": total, "bankAmount": amount_due(invoice, "bank"), "cardAmount": amount_due(invoice, "card"),
         "cashDiscountLabel": templates.cash_discount_label(pct) if templates.cash_discount_on(pct) else None,

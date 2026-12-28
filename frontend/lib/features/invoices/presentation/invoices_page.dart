@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../shared/widgets/property_widgets.dart';
 import '../../../shared/widgets/cash_discount_rows.dart';
 import 'payment_method_dialog.dart';
 import '../../../core/router/app_router.dart';
@@ -703,33 +704,14 @@ class _InvoiceCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              ClientInfoLine(client: client, clientId: invoice.clientId),
+              ClientInfoLine(
+                  client: client,
+                  clientId: invoice.clientId,
+                  address: invoice.property?.address),
               const SizedBox(height: 10),
               Text('Services', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 6),
-              for (final item in invoice.services)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text(item.name)),
-                          Text(item.priceLabel),
-                        ],
-                      ),
-                      if (item.description.isNotEmpty)
-                        Text(item.description,
-                            style: Theme.of(context).textTheme.bodySmall),
-                      if (item.isPerUnit)
-                        Text(
-                          '${item.quantity} ${item.unit?.isEmpty ?? true ? 'unit(s)' : item.unit} × \$${item.unitPrice!.toStringAsFixed(2)}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
-                ),
+              LineItemsList(services: invoice.services),
               if (invoice.notes.isNotEmpty) ...[
                 Text('Notes', style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 4),

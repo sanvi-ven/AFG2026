@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/services/address_autocomplete_service.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../models/client_profile.dart';
+import 'client_places_editor.dart';
 
 /// dialog for the owner to add a client who won't use the app themselves —
-/// just name/phone/address, no email or password required up front
+/// just name, phone and where the work is, no email or password required up front
 class QuickAddClientDialog extends StatefulWidget {
   const QuickAddClientDialog({
     this.initialFirstName = '',
@@ -38,36 +38,30 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
   late final _firstNameController = TextEditingController(text: widget.initialFirstName);
   late final _lastNameController = TextEditingController(text: widget.initialLastName);
   late final _phoneController = TextEditingController(text: widget.initialPhone);
-  late final _addressController = TextEditingController(text: widget.initialAddress);
+  late final _places = ClientPlacesController(null, widget.initialAddress);
   late final _emailController = TextEditingController(text: widget.initialEmail);
   late bool _smsOptIn = widget.initialSmsOptIn;
   bool _isSaving = false;
   String? _error;
-  List<String> _addressSuggestions = const [];
 
   @override
   void dispose() {
     _firstNameController.dispose();
     _lastNameController.dispose();
     _phoneController.dispose();
-    _addressController.dispose();
+    _places.dispose();
     _emailController.dispose();
     super.dispose();
   }
 
-  void _onAddressChanged(String value) async {
-    final query = value.trim();
-    if (query.length < 3) {
-      setState(() => _addressSuggestions = const []);
-      return;
-    }
-    final suggestions = await AddressAutocompleteService.search(query);
-    if (!mounted) return;
-    setState(() => _addressSuggestions = suggestions);
-  }
-
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final problem = _places.validate(requireAddress: true);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    final properties = _places.properties;
 
     setState(() {
       _isSaving = true;
@@ -79,7 +73,12 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
         firstName: _firstNameController.text.trim(),
         lastName: _lastNameController.text.trim(),
         phoneNumber: _phoneController.text.trim(),
-        address: _addressController.text.trim(),
+        address: properties.isEmpty ? '' : properties.first.address,
+        properties: properties.length == 1 && properties.first.isPlain
+            ? const []
+            : properties,
+        billingName: _places.resolvedBillingName,
+        billingAddress: _places.resolvedBillingAddress,
         email: _emailController.text.trim(),
         smsOptIn: _smsOptIn,
       );
@@ -136,14 +135,6 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: _addressController,
-                  decoration: const InputDecoration(labelText: 'Address'),
-                  onChanged: _onAddressChanged,
-                  validator: (value) =>
-                      (value == null || value.trim().isEmpty) ? 'Address is required' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
                   controller: _emailController,
                   decoration: const InputDecoration(
                     labelText: 'Email (optional)',
@@ -158,7 +149,8 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
                         : 'Enter a valid email';
                   },
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 16),
+                ClientPlacesEditor(controller: _places),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
@@ -168,26 +160,6 @@ class _QuickAddClientDialogState extends State<QuickAddClientDialog> {
                   subtitle: const Text(
                       'This client has agreed to receive appointment and invoice reminders by text.'),
                 ),
-                if (_addressSuggestions.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 140),
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final suggestion in _addressSuggestions)
-                          ListTile(
-                            dense: true,
-                            title: Text(suggestion),
-                            onTap: () {
-                              _addressController.text = suggestion;
-                              setState(() => _addressSuggestions = const []);
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
