@@ -262,5 +262,101 @@ fall = drafts.create_property_estimate_drafts("c9", "fall_cleanup", [
     fall_cleanup={"package_prices": {"essential": 300}})["estimates"]
 check("fall cleanup at three", len(fall) == 3 and all(e["discount"]["value"] == 10 for e in fall))
 
+# ---- adding and editing an existing client's properties ----
+from app.services import anchor_data_service as data  # noqa: E402
+
+
+def prop_refused(fn, *a, **k):
+    try:
+        fn(*a, **k)
+    except AnchorDataError as exc:
+        return str(exc)
+    return ""
+
+
+add, edit = drafts.add_client_property, drafts.update_client_property
+store["client_signups"]["old"] = {"id": "old", "first_name": "Pat", "last_name": "Poe", "address": "10 Main St.",
+                                  "email": "pat@example.com", "billing_name": "Poe LLC"}
+store["notifications"].clear()
+emails.clear()
+main = {"id": "main", "name": "", "address": "10 Main St.", "tenants": []}
+added = add("old", " 22 Side Rd ", "Rental", [{"name": "Tia", "phone": "555-0122"}, {}])
+new_id = added["propertyId"]
+check("adds a second property", added["created"] and new_id not in ("", "main") and added["property"] == {
+    "id": new_id, "name": "Rental", "address": "22 Side Rd",
+    "tenants": [{"name": "Tia", "phone": "555-0122", "email": ""}]}, added)
+check("an address-only client keeps it as main", added["properties"][0] == main
+      and store["client_signups"]["old"]["properties"][0] == main
+      and store["client_signups"]["old"]["address"] == "10 Main St.")
+check("same shape as get_client", data.get_client("old")["properties"] == added["properties"])
+check("the rest of the client is untouched", store["client_signups"]["old"]["billing_name"] == "Poe LLC")
+two = drafts.create_property_estimate_drafts("old", "mowing", [{"property_id": "main"}, {"property_id": new_id}],
+                                             mowing=weekly)["estimates"]
+check("then a two-property mowing draft", [e["propertyAddress"] for e in two] == ["10 Main St.", "22 Side Rd"], two)
+
+for typed, pid in (("22 SIDE  rd.", new_id), ("10 main st", "main")):
+    dup = add("old", typed)
+    check(f"duplicate {typed!r}: nothing made", not dup["created"] and dup["propertyId"] == pid
+          and len(store["client_signups"]["old"]["properties"]) == 2, dup)
+forced = add("old", "22 side rd", force=True)
+check("force adds it anyway", forced["created"] and len(forced["properties"]) == 3
+      and len({p["id"] for p in forced["properties"]}) == 3)
+renamed = edit("old", forced["propertyId"], address="22 Side Rd", name="Unit B")
+check("a forced twin can still be edited", renamed["property"]["name"] == "Unit B")
+
+lines = drafts.create_estimate_draft("old", services=[{"name": "Mulch", "price": 5, "property_id": "main"},
+                                                      {"name": "Mulch", "price": 6, "property_id": new_id}])["estimate"]
+sent = drafts.create_estimate_draft("old", services=[{"name": "Edging", "price": 5}], property_id=new_id)["estimate"]
+store["estimates"][sent["id"]]["status"] = "pending"
+approved = drafts.create_estimate_draft("old", services=[{"name": "Beds", "price": 5}], property_id=new_id)["estimate"]
+store["estimates"][approved["id"]]["status"] = "approved"
+store["invoices"]["INV-P"] = {"id": "INV-P", "clientId": "old", "status": "sent", "propertyId": new_id,
+                              "propertyAddress": "22 Side Rd", "services": []}
+for jid, status, extra in (("up", "scheduled", {}), ("done", "completed", {}), ("off", "scheduled", {"archived": True}),
+                           ("else", "scheduled", {"propertyId": "main", "address": "10 Main St."})):
+    store["scheduled_work"][jid] = {"id": jid, "clientId": "old", "status": status, "propertyId": new_id,
+                                    "address": "22 Side Rd", "tenants": []} | extra
+frozen = {k: dict(store["estimates"][k]) for k in (sent["id"], approved["id"])}
+moved = edit("old", new_id, address="24 Side Rd")
+check("a new address keeps the id, name and tenants", moved["property"] == added["property"] | {"address": "24 Side Rd"}
+      and moved["properties"][0] == main, moved)
+check("unsent drafts follow", store["estimates"][two[1]["id"]]["propertyAddress"] == "24 Side Rd"
+      and [s["propertyAddress"] for s in store["estimates"][lines["id"]]["services"]] == ["10 Main St.", "24 Side Rd"]
+      and store["estimates"][two[0]["id"]]["propertyAddress"] == "10 Main St."
+      and moved["draftsUpdated"] == sorted([two[1]["estimateNumber"], lines["estimateNumber"]]), moved)
+check("sent and approved estimates don't", all(store["estimates"][k] == v for k, v in frozen.items()))
+check("invoices don't", store["invoices"]["INV-P"]["propertyAddress"] == "22 Side Rd")
+check("upcoming jobs do, others don't", moved["upcomingJobsUpdated"] == 1 and
+      [store["scheduled_work"][j]["address"] for j in ("up", "done", "off", "else")] ==
+      ["24 Side Rd", "22 Side Rd", "22 Side Rd", "10 Main St."]
+      and store["scheduled_work"]["up"]["tenants"][0]["name"] == "Tia")
+cleared = edit("old", new_id, tenants=[])
+check("only the fields passed change", cleared["property"] == {"id": new_id, "name": "Rental", "tenants": [],
+                                                                "address": "24 Side Rd"}
+      and cleared["draftsUpdated"] == [], cleared)
+store["estimates"]["plain"] = {"id": "plain", "clientId": "old", "status": "pending", "services": []}
+first = edit("old", "main", address="12 Main St")
+check("main moves the client's own address, and says what shows it", store["client_signups"]["old"]["address"] ==
+      "12 Main St" and "1 sent" in first.get("note", ""), first)
+store["client_signups"]["one"] = {"id": "one", "first_name": "Al", "address": "5 Elm St"}
+edit("one", "main", address="6 Elm St")
+check("a one-address client still needs no list", store["client_signups"]["one"]["properties"] == []
+      and data.get_client("one")["properties"][0]["address"] == "6 Elm St")
+store["client_signups"]["none"] = {"id": "none", "first_name": "Bo"}
+check("the first property is main", add("none", "7 Oak St")["propertyId"] == "main"
+      and store["client_signups"]["none"]["address"] == "7 Oak St")
+
+check("unknown client", all("No client" in prop_refused(f, "nope", *a) for f, a in (
+    (add, ("1 X St",)), (edit, ("main", "1 X St")))))
+check("unknown property", "no property 'zz'" in prop_refused(edit, "old", "zz", "1 X St"))
+check("blank address", all("blank" in prop_refused(f, *a) for f, a in (
+    (add, ("old", "  ")), (add, ("old", " .,")), (edit, ("old", new_id, "")))))
+check("another property's address", "already has" in prop_refused(edit, "old", new_id, "12 main st"))
+check("nothing to change", "Pass" in prop_refused(edit, "old", new_id))
+check("bad tenants", "tenants" in prop_refused(add, "old", "9 Z St", "", "Tia"))
+store["client_signups"]["one"]["archived"] = True
+check("archived client", "archived" in prop_refused(add, "one", "9 Z St"))
+check("nothing was sent to the client", emails == [])
+
 print(f"\n{failures} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

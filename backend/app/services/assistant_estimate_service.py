@@ -88,6 +88,21 @@ def _likely_duplicates(phone: str, email: str) -> list[dict]:
     return matches
 
 
+def _tenants_in(tenants: Any) -> list[dict]:
+    """PropertyTenant.toMap() rows, without blank ones"""
+    if tenants is None:
+        return []
+    if not isinstance(tenants, list) or len(tenants) > 50 or not all(isinstance(t, dict) for t in tenants):
+        raise AnchorDataError("tenants must be a list of {name, phone, email}.")
+    rows = [{"name": _clip(_str(t.get("name")), 100), "phone": _clip(_str(t.get("phone")), 40),
+             "email": _clip(_str(t.get("email")), 200)} for t in tenants]
+    return [r for r in rows if any(r.values())]
+
+
+def _new_property_id() -> str:
+    return f"p{uuid.uuid4().hex[:12]}"
+
+
 def _properties_in(properties: Any, address: str) -> list[dict]:
     """ClientProperty.toMap() rows; `address`, when given too, is the first"""
     if not properties:
@@ -103,11 +118,9 @@ def _properties_in(properties: Any, address: str) -> list[dict]:
         if not place:
             raise AnchorDataError(f"Property {i + 1} needs an address.")
         out.append({
-            "id": "main" if i == 0 else f"p{uuid.uuid4().hex[:12]}", "address": place,
+            "id": "main" if i == 0 else _new_property_id(), "address": place,
             "name": _clip(_str(row.get("name")), 100),
-            "tenants": [{"name": _clip(_str(t.get("name")), 100), "phone": _clip(_str(t.get("phone")), 40),
-                         "email": _clip(_str(t.get("email")), 200)}
-                        for t in (row.get("tenants") or []) if isinstance(t, dict)],
+            "tenants": _tenants_in(row.get("tenants")),
         })
     return out
 
@@ -213,6 +226,173 @@ def create_client(first_name: str, last_name: str = "", phone: str = "", email: 
     }
     FirestoreRepository("client_signups").create_with_id(client_id, record)
     return {"created": True, "client": data._client_out(record)}
+
+
+# ---------- an existing client's properties ----------
+
+_MAX_PROPERTIES = 100
+
+
+def _change_doc(collection: str, doc_id: str, change: Any) -> Any:
+    """read a document, let `change(doc)` return (fields to write or None,
+    result), and write them in one transaction, so nothing saved in between
+    is lost"""
+    repo = FirestoreRepository(collection)
+    if repo.db is None:
+        fields, result = change(repo.get_by_id(doc_id))
+        if fields:
+            repo.update(doc_id, fields)
+        return result
+    ref = repo.db.collection(collection).document(doc_id)
+
+    @gcf.transactional
+    def _run(transaction) -> Any:
+        snapshot = ref.get(transaction=transaction)
+        fields, result = change((snapshot.to_dict() or {}) | {"id": doc_id} if snapshot.exists else None)
+        if fields:
+            transaction.update(ref, fields)
+        return result
+
+    return _run(repo.db.transaction())
+
+
+def _places_fields(places: list[dict]) -> dict:
+    """ClientProfileService.savePlaces: `address` follows the first property,
+    and a client with nothing beyond that address needs no list"""
+    first = places[0]
+    plain = len(places) == 1 and first["id"] == "main" and not first["name"] and not first["tenants"]
+    return {"address": first["address"], "properties": [] if plain else places, "updatedAt": _now()}
+
+
+def _address_key(address: str) -> str:
+    return re.sub(r"[\W_]+", "", address.casefold())
+
+
+def _address_in(address: Any) -> str:
+    value = _clip(_str(address), 300)
+    if not _address_key(value):
+        raise AnchorDataError("address can't be blank.")
+    return value
+
+
+def _same_address(places: list[dict], address: str, besides: str = "") -> Optional[dict]:
+    key = _address_key(address)
+    return next((p for p in places if p["id"] != besides and _address_key(p["address"]) == key), None)
+
+
+def add_client_property(client_id: str, address: str, name: str = "", tenants: Any = None,
+                        force: bool = False) -> dict:
+    client_id = _str(client_id)
+    _client_or_error(client_id)
+    address, people = _address_in(address), _tenants_in(tenants)
+
+    def change(doc: Optional[dict]) -> tuple[Optional[dict], dict]:
+        # reads a client with only an `address` as their "main" property, so
+        # saving the list below keeps it
+        places = data.client_properties(doc or {})
+        match = _same_address(places, address)
+        if match and not force:
+            return None, {"created": False, "reason": "duplicate_address", "propertyId": match["id"],
+                          "property": match, "properties": places,
+                          "message": "This client already has that address. Use that property, or confirm with the "
+                                     "owner it's a separate one and call again with force=true."}
+        if len(places) >= _MAX_PROPERTIES:
+            raise AnchorDataError(f"A client can have at most {_MAX_PROPERTIES} properties.")
+        added = {"id": _new_property_id() if places else "main", "name": _clip(_str(name), 100),
+                 "address": address, "tenants": people}
+        places = [*places, added]
+        return _places_fields(places), {"created": True, "propertyId": added["id"], "property": added,
+                                        "properties": places}
+
+    return _change_doc("client_signups", client_id, change)
+
+
+def _readdress_draft(doc: Optional[dict], property_id: str, address: str) -> tuple[Optional[dict], bool]:
+    if doc is None or _str(doc.get("status")) != DRAFT_STATUS:  # sent a moment ago: leave it alone
+        return None, False
+    fields: dict[str, Any] = {}
+    if _str(doc.get("propertyId")) == property_id:
+        fields["propertyAddress"] = address
+    rows = doc.get("services") or []
+    if any(isinstance(r, dict) and _str(r.get("propertyId")) == property_id for r in rows):
+        fields["services"] = [r | {"propertyAddress": address}
+                              if isinstance(r, dict) and _str(r.get("propertyId")) == property_id else r
+                              for r in rows]
+    return (fields | {"updatedAt": _now()}, True) if fields else (None, False)
+
+
+def _sync_jobs(client_id: str, before: list[dict], after: dict) -> int:
+    """ScheduledWorkService.syncProperties: jobs still to be done get the new
+    address and tenants"""
+    count = 0
+    for job in data._where("scheduled_work", "clientId", client_id):
+        if _str(job.get("status")) != "scheduled" or job.get("archived"):
+            continue
+        # a job with no property is at the address the client had then
+        pid = _str(job.get("propertyId")) or (
+            before[0]["id"] if _str(job.get("address")) == before[0]["address"] else "")
+        if pid == after["id"]:
+            FirestoreRepository("scheduled_work").update(_str(job.get("id")), {
+                "address": after["address"], "tenants": after["tenants"], "updatedAt": _now()})
+            count += 1
+    return count
+
+
+def _shows_client_address(doc: dict) -> bool:
+    """a sent document with no address of its own, which shows the client's"""
+    return (_str(doc.get("status")) != DRAFT_STATUS and not _str(doc.get("propertyId"))
+            and not templates.has_several_properties(doc.get("services") or []))
+
+
+def update_client_property(client_id: str, property_id: str, address: Optional[str] = None,
+                           name: Optional[str] = None, tenants: Any = None) -> dict:
+    client_id, property_id = _str(client_id), _str(property_id)
+    _client_or_error(client_id)
+    given: dict[str, Any] = {}
+    if address is not None:
+        given["address"] = _address_in(address)
+    if name is not None:
+        given["name"] = _clip(_str(name), 100)
+    if tenants is not None:
+        given["tenants"] = _tenants_in(tenants)
+    if not given:
+        raise AnchorDataError("Pass address, name or tenants to change.")
+
+    def change(doc: Optional[dict]) -> tuple[Optional[dict], tuple]:
+        before = data.client_properties(doc or {})
+        old = next((p for p in before if p["id"] == property_id), None)
+        if old is None:
+            raise AnchorDataError(f"That client has no property {property_id!r}. Their properties: "
+                                  + ("; ".join(f"{p['id']} = {p['address']}" for p in before) or "none"))
+        if "address" in given:
+            match = _same_address(before, given["address"], besides=property_id)
+            # only when it's really changing: two may share one on purpose (force)
+            if match and _address_key(given["address"]) != _address_key(old["address"]):
+                raise AnchorDataError(f"Property {match['id']} already has that address.")
+        new = old | given
+        after = [new if p["id"] == property_id else p for p in before]
+        return (_places_fields(after) if new != old else None), (before, old, new, after)
+
+    before, old, new, after = _change_doc("client_signups", client_id, change)
+    drafts_updated: list[str] = []
+    jobs_updated = 0
+    result: dict[str, Any] = {"updated": new != old, "propertyId": property_id, "property": new,
+                              "properties": after}
+    if new["address"] != old["address"]:
+        estimates = data._where("estimates", "clientId", client_id)
+        for doc in estimates:
+            if _str(doc.get("status")) == DRAFT_STATUS and _change_doc(
+                    "estimates", _str(doc.get("id")),
+                    lambda d: _readdress_draft(d, property_id, new["address"])):
+                drafts_updated.append(_str(doc.get("estimateNumber")))
+        if property_id == before[0]["id"]:
+            showing = sum(map(_shows_client_address, [*estimates, *data._where("invoices", "clientId", client_id)]))
+            if showing:
+                result["note"] = (f"{showing} sent estimate(s) or invoice(s) have no address of their own and show "
+                                  "the client's main address, so they now show the new one.")
+    if new != old:
+        jobs_updated = _sync_jobs(client_id, before, new)
+    return result | {"draftsUpdated": sorted(drafts_updated), "upcomingJobsUpdated": jobs_updated}
 
 
 # ---------- drafts ----------

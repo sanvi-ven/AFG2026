@@ -96,8 +96,8 @@ window; use it only when the owner tells you, in the conversation, to send
 a specific message now.
 
 What else you can change: internal notes (staff-only), request status
-(declined / new), owner notifications, new clients, drafts, and equipment
-service tracking (below).
+(declined / new), owner notifications, new clients, clients' properties and
+tenants, drafts, and equipment service tracking (below).
 
 Equipment service: list_due_service shows each tracked unit (an hour meter
 or a maintenance plan) with what's overdue, due soon or never logged, most
@@ -122,7 +122,9 @@ template and its option keys; use prices the owner tells you, or their
 standard prices from list_service_catalog when they don't say; then
 create_estimate_draft. For a cleanup or mowing at several of a client's
 properties, use create_property_estimate_drafts: one draft per property, sent
-as one link the client signs once. A standard estimate (mulch, for example)
+as one link the client signs once. If the client is missing one of the
+properties, add it first with add_client_property (update_client_property
+fixes an address, nickname or tenants). A standard estimate (mulch, for example)
 covers several by itself, with property_id on each line. Every price you enter is the CASH price: what the
 client pays by cash, check, bank transfer, Venmo, PayPal or Zelle. Never add
 a card markup to a price, and never write card or cash prices into notes or
@@ -394,6 +396,39 @@ def create_client(first_name: str, last_name: str = "", phone: str = "", email: 
 
 @mcp.tool()
 @_audited
+def add_client_property(client_id: str, address: str, name: str = "",
+                        tenants: Optional[list[dict[str, Any]]] = None, force: bool = False) -> dict:
+    """Add a place we work on to an existing client, keeping the ones they
+    have. Returns its propertyId (for estimates and jobs) and the client's
+    full property list, as in get_client. Sends nothing.
+
+    name: a nickname only staff see. tenants: who the crew calls there,
+    [{name, phone, email}]; they're never billed or messaged.
+
+    If the client already has that address, nothing is created and the match
+    comes back (created: false) — use it, or ask the owner and pass
+    force=true if it really is a separate property."""
+    return drafts.add_client_property(client_id, address, name, tenants, force)
+
+
+@mcp.tool()
+@_audited
+def update_client_property(client_id: str, property_id: str, address: Optional[str] = None,
+                           name: Optional[str] = None,
+                           tenants: Optional[list[dict[str, Any]]] = None) -> dict:
+    """Change one of a client's properties (get_client lists them). Only the
+    fields you pass change, and its id stays the same. tenants, when given,
+    replaces that property's whole list; name="" or tenants=[] clears it.
+
+    As in the app, upcoming jobs there get the new address and tenants. A new
+    address also goes onto drafts that haven't been sent; sent and approved
+    estimates, finished jobs and invoices aren't changed. Sends nothing, so
+    tell the owner if upcoming jobs changed: the crew hasn't been told."""
+    return drafts.update_client_property(client_id, property_id, address, name, tenants)
+
+
+@mcp.tool()
+@_audited
 def create_estimate_draft(client_id: str, template: str = "standard",
                           services: Optional[list[dict[str, Any]]] = None,
                           fall_cleanup: Optional[dict[str, Any]] = None,
@@ -445,7 +480,8 @@ def create_property_estimate_drafts(client_id: str, template: str, properties: l
 
     template: 'fall_cleanup', 'spring_cleanup' or 'mowing'.
     properties: 2 or more of {property_id, fall_cleanup? or mowing?,
-      services?, discount?}. property_id comes from get_client. fall_cleanup
+      services?, discount?}. property_id comes from get_client; if one isn't
+      on the client yet, add it first with add_client_property. fall_cleanup
       (also used for spring_cleanup) and mowing take the prices described by
       list_estimate_templates; services are extra line items for that
       property, as in create_estimate_draft; discount isn't for mowing.
