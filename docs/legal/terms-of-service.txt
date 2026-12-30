@@ -1,6 +1,6 @@
 # Terms of Service
 
-Effective date: September 3, 2026
+Effective date: December 30, 2026
 
 These Terms of Service ("Terms") govern your use of the Anchor app (the "App"), operated by Ryan Prendergast, doing business as RP Landscaping ("RP Landscaping," "we," "us," or "our"). By creating an account or otherwise using the App, you agree to these Terms. If you don't agree, please don't use the App.
 
@@ -10,7 +10,17 @@ The App is intended for use by adults (18 or older) who are clients or employees
 
 ## What the App Does
 
-The App helps RP Landscaping schedule appointments, prepare estimates and invoices, track job progress and photos, communicate with clients and crew, and manage equipment and employee time records. Estimates and invoices generated in the App are informational records of work and pricing — they are not a payment processor, and the App does not collect or process payment card or bank information. Payment for services is arranged directly with RP Landscaping, outside the App.
+The App helps RP Landscaping schedule appointments, prepare estimates and invoices, track job progress and photos, communicate with clients and crew, and manage equipment and employee time records.
+
+## Payments
+
+You can pay an invoice online through the App by bank or card, or pay RP Landscaping directly by cash, check, Venmo, PayPal, or Zelle. You don't have to pay online.
+
+Online payments are processed by Stripe, and Stripe's own terms may also apply. A bank payment can take several business days to clear, and an invoice isn't paid until the payment goes through. If a payment fails or is returned, the invoice is still due.
+
+If we offer a cash discount, the prices on your estimate or invoice already include it, and it applies to every way of paying except card. The regular price by card is shown under your total.
+
+Autopay is optional and is only for mowing invoices. If you turn it on, the agreement you accept on the payment page applies. You can turn it off any time from an invoice's payment page or by contacting us.
 
 ## Your Account
 

@@ -42,7 +42,7 @@ Please take care of these before your service day:
 ## Payment
 - **Billing:** you get an invoice when the work is finished.
 - **Due date:** payment is due within 7 days of your invoice.
-- **Cash discount:** the prices on your estimate and invoice are our regular prices. Pay by bank transfer, check, or cash and you get a cash discount, shown on your invoice.
+- **Cash discount:** the prices on your estimate and invoice include our cash discount, for any payment except card. The regular price by card is shown under your total.
 - **Late payment:** if an invoice isn't paid within 7 days and you haven't arranged payment with us ahead of time, a 10% late fee is added once. If you need more time, talk to us before it's due and we will do our best to accommodate.
 
 ## Rescheduling and Canceling
