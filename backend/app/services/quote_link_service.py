@@ -952,20 +952,21 @@ def _confirm(items: list[dict], contact: dict) -> None:
     try:
         if channel == "email" and contact["email"] and settings.resend_api_key:
             text = (f"Hi {first},\n\nThanks for approving your quote{'s' if several else ''} ({numbers}). Your signed "
-                    f"{'copies are' if several else 'copy is'} attached. "
+                    f"copy is attached. "
                     f"We'll be in touch to get you on the schedule.\n\n{business}")
             _send_email(contact, estimate,
                         f"Approved: your quote{'s' if several else ''} from {business} ({numbers})", text,
                         _email_html(text, "", ""),
                         attachments=[{
-                            "filename": f"{_str(i['estimate'].get('estimateNumber')) or 'quote'}-approved.pdf",
-                            "content": base64.b64encode(build_pdf(i["estimate"] | i["changes"], i["approval"],
-                                                                  i["link"])).decode()} for i in items])
+                            "filename": _signed_name([i["estimate"] for i in items]),
+                            "content": base64.b64encode(build_pdf(
+                                [(i["estimate"] | i["changes"], i["approval"], i["link"])
+                                 for i in items])).decode()}])
         elif channel == "text" and contact["phone"] and channels(estimate, contact)["text"]["available"]:
             _send_text(contact, estimate,
                        f"Thanks {first}! Your quote{'s' if several else ''} {numbers} {'are' if several else 'is'} "
                        f"approved. We'll be in touch to get you on the schedule. "
-                       f"Your signed {'copies' if several else 'copy'}: {_str(link.get('url'))}")
+                       f"Your signed copy: {_str(link.get('url'))}")
     except Exception:
         logger.exception("couldn't send the approval confirmation")
         _notify(NOTIFY_APPROVED, f"Couldn't send {contact['name']} their signed copy",
@@ -1178,9 +1179,61 @@ def approval_pdf_fields(approval: dict, estimate: dict, link: Optional[dict] = N
     }
 
 
-def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> bytes:
+def _summary_row(estimate: dict, total: float) -> dict:
+    """a property's row on the first page of a combined copy; mirrors
+    EstimatePdfService.summaryRow in the app"""
+    details = templates.details_of(estimate) or {}
+    selection = details.get("selection") or {}
+    template = templates.get_template(estimate.get("type"))
+    picked, suffix = "", ""
+    if template.key == "mowing":
+        suffix = " / mow"
+        picked = f"{templates.MOWING_NAMES[selection['frequency']]} mowing" \
+            if selection.get("frequency") in templates.MOWING_FREQUENCIES else ""
+        services = estimate.get("services") or []
+        if services:
+            one_time = f"one-time work {quote_pdf.money(templates.services_sum(services))}, with the first mow"
+            picked = ", ".join(x for x in [picked, one_time] if x)
+    elif template.key in templates.CLEANUPS:
+        picked = next((f"{option['name']} package" for group in template.public_groups(details)
+                       if group["key"] == "package" for option in group["options"]
+                       if option["key"] == selection.get("package")), "")
+    row = {"text": _property_label(estimate) + "\n"
+           + " - ".join(x for x in [_str(estimate.get("estimateNumber")), picked, "Approved"] if x),
+           "amount": quote_pdf.money(total) + suffix}
+    pct = estimate.get("cashDiscountPercent")
+    if templates.cash_discount_on(pct):
+        row["regular"] = f"Regular {quote_pdf.money(templates.regular_price(total, pct))}"
+    return row
+
+
+def build_pdf(items: list[tuple[dict, dict, Optional[dict]]]) -> bytes:
+    """the signed copy of each (estimate, approval, link), all in one PDF.
+    Several (one per property) get a first page listing them."""
+    docs = [_pdf_doc(*item) for item in items]
+    if len(docs) == 1:
+        return quote_pdf.build(docs)
+    first = items[0][0]
+    contact = _contact(first)
+    percents = {e.get("cashDiscountPercent") for e, _, _ in items}
+    pct = percents.pop() if len(percents) == 1 else None
+    totals = [d["total"] for d in docs]
+    mowing = docs[0]["kind"] == "mowing"
+    return quote_pdf.build(docs, {
+        "title": docs[0]["title"] + "S", "count": len(docs), "issued": docs[0]["issued"],
+        # no property here: the rows name them
+        "billTo": bill_to_lines(contact["client"], contact["address"], {"propertyId": "several"})
+        if contact["client"] else [contact["name"]],
+        "label": "Per mow, all properties" if mowing else "Total", "total": round(sum(totals), 2),
+        "regular": round(sum(templates.regular_price(t, pct) for t in totals), 2)
+        if templates.cash_discount_on(pct) else None,
+        "rows": [_summary_row(e, d["total"]) for (e, _, _), d in zip(items, docs)],
+    })
+
+
+def _pdf_doc(estimate: dict, approval: dict, link: Optional[dict] = None) -> dict:
     """the normal estimate PDF (as the app's Download PDF makes it) with the
-    Client Approval section added"""
+    Client Approval section added, as quote_pdf.build takes it"""
     owner = _owner()
     contact = _contact(estimate)
     client = contact["client"] or {}
@@ -1203,7 +1256,7 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
         policy = {"title": approval.get("policyTitle") or _str(doc.get("title")), "content": _str(doc.get("content"))}
     deposit = estimate.get("depositPercent")
     status = _str(estimate.get("status")) or "pending"
-    return quote_pdf.build({
+    return {
         "business": _business(), "logoBase64": _str(owner.get("logo_base64")),
         "kind": "fall_cleanup" if fall_cleanup else "mowing" if mowing else "standard",
         "title": f"{template.name.upper()} ESTIMATE" if fall_cleanup else "MOWING ESTIMATE" if mowing else "ESTIMATE",
@@ -1231,27 +1284,34 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
         "notes": _str(estimate.get("notes")), "terms": _str(estimate.get("terms")),
         "approval": approval_pdf_fields(approval, estimate, link),
         "policy": policy,
-    })
+    }
 
 
 def signed_pdf_for_token(token: str, quote_id: str = "") -> tuple[bytes, str]:
+    """everything approved on this link in one PDF, or just [quote_id]'s"""
+    items = []
     for link, estimate in _find_all(token):
         if estimate and link_state(link, estimate) == "approved" and quote_id in {"", link["id"]}:
-            return _signed_pdf(estimate)
-    raise QuoteLinkError("There's no signed copy for this link.", 404)
+            approval = _repo(APPROVALS).get_by_id(link["id"])
+            if approval:
+                items.append((estimate, approval, link))
+    if not items:
+        raise QuoteLinkError("There's no signed copy for this link.", 404)
+    return build_pdf(items), _signed_name([e for e, _, _ in items])
+
+
+def _signed_name(estimates: list[dict]) -> str:
+    numbers = [_str(e.get("estimateNumber")) or "quote" for e in estimates]
+    return (numbers[0] if len(numbers) == 1 else f"{numbers[0]}-to-{numbers[-1]}") + "-approved.pdf"
 
 
 def signed_pdf_for_owner(estimate_id: str) -> tuple[bytes, str]:
-    return _signed_pdf(_estimate(estimate_id))
-
-
-def _signed_pdf(estimate: dict) -> tuple[bytes, str]:
+    estimate = _estimate(estimate_id)
     approval = _repo(APPROVALS).get_by_id(_str(estimate.get("id")))
     if not approval:
         raise QuoteLinkError("This estimate wasn't approved online.", 404)
-    number = _str(estimate.get("estimateNumber")) or "quote"
-    link = _repo(LINKS).get_by_id(_str(estimate.get("id")))
-    return build_pdf(estimate, approval, link), f"{number}-approved.pdf"
+    return build_pdf([(estimate, approval, _repo(LINKS).get_by_id(_str(estimate.get("id"))))]), \
+        _signed_name([estimate])
 
 
 # ---------- nudge to schedule ----------

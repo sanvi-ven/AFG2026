@@ -207,9 +207,15 @@ Future<void> _run(
 /// their link, with the signed copy
 class ClientApprovalBanner extends StatefulWidget {
   const ClientApprovalBanner(
-      {required this.estimate, required this.isOwner, super.key});
+      {required this.estimate,
+      required this.isOwner,
+      this.signedGroup = const [],
+      super.key});
 
   final Estimate estimate;
+
+  /// everything quoted together that the client has signed, this included
+  final List<Estimate> signedGroup;
   final bool isOwner;
 
   @override
@@ -226,7 +232,7 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
       // the normal estimate PDF, which carries the signature and approval
       // details for an estimate approved online
       await EstimatePdfService.generateAndDownloadEstimatePdf(
-          estimate: widget.estimate);
+          estimate: widget.estimate, group: widget.signedGroup);
     } catch (error) {
       messenger.showSnackBar(SnackBar(content: Text('$error')));
     } finally {
@@ -267,7 +273,9 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.draw_outlined, size: 18),
-                label: const Text('Download signed PDF'),
+                label: Text(widget.signedGroup.length > 1
+                    ? 'Download signed PDF (${widget.signedGroup.length} properties)'
+                    : 'Download signed PDF'),
               ),
             ),
         ],

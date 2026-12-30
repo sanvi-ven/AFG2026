@@ -106,7 +106,7 @@ bill = quotes.bill_to_lines(store["client_signups"][cid], "1 Maple St", store["e
 check("one property is labeled", bill[-1] == "Service address: 2 Oak St", bill)
 plain = {"first_name": "Al", "last_name": "B", "address": "5 Elm", "phone_number": "1", "email": "x@no-login.internal"}
 check("ordinary client unchanged", quotes.bill_to_lines(plain, "5 Elm", {"services": []}) == ["Al B", "5 Elm", "1"])
-pdf = quotes.build_pdf(doc | {"status": "approved"}, {"approvedAt": _now(), "signerName": "Lana Lord", "total": 360})
+pdf = quotes.build_pdf([(doc | {"status": "approved"}, {"approvedAt": _now(), "signerName": "Lana Lord", "total": 360}, None)])
 check("signed PDF builds", pdf[:4] == b"%PDF" and len(pdf) > 1500)
 if len(sys.argv) > 1:
     Path(sys.argv[1]).write_bytes(pdf)

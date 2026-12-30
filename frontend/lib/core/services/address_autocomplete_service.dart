@@ -20,7 +20,7 @@ class AddressAutocompleteService {
     final uri = Uri.parse(_baseUrl).replace(queryParameters: {
       'q': trimmed,
       'format': 'jsonv2',
-      'addressdetails': '0',
+      'addressdetails': '1',
       'limit': '6',
     });
 // Used flutter docs to understand how to make http requests: https://docs.flutter.dev/cookbook/networking/fetch-data
@@ -44,11 +44,34 @@ class AddressAutocompleteService {
 
     final values = decoded
         .whereType<Map<String, dynamic>>()
-        .map((item) => (item['display_name'] as String? ?? '').trim())
+        .map(formatPlace)
         .where((item) => item.isNotEmpty)
         .toSet()
         .toList();
 
     return values;
+  }
+
+  /// "8 Hobblebush Road, Shrewsbury, MA 01545", as you'd write it, instead
+  /// of nominatim's full "8, Hobblebush Road, Shrewsbury, Worcester County,
+  /// Massachusetts, 01545, United States". Anything that isn't a US street
+  /// address keeps the full name.
+  static String formatPlace(Map<String, dynamic> item) {
+    final full = (item['display_name'] as String? ?? '').trim();
+    final parts = item['address'];
+    if (parts is! Map) return full;
+    String part(String key) => '${parts[key] ?? ''}'.trim();
+    final town = ['city', 'town', 'village', 'hamlet', 'municipality']
+        .map(part)
+        .firstWhere((v) => v.isNotEmpty, orElse: () => '');
+    final state = part('ISO3166-2-lvl4');
+    if (part('road').isEmpty || town.isEmpty || !state.startsWith('US-')) {
+      return full;
+    }
+    return [
+      '${part('house_number')} ${part('road')}'.trim(),
+      town,
+      '${state.substring(3)} ${part('postcode')}'.trim(),
+    ].join(', ');
   }
 }

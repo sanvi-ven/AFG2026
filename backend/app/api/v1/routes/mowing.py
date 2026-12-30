@@ -21,12 +21,18 @@ def _fail(exc: Exception) -> HTTPException:
     return HTTPException(status_code=getattr(exc, "status", 400), detail=str(exc))
 
 
+class ScheduleNoticeBody(BaseModel):
+    # the client's other contracts scheduled along with this one
+    others: list[str] = Field(default_factory=list, max_length=30)
+
+
 @router.post("/mowing/{estimate_id}/schedule-notice")
 @limiter.limit("20/minute")
-def schedule_notice(request: Request, estimate_id: str, authorization: Optional[str] = Header(default=None)):
+def schedule_notice(request: Request, estimate_id: str, body: Optional[ScheduleNoticeBody] = None,
+                    authorization: Optional[str] = Header(default=None)):
     require_owner(authorization)
     try:
-        return mowing.send_schedule_notice(estimate_id)
+        return mowing.send_schedule_notice(estimate_id, body.others if body else None)
     except (mowing.MowingError, quotes.QuoteLinkError) as exc:
         raise _fail(exc) from exc
 

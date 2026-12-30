@@ -11,6 +11,7 @@ import '../../core/services/checklist_template_service.dart';
 import '../../core/services/client_profile_service.dart';
 import '../../core/services/comms_service.dart';
 import '../../core/services/estimate_pdf_service.dart';
+import '../../core/services/estimate_link_service.dart';
 import '../../core/services/estimate_service.dart';
 import '../../core/services/invoice_pdf_service.dart';
 import '../../core/services/internal_note_service.dart';
@@ -784,11 +785,55 @@ class _EstimatesPageState extends State<EstimatesPage> {
     );
   }
 
+  /// the latest estimates list, for finding the ones quoted together
+  List<Estimate> _allEstimates = const [];
+
+  /// everything the client got together with this one (several properties),
+  /// itself included, by number
+  List<Estimate> _quotedTogether(Estimate estimate) => estimate.groupId == null
+      ? [estimate]
+      : (_allEstimates
+          .where((e) =>
+              e.id == estimate.id ||
+              e.groupId == estimate.groupId &&
+                  e.clientId == estimate.clientId &&
+                  !e.isArchived &&
+                  !e.isDraft &&
+                  !e.isDenied)
+          .toList()
+        ..sort((a, b) => a.estimateNumber.compareTo(b.estimateNumber)));
+
+  String _placeOf(Estimate e) =>
+      e.property?.address ??
+      ClientProfileService.findIn(_knownClients, e.clientId)?.address ??
+      e.estimateNumber;
+
+  /// approved together and still to be put on the schedule, besides this one
+  List<Estimate> _alsoToSchedule(Estimate estimate) => [
+        for (final e in _quotedTogether(estimate))
+          if (e.id != estimate.id &&
+              e.type == estimate.type &&
+              e.isApproved &&
+              !e.isScheduled &&
+              !e.convertedToInvoice &&
+              (!e.isMowing || e.mowing!.hasFrequency))
+            e,
+      ];
+
+  /// the send window for an estimate that's ready but hasn't gone out: the
+  /// client only hears about it from here
+  Future<void> _offerQuoteLink(String estimateId) async {
+    final estimate = await EstimateService.fetchById(estimateId);
+    if (estimate == null || !mounted) return;
+    // a link that no longer covers this is replaced when it's sent
+    await showQuoteSendDialog(context, estimate: estimate);
+  }
+
   Future<void> _downloadEstimatePdf(Estimate estimate) async {
     setState(() => _downloadingEstimatePdfId = estimate.id);
     try {
       final savedPath = await EstimatePdfService.generateAndDownloadEstimatePdf(
-          estimate: estimate);
+          estimate: estimate, group: _quotedTogether(estimate));
       if (!mounted) return;
       final message = savedPath == null
           ? 'Estimate PDF downloaded.'
@@ -875,8 +920,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(
-                'Estimate revised to v$nextVersion and re-sent to client.')),
+                'Estimate revised to v$nextVersion. Send the client the new link.')),
       );
+      await _offerQuoteLink(estimate.id);
     } catch (error) {
       if (!mounted) {
         return;
@@ -919,9 +965,17 @@ class _EstimatesPageState extends State<EstimatesPage> {
       if (!mounted) {
         return;
       }
+      final link = await EstimateLinkService.watch(estimate.id).first;
+      if (!mounted) return;
+      // editing turns off the link they had
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Estimate updated.')),
+        SnackBar(
+            content: Text(link == null
+                ? 'Estimate updated.'
+                : 'Estimate updated. The link you sent no longer shows it: '
+                    'send the new one.')),
       );
+      if (link != null) await _offerQuoteLink(estimate.id);
     } catch (error) {
       if (!mounted) {
         return;
@@ -1033,13 +1087,14 @@ class _EstimatesPageState extends State<EstimatesPage> {
       }
       if (!mounted) return;
       final message = switch (smsResult) {
-        null => '${draft.estimateNumber} sent to client.',
+        null => '${draft.estimateNumber} is ready. Send the client their link.',
         true => '${draft.estimateNumber} sent to client. Text notification sent.',
         false =>
-          '${draft.estimateNumber} sent to client. Text notification failed to send.',
+          '${draft.estimateNumber} is ready, but the text notification failed to send.',
       };
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+      if (smsResult != true) await _offerQuoteLink(draft.id);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1119,7 +1174,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Move ${estimate.estimateNumber} back to draft?'),
-        content: const Text(
+        content: Text(
+            '${estimate.groupId == null ? '' : 'Only this property moves; the others quoted with it stay with the client. '}'
             'The client will stop seeing it until you send it again. They may '
             'already have looked at it, and any text already sent about it '
             'can\'t be taken back.'),
@@ -1219,6 +1275,34 @@ class _EstimatesPageState extends State<EstimatesPage> {
             .map((label) => ChecklistItem(label: label))
             .toList();
 
+    final others = _alsoToSchedule(estimate);
+    var together = false;
+    if (others.isNotEmpty) {
+      final answer = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Schedule the other properties too?'),
+          content: Text('The client also approved:\n\n'
+              '${[for (final e in others) '${e.estimateNumber}  ${_placeOf(e)}'].join('\n')}\n\n'
+              'Put them on the same day and time? You can move any of them in '
+              'Appointments.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel')),
+            OutlinedButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Just this one')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text('Schedule all ${others.length + 1}')),
+          ],
+        ),
+      );
+      if (answer == null || !mounted) return;
+      together = answer;
+    }
+
     setState(() => _schedulingEstimateId = estimate.id);
     var jobCount = 0;
     try {
@@ -1227,31 +1311,33 @@ class _EstimatesPageState extends State<EstimatesPage> {
       final client =
           await ClientProfileService.fetchBySignupId(estimate.clientId);
       final repeats = recurrence.cadence != _RecurrenceCadence.none;
-      final groupIds = repeats ? <String, String>{} : null;
-      for (var n = 0; n < (repeats ? recurrence.occurrences : 1); n++) {
-        final ids = await ScheduledWorkService.scheduleVisit(
-          estimate: estimate,
-          client: client,
-          date: !repeats
-              ? scheduledDateTime
-              : recurrence.cadence == _RecurrenceCadence.monthly
-                  ? DateTime(
-                      scheduledDateTime.year,
-                      scheduledDateTime.month + n,
-                      scheduledDateTime.day,
-                      scheduledDateTime.hour,
-                      scheduledDateTime.minute,
-                    )
-                  : scheduledDateTime
-                      .add(Duration(days: recurrence.cadenceDays! * n)),
-          recurringGroupIds: groupIds,
-          checklistItems: checklistItems,
-        );
-        jobCount += ids.length;
-        if (n == 0) {
-          await EstimateService.markScheduled(
-              estimateId: estimate.id, scheduledWorkId: ids.first);
-        }
+      for (final target in [estimate, if (together) ...others]) {
+        final groupIds = repeats ? <String, String>{} : null;
+        for (var n = 0; n < (repeats ? recurrence.occurrences : 1); n++) {
+          final ids = await ScheduledWorkService.scheduleVisit(
+            estimate: target,
+            client: client,
+            date: !repeats
+                ? scheduledDateTime
+                : recurrence.cadence == _RecurrenceCadence.monthly
+                    ? DateTime(
+                        scheduledDateTime.year,
+                        scheduledDateTime.month + n,
+                        scheduledDateTime.day,
+                        scheduledDateTime.hour,
+                        scheduledDateTime.minute,
+                      )
+                    : scheduledDateTime
+                        .add(Duration(days: recurrence.cadenceDays! * n)),
+            recurringGroupIds: groupIds,
+            checklistItems: checklistItems,
+          );
+          jobCount += ids.length;
+          if (n == 0) {
+            await EstimateService.markScheduled(
+                estimateId: target.id, scheduledWorkId: ids.first);
+          }
+      }
       }
 
       if (!mounted) return;
@@ -1304,15 +1390,23 @@ class _EstimatesPageState extends State<EstimatesPage> {
     if (pickedTime == null || !mounted) return;
     final start = DateTime(pickedDate.year, pickedDate.month, pickedDate.day,
         pickedTime.hour, pickedTime.minute);
-    final step = details.isBiweekly ? 14 : 7;
-    final seasonEnd = DateTime(details.seasonEnd.year, details.seasonEnd.month,
-        details.seasonEnd.day, 23, 59);
-    final dates = <DateTime>[];
-    for (var d = start; !d.isAfter(seasonEnd); d = DateTime(d.year, d.month, d.day + step, d.hour, d.minute)) {
-      dates.add(d);
+    List<DateTime> mowDates(MowingDetails details) {
+      final step = details.isBiweekly ? 14 : 7;
+      final seasonEnd = DateTime(details.seasonEnd.year,
+          details.seasonEnd.month, details.seasonEnd.day, 23, 59);
+      return [
+        start,
+        for (var d = DateTime(start.year, start.month, start.day + step,
+                start.hour, start.minute);
+            !d.isAfter(seasonEnd);
+            d = DateTime(d.year, d.month, d.day + step, d.hour, d.minute))
+          d,
+      ];
     }
-    if (dates.isEmpty) dates.add(start);
 
+    final dates = mowDates(details);
+    final others = _alsoToSchedule(estimate);
+    var together = others.isNotEmpty;
     var sendNotice = true;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1329,6 +1423,22 @@ class _EstimatesPageState extends State<EstimatesPage> {
                     'on ${DateFormat('EEEE').format(start)}s, from '
                     '${DateFormat('MMM d').format(dates.first)} through '
                     '${DateFormat('MMM d, y').format(dates.last)}. The last one is free.'),
+                if (others.isNotEmpty)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: together,
+                    onChanged: (value) =>
+                        setDialogState(() => together = value ?? false),
+                    title: Text(others.length == 1
+                        ? 'Also schedule the other property they approved'
+                        : 'Also schedule the other ${others.length} properties they approved'),
+                    subtitle: Text([
+                      for (final e in others)
+                        '${_placeOf(e)}, ${e.mowing!.isBiweekly ? 'every other week' : 'every week'}',
+                      'Same first day and time. You can move any of them in Appointments.',
+                    ].join('\n')),
+                  ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
@@ -1358,29 +1468,36 @@ class _EstimatesPageState extends State<EstimatesPage> {
     setState(() => _schedulingEstimateId = estimate.id);
     try {
       final client = await ClientProfileService.fetchBySignupId(estimate.clientId);
-      final groupIds = dates.length > 1 ? <String, String>{} : null;
-      for (var n = 0; n < dates.length; n++) {
-        final ids = await ScheduledWorkService.scheduleVisit(
-          estimate: estimate,
-          client: client,
-          date: dates[n],
-          // the first mow also carries the one-time work, so the crew sees it
-          services: n == 0
-              ? [...estimate.billableServices, ...estimate.services]
-              : estimate.billableServices,
-          total: estimate.total,
-          recurringGroupIds: groupIds,
-          jobType: 'mowing',
-        );
-        if (n == 0) {
-          await EstimateService.markScheduled(
-              estimateId: estimate.id, scheduledWorkId: ids.first);
+      final targets = [estimate, if (together) ...others];
+      var mowCount = 0;
+      for (final target in targets) {
+        final days = mowDates(target.mowing!);
+        final groupIds = days.length > 1 ? <String, String>{} : null;
+        for (var n = 0; n < days.length; n++) {
+          final ids = await ScheduledWorkService.scheduleVisit(
+            estimate: target,
+            client: client,
+            date: days[n],
+            // the first mow also carries the one-time work, so the crew sees it
+            services: n == 0
+                ? [...target.billableServices, ...target.services]
+                : target.billableServices,
+            total: target.total,
+            recurringGroupIds: groupIds,
+            jobType: 'mowing',
+          );
+          mowCount++;
+          if (n == 0) {
+            await EstimateService.markScheduled(
+                estimateId: target.id, scheduledWorkId: ids.first);
+          }
         }
       }
       var note = '';
       if (sendNotice) {
         try {
-          final via = await MowingService.sendScheduleNotice(estimate.id);
+          final via = await MowingService.sendScheduleNotice(estimate.id,
+              others: [for (final e in targets.skip(1)) e.id]);
           note = switch (via) {
             'text' => ' Schedule texted to the client.',
             'email' => ' Schedule emailed to the client.',
@@ -1392,7 +1509,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('${dates.length} mows scheduled.$note')));
+          content: Text('$mowCount mows scheduled'
+              '${targets.length > 1 ? ' at ${targets.length} properties' : ''}.$note')));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1775,6 +1893,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 }
 
                 final allEstimates = snapshot.data ?? const <Estimate>[];
+                _allEstimates = allEstimates;
                 _maybeOpenInitialSchedule(allEstimates);
                 bool matches(Estimate e) => matchesListSearch(_listQuery, [
                       e.estimateNumber,
@@ -1809,6 +1928,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
                             .toList()
                           ..sort((a, b) =>
                               a.estimateNumber.compareTo(b.estimateNumber)));
+                // keep drafts quoted together next to each other
+                final ordered = <String, Estimate>{
+                  for (final draft in drafts)
+                    for (final e in draftGroup(draft))
+                      if (drafts.contains(e)) e.id: e,
+                }.values.toList();
                 var archived = allEstimates
                     .where((e) => e.isArchived && matches(e))
                     .toList();
@@ -1816,7 +1941,13 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 void applySort(List<Estimate> list) {
                   switch (_sortMode) {
                     case ListSortMode.newestFirst:
-                      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+                      // made together: by number, so they stay in order
+                      list.sort((a, b) {
+                        final by = b.createdAt.compareTo(a.createdAt);
+                        return by != 0
+                            ? by
+                            : a.estimateNumber.compareTo(b.estimateNumber);
+                      });
                       break;
                     case ListSortMode.oldestFirst:
                       list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -1860,12 +1991,14 @@ class _EstimatesPageState extends State<EstimatesPage> {
                         child: _EstimateCard(
                           estimate: estimate,
                           quotedWith: [
-                            if (estimate.groupId != null)
-                              for (final e in allEstimates)
-                                if (e.groupId == estimate.groupId &&
-                                    e.id != estimate.id)
-                                  e.estimateNumber,
-                          ]..sort(),
+                            for (final e in _quotedTogether(estimate))
+                              if (e.id != estimate.id)
+                                '${e.estimateNumber} (${_placeOf(e)})',
+                          ],
+                          signedGroup: [
+                            for (final e in _quotedTogether(estimate))
+                              if (e.clientApproval != null) e,
+                          ],
                           client: ClientProfileService.findIn(
                               _knownClients, estimate.clientId),
                           role: widget.role,
@@ -1946,7 +2079,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                           ),
                         ),
                       ),
-                      for (final draft in drafts)
+                      for (final draft in ordered)
                         KeyedSubtree(
                           key: _highlight.keyFor(draft.id),
                           child: Padding(
@@ -1961,7 +2094,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
                                   _deletingEstimateId == draft.id,
                               quotedWith: [
                                 for (final e in draftGroup(draft))
-                                  if (e.id != draft.id) e.estimateNumber,
+                                  if (e.id != draft.id)
+                                    '${e.estimateNumber} (${_placeOf(e)})',
                               ],
                               onSendAll: () =>
                                   _sendDraftGroup(draftGroup(draft)),
@@ -2439,6 +2573,7 @@ class _EstimateCard extends StatelessWidget {
   const _EstimateCard({
     required this.estimate,
     required this.quotedWith,
+    required this.signedGroup,
     required this.client,
     required this.role,
     required this.isHighlighted,
@@ -2471,8 +2606,11 @@ class _EstimateCard extends StatelessWidget {
 
   final Estimate estimate;
 
-  /// numbers of the other properties' estimates quoted on the same link
+  /// the other properties' estimates quoted on the same link
   final List<String> quotedWith;
+
+  /// those of them (this included) the client has signed
+  final List<Estimate> signedGroup;
   final ClientProfile? client;
   final bool isMovingBackToDraft;
 
@@ -2726,7 +2864,9 @@ class _EstimateCard extends StatelessWidget {
               if (estimate.clientApproval != null) ...[
                 const SizedBox(height: 8),
                 ClientApprovalBanner(
-                    estimate: estimate, isOwner: role == 'owner'),
+                    estimate: estimate,
+                    isOwner: role == 'owner',
+                    signedGroup: signedGroup),
               ],
               const SizedBox(height: 10),
               if (estimate.isMowing)
@@ -2917,7 +3057,9 @@ class _EstimateCard extends StatelessWidget {
                           height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.download_outlined),
-                  label: const Text('Download Estimate PDF'),
+                  label: Text(quotedWith.isEmpty
+                      ? 'Download Estimate PDF'
+                      : 'Download Estimate PDF (${quotedWith.length + 1} properties)'),
                 ),
                 const SizedBox(height: 10),
                 if (estimate.convertedToInvoice)

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -15,6 +16,7 @@ import '../../models/client_profile.dart';
 import '../../models/client_property.dart';
 import '../../models/estimate.dart';
 import '../../models/legal_document.dart';
+import '../../models/mowing.dart';
 import '../../models/owner_settings.dart';
 import 'client_profile_service.dart';
 import 'estimate_fall_cleanup_pdf.dart';
@@ -33,9 +35,12 @@ class EstimatePdfService {
 
   /// generates estimate pdf and downloads it, named per the owner's
   /// configured estimate file-name template
+  /// [group]: every estimate quoted together with this one (several
+  /// properties), itself included. They all go in the one PDF.
   static Future<String?> generateAndDownloadEstimatePdf(
-      {required Estimate estimate}) async {
-    final bytes = await buildEstimatePdf(estimate: estimate);
+      {required Estimate estimate, List<Estimate> group = const []}) async {
+    final estimates = group.length > 1 ? group : [estimate];
+    final bytes = await buildEstimatePdf(estimates: estimates);
 
     OwnerSettings ownerSettings;
     try {
@@ -51,9 +56,12 @@ class EstimatePdfService {
       client = null;
     }
 
-    final part = estimate.estimateNumber.trim().isEmpty
+    final first = estimates.first.estimateNumber.trim();
+    final part = first.isEmpty
         ? estimate.id
-        : estimate.estimateNumber.trim();
+        : estimates.length == 1
+            ? first
+            : '$first to ${estimates.last.estimateNumber.trim()}';
     final resolved = PdfLayoutHelpers.resolveFileNameTemplate(
       ownerSettings.estimateFileNameTemplate,
       {
@@ -76,8 +84,10 @@ class EstimatePdfService {
   /// (package/disposal cards, extras, additional work) under the same
   /// header/footer, and always carries the Fall Cleanup Policy as trailing
   /// pages, since its Terms say the policy is provided with the estimate.
+  /// Several (one per property) get a first page listing them all with the
+  /// combined price, then each one in full, then the policy once.
   static Future<Uint8List> buildEstimatePdf(
-      {required Estimate estimate}) async {
+      {required List<Estimate> estimates}) async {
     OwnerSettings ownerSettings;
     try {
       ownerSettings = await OwnerSettingsService.fetch();
@@ -87,13 +97,267 @@ class EstimatePdfService {
 
     ClientProfile? client;
     try {
-      client = await ClientProfileService.fetchBySignupId(estimate.clientId);
+      client =
+          await ClientProfileService.fetchBySignupId(estimates.first.clientId);
     } catch (_) {
       client = null;
     }
 
     final logoBytes = await PdfLayoutHelpers.resolveLogoBytes(
         ownerSettings.logoBase64, ownerSettings.logoUrl);
+
+    final policies = <String, LegalDocument>{};
+    for (final estimate in estimates) {
+      if (!estimate.isCleanup && !estimate.isMowing) continue;
+      final policyName = estimate.isMowing
+          ? 'Lawn Mowing Policy'
+          : estimate.fallCleanup!.season.policyTitle;
+      final id = estimate.isMowing
+          ? LegalDocumentIds.mowingPolicy
+          : estimate.fallCleanup!.season.policyDocumentId;
+      if (policies.containsKey(id)) continue;
+      final policy = await LegalDocumentService.fetchDocument(id);
+      if (policy == null || policy.content.trim().isEmpty) {
+        throw Exception(
+            'The $policyName could not be loaded, so it could not be '
+            'attached. Check Owner Settings > Manage Legal Documents.');
+      }
+      policies[id] = policy;
+    }
+
+    final approvals = <String, _ApprovalFields>{
+      for (final estimate in estimates)
+        if (estimate.clientApproval != null)
+          estimate.id: await _approvalFields(estimate, ownerSettings),
+    };
+    return _render(
+        estimates: estimates,
+        ownerSettings: ownerSettings,
+        client: client,
+        logoBytes: logoBytes,
+        policies: policies.values.toList(),
+        approvals: approvals);
+  }
+
+  /// the layout alone, with everything already loaded
+  @visibleForTesting
+  static Future<Uint8List> render({
+    required List<Estimate> estimates,
+    required OwnerSettings ownerSettings,
+    ClientProfile? client,
+    List<LegalDocument> policies = const [],
+  }) =>
+      _render(
+          estimates: estimates,
+          ownerSettings: ownerSettings,
+          client: client,
+          logoBytes: null,
+          policies: policies,
+          approvals: const {});
+
+  static Future<Uint8List> _render({
+    required List<Estimate> estimates,
+    required OwnerSettings ownerSettings,
+    required ClientProfile? client,
+    required Uint8List? logoBytes,
+    required List<LegalDocument> policies,
+    required Map<String, _ApprovalFields> approvals,
+  }) async {
+    final pdf = pw.Document();
+    if (estimates.length > 1) {
+      _addSummary(pdf, estimates, ownerSettings, client, logoBytes);
+    }
+    for (final estimate in estimates) {
+      _addEstimate(pdf, estimate, ownerSettings, client, logoBytes,
+          approvals[estimate.id]);
+    }
+    for (final policy in policies) {
+      // another MultiPage always starts on a fresh page; page numbers in
+      // the shared footer count across the whole document
+      pdf.addPage(
+        pw.MultiPage(
+          pageTheme: PdfLayoutHelpers.pageTheme(),
+          footer: (context) =>
+              PdfLayoutHelpers.footer(context, ownerSettings: ownerSettings),
+          build: (context) => PdfLayoutHelpers.buildMarkup(policy.content),
+        ),
+      );
+    }
+    return pdf.save();
+  }
+
+  static String _title(Estimate estimate) => estimate.isCleanup
+      ? '${estimate.fallCleanup!.season.title.toUpperCase()} ESTIMATE'
+      : estimate.isMowing
+          ? 'MOWING ESTIMATE'
+          : 'ESTIMATE';
+
+  /// one row of the first page of a PDF covering several properties: what
+  /// was picked there and its price (null while it depends on the client's
+  /// picks). Mirrors _summary_row() in backend quote_link_service.py.
+  static ({String picked, double? total, String suffix}) summaryRow(
+      Estimate estimate) {
+    final mowing = estimate.mowing;
+    if (mowing != null) {
+      final frequency = MowingCatalog.find(
+          MowingCatalog.frequencies, mowing.selection.frequency ?? '');
+      final oneTime =
+          estimate.services.fold<double>(0, (acc, s) => acc + s.price);
+      return (
+        picked: [
+          if (frequency != null) '${frequency.name} mowing',
+          if (estimate.services.isNotEmpty)
+            'one-time work ${PdfLayoutHelpers.currency.format(oneTime)}, with the first mow',
+        ].join(', '),
+        total: frequency == null ? null : estimate.total,
+        suffix: ' / mow',
+      );
+    }
+    final cleanup = estimate.fallCleanup;
+    if (cleanup != null) {
+      final package = cleanup.selectedLines
+          .where((l) => l.option.key == cleanup.selection.package)
+          .firstOrNull;
+      return (
+        picked: package == null ? '' : '${package.option.name} package',
+        total: cleanup.hasPackage && !cleanup.hasUponRequestSelected
+            ? estimate.total
+            : null,
+        suffix: '',
+      );
+    }
+    return (picked: '', total: estimate.total, suffix: '');
+  }
+
+  static void _addSummary(
+      pw.Document pdf,
+      List<Estimate> estimates,
+      OwnerSettings ownerSettings,
+      ClientProfile? client,
+      Uint8List? logoBytes) {
+    final currency = PdfLayoutHelpers.currency;
+    final first = estimates.first;
+    final rows = [for (final e in estimates) (e, summaryRow(e))];
+    final known = rows.every((r) => r.$2.total != null);
+    final total = rows.fold<double>(0, (acc, r) => acc + (r.$2.total ?? 0));
+    final percent = first.cashDiscountPercent;
+    final samePercent =
+        estimates.every((e) => e.cashDiscountPercent == percent);
+    final label = first.isMowing ? 'Per mow, all properties' : 'Total';
+    pdf.addPage(
+      pw.MultiPage(
+        pageTheme: PdfLayoutHelpers.pageTheme(
+            watermarkText:
+                estimates.every((e) => e.isApproved) ? 'APPROVED' : null,
+            watermarkColor: const PdfColor(0.1, 0.5, 0.2, 0.25)),
+        footer: (context) =>
+            PdfLayoutHelpers.footer(context, ownerSettings: ownerSettings),
+        build: (context) => <pw.Widget>[
+          PdfLayoutHelpers.buildLetterhead(
+              ownerSettings: ownerSettings, logoBytes: logoBytes),
+          pw.SizedBox(height: 18),
+          pw.Text('${_title(first)}S',
+              style: pw.TextStyle(
+                  fontSize: 22,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfLayoutHelpers.accentColor)),
+          pw.SizedBox(height: 12),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(
+                  child: PdfLayoutHelpers.buildBillTo(
+                      client: client,
+                      fallbackClientId: first.clientId,
+                      several: true)),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text('${estimates.length} properties'),
+                    pw.Text(
+                        'Issued: ${DateFormat('MMM d, yyyy').format(first.createdAt)}'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 18),
+          PdfLayoutHelpers.buildItemsTable(
+            headers: const ['Property', 'Price'],
+            data: [
+              for (final (estimate, row) in rows)
+                <Object>[
+                  [
+                    _propertyLabel(estimate, client),
+                    [
+                      estimate.estimateNumber,
+                      if (row.picked.isNotEmpty) row.picked,
+                      _capitalizeStatus(estimate.status),
+                    ].join(' - '),
+                  ].join('\n'),
+                  row.total == null
+                      ? 'You choose'
+                      : PdfLayoutHelpers.amountCell(
+                          row.total!, estimate.cashDiscountPercent,
+                          text: '${currency.format(row.total)}${row.suffix}'),
+                ],
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          if (known)
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Container(
+                padding:
+                    const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(
+                      color: PdfLayoutHelpers.accentColor, width: 1),
+                  borderRadius:
+                      const pw.BorderRadius.all(pw.Radius.circular(4)),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    if (samePercent && CashDiscount.isOn(percent))
+                      pw.Text(
+                          'Regular price: ${currency.format(rows.fold<double>(0, (acc, r) => acc + CashDiscount.regularTotal(r.$2.total!, percent)))}',
+                          style: const pw.TextStyle(fontSize: 9.5)),
+                    pw.Text('$label: ${currency.format(total)}',
+                        style: pw.TextStyle(
+                            fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+              ),
+            )
+          else
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Text('Your price depends on the options you choose.',
+                  style: pw.TextStyle(
+                      fontSize: 11, fontStyle: pw.FontStyle.italic)),
+            ),
+          pw.SizedBox(height: 16),
+          pw.Text('The details for each property are on the pages that follow.',
+              style: const pw.TextStyle(fontSize: 10)),
+        ],
+      ),
+    );
+  }
+
+  static String _propertyLabel(Estimate estimate, ClientProfile? client) {
+    final address = (estimate.property?.address ?? client?.address ?? '').trim();
+    return address.isEmpty ? estimate.estimateNumber : address;
+  }
+
+  static void _addEstimate(
+      pw.Document pdf,
+      Estimate estimate,
+      OwnerSettings ownerSettings,
+      ClientProfile? client,
+      Uint8List? logoBytes,
+      _ApprovalFields? approval) {
     final currency = PdfLayoutHelpers.currency;
     final createdDate = DateFormat('MMM d, yyyy').format(estimate.createdAt);
     final validUntil = DateFormat('MMM d, yyyy').format(
@@ -112,26 +376,6 @@ class EstimatePdfService {
     final depositAmount =
         depositPercent != null ? estimate.total * depositPercent / 100 : null;
 
-    LegalDocument? policy;
-    if (estimate.isCleanup || estimate.isMowing) {
-      final policyName = estimate.isMowing
-          ? 'Lawn Mowing Policy'
-          : estimate.fallCleanup!.season.policyTitle;
-      policy = await LegalDocumentService.fetchDocument(estimate.isMowing
-          ? LegalDocumentIds.mowingPolicy
-          : estimate.fallCleanup!.season.policyDocumentId);
-      if (policy == null || policy.content.trim().isEmpty) {
-        throw Exception(
-            'The $policyName could not be loaded, so it could not be '
-            'attached. Check Owner Settings > Manage Legal Documents.');
-      }
-    }
-
-    final approval = estimate.clientApproval == null
-        ? null
-        : await _approvalFields(estimate, ownerSettings);
-
-    final pdf = pw.Document();
     pdf.addPage(
       pw.MultiPage(
         pageTheme: PdfLayoutHelpers.pageTheme(
@@ -143,11 +387,7 @@ class EstimatePdfService {
               ownerSettings: ownerSettings, logoBytes: logoBytes),
           pw.SizedBox(height: 18),
           pw.Text(
-            estimate.isCleanup
-                ? '${estimate.fallCleanup!.season.title.toUpperCase()} ESTIMATE'
-                : estimate.isMowing
-                    ? 'MOWING ESTIMATE'
-                    : 'ESTIMATE',
+            _title(estimate),
             style: pw.TextStyle(
                 fontSize: 22,
                 fontWeight: pw.FontWeight.bold,
@@ -255,20 +495,6 @@ class EstimatePdfService {
       ),
     );
 
-    if (policy != null) {
-      // a second MultiPage always starts on a fresh page; page numbers in
-      // the shared footer count across the whole document
-      pdf.addPage(
-        pw.MultiPage(
-          pageTheme: PdfLayoutHelpers.pageTheme(),
-          footer: (context) =>
-              PdfLayoutHelpers.footer(context, ownerSettings: ownerSettings),
-          build: (context) => PdfLayoutHelpers.buildMarkup(policy!.content),
-        ),
-      );
-    }
-
-    return pdf.save();
   }
 
   /// the Client Approval section of an estimate the client approved through
@@ -443,7 +669,7 @@ class EstimatePdfService {
 
   /// capitalize first letter of status string
   static String _capitalizeStatus(String status) {
-    final s = status.trim();
+    final s = status.trim().replaceAll('_', ' ');
     if (s.isEmpty) return 'Pending';
     return '${s[0].toUpperCase()}${s.substring(1)}';
   }

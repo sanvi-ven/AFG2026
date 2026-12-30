@@ -119,6 +119,7 @@
   .place label { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; white-space: nowrap; min-height: 32px; }
   .place input { width: 20px; height: 20px; accent-color: var(--accent); }
   select { width: 100%; padding: 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
+  .row .price { text-align: right; }
 </style>
 </head>
 <body>
@@ -316,7 +317,7 @@
       (d.date ? " &middot; " + esc(fmtDate(d.date)) : "") + (d.client.address ? " &middot; " + esc(d.client.address) : "") + "</p>";
     var done = list.filter(function (q) { return q.state === "approved"; });
     if (several && done.length) h += '<div class="banner ok"><strong>Approved: ' + esc(done.map(function (q) { return q.property; }).join(", ")) +
-      ".</strong> Thanks! Still waiting on you: " + esc(list.filter(open).map(function (q) { return q.property; }).join(", ")) + ".</div>";
+      ".</strong> Thanks! Still waiting on you: " + esc(list.filter(open).map(function (q) { return q.property; }).join(", ")) + ".<div style=\"margin-top:10px\">" + signedCopy() + "</div></div>";
     h += "<p>Hi " + esc(d.client.firstName) + ", " + (several
       ? (choices ? "pick what you'd like for each property" : "here's a quote for each property") +
         ", then sign once at the bottom to approve. Untick a property to leave it out for now."
@@ -616,8 +617,13 @@
     if (a.totalNote) h += '<p class="muted small">' + esc(a.totalNote) + "</p>";
     if (a.depositText) h += '<p class="muted small">' + esc(a.depositText) + "</p>";
     return h + '<p class="muted small">Signed by ' + esc(a.name) + (a.at ? " on " + esc(fmtDate(a.at)) : "") + ".</p>" +
-      '<a class="btn secondary" href="' + esc(API + encodeURIComponent(token) + "/pdf" + (q.id ? "?quote=" + encodeURIComponent(q.id) : "")) +
-      '">Download your signed copy (PDF)</a></section>';
+      (data.group ? "" : signedCopy()) + "</section>";
+  }
+  // one PDF, however many properties are approved on this link
+  function signedCopy() {
+    var n = list.filter(function (q) { return q.state === "approved"; }).length;
+    return '<a class="btn secondary" href="' + esc(API + encodeURIComponent(token) + "/pdf") + '">Download your signed copy' +
+      (n > 1 ? " (" + n + " properties, PDF)" : " (PDF)") + "</a>";
   }
   function approvedTop() {
     bar.hidden = true;
@@ -632,7 +638,7 @@
   }
   function renderGroupApproved() {
     document.title = "Quotes approved";
-    var h = approvedTop();
+    var h = approvedTop() + signedCopy();
     list.forEach(function (q) {
       h += '<div class="place"><h2>' + esc(q.property) + "</h2></div>" + (q.state === "approved" ? approvedCard(q)
         : '<div class="card"><p class="muted" style="margin:0">' + esc(q.message || "This quote isn't available.") + "</p></div>");

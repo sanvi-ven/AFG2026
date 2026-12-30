@@ -564,8 +564,36 @@ def _policy(pdf: _Pdf, content: str) -> None:
         pdf.set_y(pdf.get_y() + 6)
 
 
-def build(doc: dict) -> bytes:
-    """doc (built by quote_link_service.build_pdf): business{name,address,phone,email},
+def _summary_page(pdf: _Pdf, summary: dict) -> None:
+    """the first page when several properties were approved together: each
+    one and its price (EstimatePdfService._addSummary). summary: title,
+    count, issued, billTo[str], label, total, regular (or None),
+    rows[{text, amount, regular}]"""
+    pdf.add_page()
+    _letterhead(pdf, summary)
+    pdf.ln(18)
+    pdf.set_y(pdf.get_y() + pdf.text_at(pdf.l_margin, pdf.get_y(), pdf.content_w, summary["title"], 22, "B",
+                                        ACCENT) + 12)
+    top, half = pdf.get_y(), pdf.content_w / 2
+    y = top + pdf.text_at(pdf.l_margin, top, half, "BILL TO", 10, "B", ACCENT) + 4
+    for line in summary.get("billTo") or []:
+        y += pdf.text_at(pdf.l_margin, y, half, line, 11)
+    right = top
+    for line in [f"{summary['count']} properties", f"Issued: {summary.get('issued', '')}"]:
+        right += pdf.text_at(pdf.l_margin + half, right, half, line, 12, align="R")
+    pdf.set_y(max(y, right) + 18)
+    _items_table(pdf, ("Property", "Price"), summary["rows"])
+    pdf.ln(14)
+    lines = [(f"Regular price: {money(summary['regular'])}", 9.5, "")] if summary.get("regular") is not None else []
+    _total_box(pdf, lines + [(f"{summary['label']}: {money(summary['total'])}", 14, "B")])
+    pdf.ln(16)
+    pdf.text_at(pdf.l_margin, pdf.get_y(), pdf.content_w,
+                "The details for each property are on the pages that follow.", 10)
+
+
+def build(docs: list[dict], summary: Optional[dict] = None) -> bytes:
+    """one estimate, or several approved together: [summary] first, then
+    each in full, then each policy once. doc (built by quote_link_service.build_pdf): business{name,address,phone,email},
     logoBase64, kind ('standard'|'fall_cleanup'), title, number, issued, validUntil, status,
     billTo[str], items[{text, amount}], subtotal, discountLabel, discountAmount, total,
     depositText, fallCleanup{cards[{title, hint, options[{name, description, price, selected}]}],
@@ -574,7 +602,22 @@ def build(doc: dict) -> bytes:
     estimate uses the same shape, kind 'mowing'),
     notes, terms, approval{name, date, time, methodText, policyText, recordText, signaturePng},
     policy{title, content} | None"""
-    pdf = _Pdf(doc.get("business") or {}, doc.get("stamp"))
+    pdf = _Pdf(docs[0].get("business") or {}, docs[0].get("stamp"))
+    if summary:
+        _summary_page(pdf, summary | {k: docs[0].get(k) for k in ("business", "logoBase64")})
+    policies: list[str] = []
+    for doc in docs:
+        _estimate_pages(pdf, doc)
+        policy = doc.get("policy") or {}
+        if policy.get("content") and policy["content"] not in policies:
+            policies.append(policy["content"])
+    for content in policies:
+        _policy(pdf, content)
+    return bytes(pdf.output())
+
+
+def _estimate_pages(pdf: _Pdf, doc: dict) -> None:
+    pdf.stamp = doc.get("stamp")
     pdf.add_page()
     _letterhead(pdf, doc)
     pdf.ln(18)
@@ -588,7 +631,3 @@ def build(doc: dict) -> bytes:
         _standard_body(pdf, doc)
     _notes_terms(pdf, doc)
     approval_block(pdf, doc.get("approval") or {})
-    policy = doc.get("policy")
-    if policy and policy.get("content"):
-        _policy(pdf, policy["content"])
-    return bytes(pdf.output())

@@ -430,17 +430,47 @@ def schedule_text(estimate: dict, jobs: list[dict]) -> str:
     return " ".join(parts)
 
 
-def send_schedule_notice(estimate_id: str) -> dict:
-    estimate = _approved_mowing(estimate_id)
+def schedule_text_several(contracts: list[tuple[dict, list[dict]]]) -> str:
+    """the same message for several properties scheduled together"""
+    name = quotes._first_name(quotes._contact(contracts[0][0])["name"])
+    parts = [f"Hi {name}, you're all set for mowing at {len(contracts)} properties with {_business()}!"]
+    for estimate, jobs in contracts:
+        details = estimate.get("mowing") or {}
+        start, last = _local_day(jobs[0].get("scheduledDate")), _local_day(jobs[-1].get("scheduledDate"))
+        every = "every other week" if (details.get("selection") or {}).get("frequency") == "biweekly" else "every week"
+        then = f", then {every} through {last:%B} {last.day}" if len(jobs) > 1 else ""
+        parts.append(f"{quotes._property_label(estimate)}: first mow {start:%A, %B} {start.day}{then}, "
+                     f"${templates.mowing_per_mow(details):,.2f} per mow.")
+    parts.append("Each mow is billed after it's done. If it rains, we mow the next dry day. We'll text you the day "
+                 "before each mow, and again when the crew is on the way. The last mow of the season at each "
+                 "property is on us.")
+    return "\n\n".join(parts)
+
+
+def _upcoming_mows(estimate_id: str) -> list[dict]:
     jobs = [j for j in _repo("scheduled_work").list("estimateId", estimate_id) if not j.get("archived")
             and j.get("status") == "scheduled"]
     epoch = datetime.min.replace(tzinfo=BUSINESS_TZ)
-    jobs.sort(key=lambda j: _as_datetime(j.get("scheduledDate")) or epoch)
-    if not jobs:
-        raise MowingError("Schedule the mows first.")
-    text = schedule_text(estimate, jobs)
+    return sorted(jobs, key=lambda j: _as_datetime(j.get("scheduledDate")) or epoch)
+
+
+def send_schedule_notice(estimate_id: str, others: Optional[list[str]] = None) -> dict:
+    """[others]: the same client's contracts scheduled along with this one,
+    told in the same message"""
+    estimate = _approved_mowing(estimate_id)
+    contracts = []
+    for each in dict.fromkeys([estimate_id, *(others or [])]):
+        contract = estimate if each == estimate_id else _approved_mowing(each)
+        if contract.get("clientId") != estimate.get("clientId"):
+            raise MowingError("Those are different clients' contracts.")
+        jobs = _upcoming_mows(each)
+        if not jobs:
+            raise MowingError("Schedule the mows first.")
+        contracts.append((contract | {"id": each}, jobs))
+    text = schedule_text(*contracts[0]) if len(contracts) == 1 else schedule_text_several(contracts)
     via = _send(estimate, text, f"Your mowing schedule with {_business()}", kind="message")
-    _repo("estimates").update(estimate_id, {"mowingScheduleSentAt": _now(), "mowingScheduleSentVia": via})
+    for contract, _ in contracts:
+        _repo("estimates").update(contract["id"], {"mowingScheduleSentAt": _now(), "mowingScheduleSentVia": via})
     if via == "held":
         name = quotes._contact(estimate)["name"]
         _notify(NOTIFY_SCHEDULE_HELD, f"{name}'s mowing schedule didn't go out",

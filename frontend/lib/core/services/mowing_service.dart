@@ -23,10 +23,12 @@ class MowingService {
   /// owner: text or email the client their season schedule (the channel
   /// they use). Returns how it went out: 'text', 'email', or 'held' (no way
   /// to reach them yet; the owner gets a notification with the wording).
-  static Future<String> sendScheduleNotice(String estimateId) async {
+  /// [others]: contracts scheduled along with it, told in the same message
+  static Future<String> sendScheduleNotice(String estimateId,
+      {List<String> others = const []}) async {
     final client = await _client();
     final result =
-        await client.postJson('/api/v1/mowing/$estimateId/schedule-notice', {});
+        await client.postJson('/api/v1/mowing/$estimateId/schedule-notice', {'others': others});
     return (result['channel'] as String? ?? 'held').trim();
   }
 

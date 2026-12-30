@@ -8,8 +8,10 @@ Runs on the in-memory database; sends nothing.
 import base64
 import io
 import os
+import re
 import sys
-from datetime import timedelta
+import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 os.environ.update(USE_MOCK_FIRESTORE="true", STRIPE_SECRET_KEY="", RESEND_API_KEY="test", QUO_API_KEY="",
@@ -68,6 +70,18 @@ def mow(eid, number, address, weekly, group="g1", client="c1", **extra):
         "mowing": {"frequencyPrices": {"weekly": weekly, "biweekly": weekly + 15}, "addOnPrices": {},
                    "seasonalPrices": {}, "seasonStart": "2027-04-15", "seasonEnd": "2027-10-31",
                    "selection": {"frequency": None, "addOns": [], "interested": []}}} | extra
+
+
+def pdf_text(data):
+    """the words in one of our PDFs (fpdf2: zlib streams, Latin-1 strings)"""
+    out = []
+    for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S):
+        try:
+            raw = zlib.decompress(stream).decode("latin-1")
+        except zlib.error:
+            continue
+        out += [re.sub(r"\\(.)", r"\1", s) for s in re.findall(r"\(((?:\\.|[^\\)])*)\) ?Tj", raw)]
+    return " ".join(out)
 
 
 def fresh():
@@ -129,13 +143,21 @@ check("two approved, one left open", res.status_code == 200 and res.json()["tota
 check("own picks and totals", est["a"]["total"] == 45 and est["b"]["mowing"]["selection"]["frequency"] == "biweekly")
 check("a signed record each", set(store["estimate_approvals"]) == {"a", "b"}
       and store["estimate_approvals"]["a"]["approvedWith"] == ["b"])
-check("one email, both signed copies", len(emails) == 1 and len(emails[0][3]) == 2, [e[:3] for e in emails])
+check("one email, one PDF with both", len(emails) == 1 and [a["filename"] for a in emails[0][3]] ==
+      ["EST-0001-to-EST-0002-approved.pdf"], [e[:3] for e in emails])
 check("a schedule notification each", sorted(n["relatedId"] for n in store["notifications"].values()
                                              if n["type"] == "quoteApproved") == ["a", "b"])
 view = quotes.public_view(token)
 check("page: two approved, one to go", [q["state"] for q in view["quotes"]] == ["approved", "approved", "active"])
 check("signed copies by property", api.get(f"/api/v1/quote/{token}/pdf?quote=b").content[:4] == b"%PDF"
       and api.get(f"/api/v1/quote/{token}/pdf?quote=c").status_code == 404)
+signed_sample = api.get(f"/api/v1/quote/{token}/pdf").content
+words = pdf_text(signed_sample)
+check("the signed copy covers both properties", all(w in words for w in (
+    "2 properties", "1 Maple St", "2 Oak St", "EST-0001", "EST-0002", "Weekly mowing", "$45.00 / mow",
+    "Per mow, all properties: $120.00")) and "3 Elm St" not in words, words)
+check("...each signed, policy once", words.count("IP address") == 2 and words.count("Client Approval") == 2
+      and words.count("Rules.") == 1, words)
 check("can't approve twice", "already" in (refused(sign, token, [{"id": "a", "picks": weekly}]) or ""))
 
 new = quotes.create_link("c")
@@ -358,5 +380,32 @@ store["client_signups"]["one"]["archived"] = True
 check("archived client", "archived" in prop_refused(add, "one", "9 Z St"))
 check("nothing was sent to the client", emails == [])
 
+# ---------- one schedule message for contracts scheduled together ----------
+fresh()
+store["scheduled_work"].clear()  # left over from the payment hold checks
+for eid, freq in (("a", "weekly"), ("b", "biweekly")):
+    store["estimates"][eid]["status"] = "approved"
+    store["estimates"][eid]["mowing"]["selection"]["frequency"] = freq
+    for n, day in enumerate((19, 26)):
+        store["scheduled_work"][f"{eid}{n}"] = {"id": f"{eid}{n}", "estimateId": eid, "status": "scheduled",
+                                                "scheduledDate": datetime(2027, 4, day, 13, tzinfo=timezone.utc)}
+said = []
+mowing._send = lambda est, text, subject, **k: said.append(text) or "email"
+mowing.send_schedule_notice("a", ["b"])
+check("one message names both properties", len(said) == 1 and all(w in said[0] for w in (
+    "2 properties", "1 Maple St: first mow Monday, April 19, then every week", "2 Oak St", "every other week",
+    "$75.00")), said)
+check("both marked as told", all(store["estimates"][e].get("mowingScheduleSentVia") == "email" for e in "ab"))
+mow("z", "EST-0008", "9 Far St", 40.0, client="c2")
+try:
+    mowing.send_schedule_notice("a", ["z"])
+    check("another client's contract is refused", False)
+except mowing.MowingError:
+    check("another client's contract is refused", len(said) == 1)
+mowing.send_schedule_notice("a")
+check("one property reads as before", "at 1 Maple St" in said[1] and "properties" not in said[1], said[1])
+
+if len(sys.argv) > 1:
+    Path(sys.argv[1]).write_bytes(signed_sample)
 print(f"\n{failures} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)
