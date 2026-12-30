@@ -367,6 +367,23 @@ def _notify_owner(doc: dict, client_name: str, created: bool) -> None:
     })
 
 
+def _notify_owner_group(docs: list[dict], client_name: str) -> None:
+    numbers = ", ".join(d["estimateNumber"] for d in docs)
+    note_id = str(uuid.uuid4())
+    FirestoreRepository("notifications").create_with_id(note_id, {
+        "id": note_id,
+        "recipientRole": "owner",
+        "recipientId": data.OWNER_RECIPIENT_ID,
+        "type": DRAFT_NOTIFICATION_TYPE,
+        "title": f"{len(docs)} draft estimates ready to review",
+        "body": f"{client_name} · {len(docs)} properties ({numbers}) · drafted by Claude. Review them, then tap "
+                "Send all to send one link.",
+        "relatedId": docs[0]["id"],
+        "createdAt": _now(),
+        "isRead": False,
+    })
+
+
 def templates_details_field(key: str) -> Optional[str]:
     from app.services.estimate_templates import details_field
     return details_field(key)
@@ -381,14 +398,26 @@ def _check_mowing(tpl: Any, rows: list, discount: Any) -> None:
         raise AnchorDataError("A mowing estimate doesn't take a discount.")
 
 
-def create_estimate_draft(client_id: str, template: str = "standard", services: Any = None,
-                          fall_cleanup: Any = None, discount: Any = None, notes: str = "",
-                          terms: Optional[str] = None, deposit_percent: Any = None,
-                          source_request_id: Optional[str] = None,
-                          external_id: Optional[str] = None, origin: Optional[str] = None,
-                          mowing: Any = None, property_id: Optional[str] = None) -> dict:
-    from app.api.v1.routes.integrations import _create_once
+def _external_doc_id(external_id: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", external_id.strip())[:120]
+    if not safe:
+        raise AnchorDataError("external_id is empty.")
+    return f"assistant-{safe}"
 
+
+def _check_source_request(source_request_id: Optional[str]) -> None:
+    if source_request_id:
+        request = _get("requests", source_request_id)
+        if request is None:
+            raise AnchorDataError(f"No request with id {source_request_id!r}.")
+        if _str(request.get("status")) == "converted":
+            raise AnchorDataError("That request already has an estimate.")
+
+
+def _draft_record(client: dict, client_id: str, template: str, services: Any, fall_cleanup: Any, mowing: Any,
+                  discount: Any, notes: str, terms: Optional[str], deposit_percent: Any,
+                  source_request_id: Optional[str], origin: Optional[str], property_id: Optional[str]) -> dict:
+    """a checked draft, still without its id and number"""
     if origin == DIRECT_INVOICE_ORIGIN:
         if template != "standard":
             raise AnchorDataError("An invoice draft uses plain line items (the standard template).")
@@ -399,7 +428,6 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         details = tpl.build_details(mowing if tpl.key == "mowing" else fall_cleanup)
     except TemplateError as exc:
         raise _err(exc) from exc
-    client = _client_or_error(client_id)
     rows = _services_in(services)
     if tpl.key == "standard" and not rows:
         raise AnchorDataError("A standard estimate needs at least one line item.")
@@ -409,29 +437,9 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
     rows, place = _place(client, tpl.key, rows, property_id)
     total = _compute(tpl, rows, details, disc)
 
-    if source_request_id:
-        request = _get("requests", source_request_id)
-        if request is None:
-            raise AnchorDataError(f"No request with id {source_request_id!r}.")
-        if _str(request.get("status")) == "converted":
-            raise AnchorDataError("That request already has an estimate.")
-
-    if external_id:
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", external_id.strip())[:120]
-        if not safe:
-            raise AnchorDataError("external_id is empty.")
-        doc_id = f"assistant-{safe}"
-        existing = _get("estimates", doc_id)
-        if existing is not None:
-            return {"created": False, "estimate": data.get_estimate(doc_id)}
-    else:
-        doc_id = f"assistant-{uuid.uuid4().hex[:20]}"
-
     now = _now()
-    record = {
+    return {
         # Estimate.toMap() shape (frontend/lib/models/estimate.dart)
-        "id": doc_id,
-        "estimateNumber": _next_estimate_number(),
         "clientId": client_id.strip(),
         "services": rows,
         "total": total,
@@ -465,8 +473,32 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         "createdBy": CREATED_BY_ASSISTANT,
         "sourceRequestId": source_request_id.strip() if source_request_id else None,
         "origin": origin,
+        "groupId": None,
         **place,
     }
+
+
+def create_estimate_draft(client_id: str, template: str = "standard", services: Any = None,
+                          fall_cleanup: Any = None, discount: Any = None, notes: str = "",
+                          terms: Optional[str] = None, deposit_percent: Any = None,
+                          source_request_id: Optional[str] = None,
+                          external_id: Optional[str] = None, origin: Optional[str] = None,
+                          mowing: Any = None, property_id: Optional[str] = None) -> dict:
+    from app.api.v1.routes.integrations import _create_once
+
+    client = _client_or_error(client_id)
+    record = _draft_record(client, client_id, template, services, fall_cleanup, mowing, discount, notes, terms,
+                           deposit_percent, source_request_id, origin, property_id)
+    _check_source_request(source_request_id)
+
+    if external_id:
+        doc_id = _external_doc_id(external_id)
+        if _get("estimates", doc_id) is not None:
+            return {"created": False, "estimate": data.get_estimate(doc_id)}
+    else:
+        doc_id = f"assistant-{uuid.uuid4().hex[:20]}"
+
+    record |= {"id": doc_id, "estimateNumber": _next_estimate_number()}
     created = _create_once("estimates", doc_id, record)
     if created:
         try:
@@ -474,6 +506,69 @@ def create_estimate_draft(client_id: str, template: str = "standard", services: 
         except Exception:  # the draft exists; a missing notification isn't worth failing over
             pass
     return {"created": created, "estimate": data.get_estimate(doc_id), "pricing": _pricing_note()}
+
+
+def create_property_estimate_drafts(client_id: str, template: str, properties: Any, fall_cleanup: Any = None,
+                                    mowing: Any = None, notes: str = "", terms: Optional[str] = None,
+                                    source_request_id: Optional[str] = None,
+                                    external_id: Optional[str] = None) -> dict:
+    """one cleanup or mowing draft per property, quoted together: they share
+    a groupId, so the owner sends them as one link the client signs once
+    (EstimateService.createGroup in the app; quote_link_service)"""
+    from app.api.v1.routes.integrations import _create_once
+    from app.services.quote_link_service import MAX_GROUP
+
+    if template == "standard":
+        raise AnchorDataError("A standard estimate covers several properties by itself: use create_estimate_draft "
+                              "with property_id on each line.")
+    if not isinstance(properties, list) or not all(isinstance(p, dict) for p in properties):
+        raise AnchorDataError("properties must be a list of {property_id, fall_cleanup or mowing, services?, "
+                              "discount?}.")
+    if not 2 <= len(properties) <= MAX_GROUP:
+        raise AnchorDataError(f"Give 2 to {MAX_GROUP} properties; for one, use create_estimate_draft.")
+    client = _client_or_error(client_id)
+    field = "mowing" if template == "mowing" else "fall_cleanup"
+    ids = [_str(p.get("property_id")) for p in properties]
+    if not all(ids) or len(set(ids)) != len(ids):
+        raise AnchorDataError("Each property needs its own property_id (get_client lists them), used once.")
+
+    # check every property before writing any, so a mistake leaves nothing behind
+    shared = {"fall_cleanup": fall_cleanup, "mowing": mowing}
+    records = []
+    for pid, row in zip(ids, properties):
+        unknown = set(row) - {"property_id", field, "services", "discount"}
+        if unknown:
+            raise AnchorDataError(f"Unknown fields for property {pid}: {', '.join(sorted(unknown))}.")
+        given = {k: None for k in shared} | {field: row.get(field) or shared[field]}
+        try:
+            record = _draft_record(client, client_id, template, row.get("services"), given["fall_cleanup"],
+                                   given["mowing"], row.get("discount"), notes, terms, None, source_request_id,
+                                   None, pid)
+        except AnchorDataError as exc:
+            raise AnchorDataError(f"Property {pid}: {exc}") from exc
+        if template == "mowing" and not any(
+                v is not None for v in record["mowing"]["frequencyPrices"].values()):
+            raise AnchorDataError(f"Property {pid}: give a weekly or every-other-week price.")
+        records.append(record)
+    _check_source_request(source_request_id)
+
+    # with external_id, a retry finds the same documents and fills in any missing
+    base = _external_doc_id(external_id) if external_id else f"assistant-{uuid.uuid4().hex[:20]}"
+    made = []
+    for pid, record in zip(ids, records):
+        doc_id = f"{base}-{re.sub(r'[^A-Za-z0-9_.-]', '_', pid)}"
+        record |= {"id": doc_id, "groupId": base}
+        if _get("estimates", doc_id) is None:
+            record["estimateNumber"] = _next_estimate_number()
+            if _create_once("estimates", doc_id, record):
+                made.append(record)
+    if made:
+        try:
+            _notify_owner_group(made, data._client_name(client))
+        except Exception:  # the drafts exist; a missing notification isn't worth failing over
+            pass
+    return {"created": bool(made), "estimates": [data.get_estimate(r["id"]) for r in records],
+            "pricing": _pricing_note()}
 
 
 _UNSET: Any = object()
@@ -500,6 +595,9 @@ def update_estimate_draft(estimate_id: str, client_id: Any = _UNSET, template: A
         old_type = _str(doc.get("type")) or "standard"
         tpl = get_template(template if template is not _UNSET else old_type)
         switching = tpl.key != old_type
+        if doc.get("groupId") and (switching or changes.get("clientId", doc.get("clientId")) != doc.get("clientId")):
+            raise AnchorDataError("This draft is quoted together with other properties, so its client and template "
+                                  "can't change. Delete it and make a new one instead.")
         given = mowing if tpl.key == "mowing" else fall_cleanup
         field = templates_details_field(tpl.key)
         if given is not _UNSET or switching:

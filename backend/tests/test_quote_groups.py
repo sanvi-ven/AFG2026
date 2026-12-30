@@ -200,5 +200,67 @@ check("two at one property: every mow waits", mowing.payment_holds()["held"] == 
 store["invoices"]["INV-4"]["status"] = "paid"
 check("paid: released", mowing.payment_holds()["released"] == 3)
 
+# ---- Claude's drafts for several properties ----
+from app.services import assistant_estimate_service as drafts  # noqa: E402
+from app.services.anchor_data_service import AnchorDataError  # noqa: E402
+
+
+def draft_refused(*a, **k):
+    before = len(store["estimates"])
+    try:
+        drafts.create_property_estimate_drafts(*a, **k)
+    except AnchorDataError as exc:
+        return str(exc) if len(store["estimates"]) == before else "WROTE SOMETHING"
+    return ""
+
+
+store["client_signups"]["c9"] = {"id": "c9", "first_name": "Max", "last_name": "Roe", "email": "max@example.com",
+                                 "address": "1 A St", "properties": [
+                                     {"id": "main", "address": "1 A St"}, {"id": "p2", "address": "2 B St"},
+                                     {"id": "p3", "address": "3 C St"}]}
+store["owner_settings"]["default"]["next_estimate_number"] = 500
+weekly = {"frequency_prices": {"weekly": 50}}
+check("standard is sent to the ordinary tool", "create_estimate_draft" in draft_refused(
+    "c9", "standard", [{"property_id": "main"}, {"property_id": "p2"}]))
+check("unknown property: nothing made", "no property" in draft_refused(
+    "c9", "mowing", [{"property_id": "main"}, {"property_id": "zz"}], mowing=weekly))
+check("no mowing price: nothing made", "Property p2" in draft_refused(
+    "c9", "mowing", [{"property_id": "main", "mowing": weekly}, {"property_id": "p2"}]))
+check("same property twice", "used once" in draft_refused(
+    "c9", "mowing", [{"property_id": "p2"}, {"property_id": "p2"}], mowing=weekly))
+check("numbers aren't used up by refusals", store["owner_settings"]["default"]["next_estimate_number"] == 500)
+
+store["notifications"].clear()
+args = dict(mowing=weekly, external_id="season27")
+rows = [{"property_id": "main"}, {"property_id": "p2", "mowing": {"frequency_prices": {"weekly": 70}},
+                                  "services": [{"name": "Brush", "price": 90}]}]
+made = drafts.create_property_estimate_drafts("c9", "mowing", rows, **args)
+ests = made["estimates"]
+check("one draft per property", [(e["estimateNumber"], e["propertyAddress"], e["status"]) for e in ests] ==
+      [("EST-0500", "1 A St", "draft"), ("EST-0501", "2 B St", "draft")], ests)
+check("they share a group", ests[0]["groupId"] and ests[0]["groupId"] == ests[1]["groupId"])
+check("own prices beat the shared ones", [store["estimates"][e["id"]]["mowing"]["frequencyPrices"]["weekly"]
+                                          for e in ests] == [50, 70])
+check("one notification", len(store["notifications"]) == 1)
+again = drafts.create_property_estimate_drafts("c9", "mowing", rows, **args)
+check("a retry makes nothing new", not again["created"] and [e["id"] for e in again["estimates"]] ==
+      [e["id"] for e in ests] and len(store["notifications"]) == 1)
+try:
+    drafts.update_estimate_draft(ests[0]["id"], template="standard", services=[{"name": "x", "price": 1}])
+    check("template is fixed in a group", False)
+except AnchorDataError as exc:
+    check("template is fixed in a group", "together" in str(exc))
+changed = drafts.update_estimate_draft(ests[0]["id"], mowing={"frequency_prices": {"weekly": 55}})
+check("one can still be edited", changed["groupId"] == ests[0]["groupId"] and changed["propertyAddress"] == "1 A St")
+for e in ests:  # what Send all does in the app
+    store["estimates"][e["id"]]["status"] = "pending"
+view = quotes.public_view(quotes.create_link(ests[0]["id"])["url"].rsplit("/", 1)[-1])
+check("the client gets both on one link", view.get("group") and [q["property"] for q in view["quotes"]] ==
+      ["1 A St", "2 B St"], view)
+fall = drafts.create_property_estimate_drafts("c9", "fall_cleanup", [
+    {"property_id": p, "discount": {"type": "percent", "value": 10}} for p in ("main", "p2", "p3")],
+    fall_cleanup={"package_prices": {"essential": 300}})["estimates"]
+check("fall cleanup at three", len(fall) == 3 and all(e["discount"]["value"] == 10 for e in fall))
+
 print(f"\n{failures} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

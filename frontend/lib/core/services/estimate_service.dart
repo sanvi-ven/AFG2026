@@ -167,6 +167,36 @@ class EstimateService {
     }
   }
 
+  /// owner: send drafts that are quoted together (same [Estimate.groupId])
+  /// exactly as saved, all or none. The caller then sends their one link.
+  static Future<void> sendDraftGroup(List<Estimate> drafts) async {
+    final cashDiscount = await OwnerSettingsService.cashDiscountNow();
+    final now = DateTime.now();
+    final batch = _firestore.batch();
+    for (final draft in drafts) {
+      batch.update(_collection.doc(draft.id), {
+        'cashDiscountPercent': draft.cashDiscountPercent ?? cashDiscount,
+        'status': InvoiceStatus.pending,
+        'sentAt': now,
+        'updatedAt': now,
+      });
+    }
+    final requests = {
+      for (final draft in drafts.reversed)
+        if (draft.sourceRequestId?.isNotEmpty ?? false)
+          draft.sourceRequestId!: draft.id,
+    };
+    for (final MapEntry(key: requestId, value: estimateId)
+        in requests.entries) {
+      batch.set(
+        _firestore.collection('requests').doc(requestId),
+        {'status': 'converted', 'convertedEstimateId': estimateId},
+        SetOptions(merge: true),
+      );
+    }
+    await batch.commit();
+  }
+
   /// owner: "New Invoice" for work that never had an estimate (contract
   /// work and the like). Takes the next number from the shared counter, so
   /// the invoice is INV-#### in sequence with everything else, and writes an

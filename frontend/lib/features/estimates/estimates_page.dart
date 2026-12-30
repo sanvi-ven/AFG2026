@@ -938,7 +938,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
 
   /// owner: open a draft in the editor in review mode, then either save it
   /// as a draft or send it to the client (the only way a draft reaches them)
-  Future<void> _reviewDraft(Estimate draft) async {
+  Future<void> _reviewDraft(Estimate draft, {bool inGroup = false}) async {
     final client = ClientProfileService.findIn(_knownClients, draft.clientId);
     final result = await showDialog<_EditEstimateResult>(
       context: context,
@@ -946,6 +946,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
         estimate: draft,
         client: client,
         reviewMode: true,
+        inGroup: inGroup,
         clientName: ClientProfileService.displayNameFor(
             _knownClients, draft.clientId),
         clientCanReceiveSms:
@@ -1043,6 +1044,33 @@ class _EstimatesPageState extends State<EstimatesPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Failed to save draft: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _sendingDraftId = null);
+    }
+  }
+
+  /// drafts for several properties, quoted together: send them all and open
+  /// the send window for their one link
+  Future<void> _sendDraftGroup(List<Estimate> group) async {
+    final noPrice = group.where((e) =>
+        e.mowing != null &&
+        e.mowing!.frequencyPrices.values.every((price) => price == null));
+    if (noPrice.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${noPrice.first.estimateNumber} needs a mowing price '
+              'first. Tap Review to add it.')));
+      return;
+    }
+    setState(() => _sendingDraftId = group.first.id);
+    try {
+      await EstimateService.sendDraftGroup(group);
+      if (!mounted) return;
+      await showQuoteSendDialog(context, estimate: group.first);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to send the drafts: $error')));
       }
     } finally {
       if (mounted) setState(() => _sendingDraftId = null);
@@ -1768,6 +1796,19 @@ class _EstimatesPageState extends State<EstimatesPage> {
                     .where((e) => !e.isArchived && e.isDraft && matches(e))
                     .toList()
                   ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+                // the drafts quoted together with this one, itself included
+                List<Estimate> draftGroup(Estimate draft) =>
+                    draft.groupId == null
+                        ? [draft]
+                        : (allEstimates
+                            .where((e) =>
+                                !e.isArchived &&
+                                e.isDraft &&
+                                e.groupId == draft.groupId &&
+                                e.clientId == draft.clientId)
+                            .toList()
+                          ..sort((a, b) =>
+                              a.estimateNumber.compareTo(b.estimateNumber)));
                 var archived = allEstimates
                     .where((e) => e.isArchived && matches(e))
                     .toList();
@@ -1915,9 +1956,17 @@ class _EstimatesPageState extends State<EstimatesPage> {
                               clientName: ClientProfileService.displayNameFor(
                                   _knownClients, draft.clientId),
                               isHighlighted: _highlight.isHighlighted(draft.id),
-                              isBusy: _sendingDraftId == draft.id ||
+                              isBusy: draftGroup(draft)
+                                      .any((e) => e.id == _sendingDraftId) ||
                                   _deletingEstimateId == draft.id,
-                              onReview: () => _reviewDraft(draft),
+                              quotedWith: [
+                                for (final e in draftGroup(draft))
+                                  if (e.id != draft.id) e.estimateNumber,
+                              ],
+                              onSendAll: () =>
+                                  _sendDraftGroup(draftGroup(draft)),
+                              onReview: () => _reviewDraft(draft,
+                                  inGroup: draftGroup(draft).length > 1),
                               onDelete: () => _deleteDraft(draft),
                             ),
                           ),
@@ -3633,6 +3682,7 @@ class _EditPendingEstimateDialog extends StatefulWidget {
   const _EditPendingEstimateDialog({
     required this.estimate,
     this.reviewMode = false,
+    this.inGroup = false,
     this.clientName,
     this.clientCanReceiveSms = false,
     this.client,
@@ -3645,6 +3695,10 @@ class _EditPendingEstimateDialog extends StatefulWidget {
   /// reviewing a draft before sending: adds the template picker, the "text
   /// the client" box, and Save draft / Send to client buttons
   final bool reviewMode;
+
+  /// reviewing one of several drafts quoted together: it's only saved here,
+  /// since they're all sent at once from the draft card
+  final bool inGroup;
   final String? clientName;
   final bool clientCanReceiveSms;
 
@@ -3888,14 +3942,17 @@ class _EditPendingEstimateDialogState
                           ? 'This becomes invoice $number for '
                               '${widget.clientName ?? 'the client'} as soon as you create it, '
                               'with an approved estimate filed behind it automatically.'
-                          : '${widget.clientName ?? 'Client'} can\'t see this until '
-                              'you send it.',
+                          : widget.inGroup
+                              ? 'Quoted together with other properties. Save it here, '
+                                  'then tap Send all on the draft.'
+                              : '${widget.clientName ?? 'Client'} can\'t see this until '
+                                  'you send it.',
                     ),
                     if (widget.estimate.isFromAssistant)
                       const Text('Drafted by Claude: check every line and price.'),
                     const SizedBox(height: 12),
                   ],
-                  if (review && !asInvoice) ...[
+                  if (review && !asInvoice && !widget.inGroup) ...[
                     SegmentedButton<String>(
                       segments: [
                         for (final t in EstimateTemplate.all)
@@ -3998,7 +4055,7 @@ class _EditPendingEstimateDialogState
                         _mowingForm == null,
                     discount: _mowingForm == null ? _discount : null,
                   ),
-                  if (review)
+                  if (review && !widget.inGroup)
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
@@ -4025,20 +4082,24 @@ class _EditPendingEstimateDialogState
           onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        if (review)
+        if (review && !widget.inGroup)
           OutlinedButton(
             onPressed: _isSaving ? null : () => _submit(),
             child: const Text('Save draft'),
           ),
         FilledButton(
-          onPressed: _isSaving ? null : () => _submit(send: review),
+          onPressed: _isSaving ? null : () => _submit(send: review && !widget.inGroup),
           child: _isSaving
               ? const SizedBox(
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2))
               : Text(review
-                  ? (asInvoice ? 'Create invoice' : 'Send to client')
+                  ? (asInvoice
+                      ? 'Create invoice'
+                      : widget.inGroup
+                          ? 'Save draft'
+                          : 'Send to client')
                   : 'Save'),
         ),
       ],
@@ -4057,9 +4118,15 @@ class _DraftEstimateCard extends StatelessWidget {
     required this.isBusy,
     required this.onReview,
     required this.onDelete,
+    required this.onSendAll,
+    this.quotedWith = const [],
   });
 
   final Estimate estimate;
+
+  /// the other drafts quoted together with this one (several properties)
+  final List<String> quotedWith;
+  final VoidCallback onSendAll;
   final String clientName;
   final bool isHighlighted;
   final bool isBusy;
@@ -4158,6 +4225,9 @@ class _DraftEstimateCard extends StatelessWidget {
               if (estimate.property != null)
                 Text(estimate.property!.address,
                     style: theme.textTheme.bodySmall),
+              if (quotedWith.isNotEmpty)
+                Text('Quoted together with ${quotedWith.join(', ')}',
+                    style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),
               if (estimate.isCleanup && !fallCleanup!.hasPackage)
                 Text('Menu: the client picks a package when approving.',
@@ -4200,10 +4270,21 @@ class _DraftEstimateCard extends StatelessWidget {
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('Delete'),
                   ),
+                  if (quotedWith.isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      onPressed: isBusy ? null : onReview,
+                      child: const Text('Review'),
+                    ),
+                  ],
                   const SizedBox(width: 10),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: isBusy ? null : onReview,
+                      onPressed: isBusy
+                          ? null
+                          : quotedWith.isEmpty
+                              ? onReview
+                              : onSendAll,
                       icon: isBusy
                           ? const SizedBox(
                               width: 14,
@@ -4212,7 +4293,9 @@ class _DraftEstimateCard extends StatelessWidget {
                           : const Icon(Icons.send_outlined),
                       label: Text(estimate.isDirectInvoice
                           ? 'Review & Create Invoice'
-                          : 'Review & Send'),
+                          : quotedWith.isEmpty
+                              ? 'Review & Send'
+                              : 'Send all ${quotedWith.length + 1}'),
                     ),
                   ),
                 ],

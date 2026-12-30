@@ -120,7 +120,10 @@ the client (search_clients) or create one (create_client, from_request_id when
 the job came in as a quote request); check list_estimate_templates for the
 template and its option keys; use prices the owner tells you, or their
 standard prices from list_service_catalog when they don't say; then
-create_estimate_draft. Every price you enter is the CASH price: what the
+create_estimate_draft. For a cleanup or mowing at several of a client's
+properties, use create_property_estimate_drafts: one draft per property, sent
+as one link the client signs once. A standard estimate (mulch, for example)
+covers several by itself, with property_id on each line. Every price you enter is the CASH price: what the
 client pays by cash, check, bank transfer, Venmo, PayPal or Zelle. Never add
 a card markup to a price, and never write card or cash prices into notes or
 descriptions. When the owner's cash discount is on, Anchor shows the higher
@@ -416,8 +419,8 @@ def create_estimate_draft(client_id: str, template: str = "standard",
     discount: {type: 'flat'|'percent', value}.
     property_id: which of the client's properties (get_client lists them) this
       is for; needed when they have several. To cover several on one standard
-      estimate, put property_id on each line instead. Cleanup and mowing
-      estimates are for one property each.
+      estimate, put property_id on each line instead. For a cleanup or
+      mowing at several, use create_property_estimate_drafts.
     notes: shown to the client. terms: omit for the template's default.
     deposit_percent: 0-100, standard only. Omit for no deposit.
     source_request_id: the quote request this answers; it's marked converted
@@ -426,6 +429,33 @@ def create_estimate_draft(client_id: str, template: str = "standard",
     return drafts.create_estimate_draft(client_id, template, services, fall_cleanup, discount, notes,
                                         terms, deposit_percent, source_request_id, external_id, mowing=mowing,
                                         property_id=property_id)
+
+
+@mcp.tool()
+@_audited
+def create_property_estimate_drafts(client_id: str, template: str, properties: list[dict[str, Any]],
+                                    fall_cleanup: Optional[dict[str, Any]] = None,
+                                    mowing: Optional[dict[str, Any]] = None, notes: str = "",
+                                    terms: Optional[str] = None, source_request_id: Optional[str] = None,
+                                    external_id: Optional[str] = None) -> dict:
+    """Draft a cleanup or mowing quote for several of one client's properties
+    at once: one estimate per property (its own number, prices and options),
+    which the owner reviews and sends as ONE link. The client picks options
+    per property, signs once, and can leave a property out for later.
+
+    template: 'fall_cleanup', 'spring_cleanup' or 'mowing'.
+    properties: 2 or more of {property_id, fall_cleanup? or mowing?,
+      services?, discount?}. property_id comes from get_client. fall_cleanup
+      (also used for spring_cleanup) and mowing take the prices described by
+      list_estimate_templates; services are extra line items for that
+      property, as in create_estimate_draft; discount isn't for mowing.
+    fall_cleanup / mowing at the top level: the prices for every property that
+      doesn't give its own. A property's own replaces it whole.
+    Prices are cash prices, no card markup. notes, terms and source_request_id
+    go on every estimate. If any property has a problem, nothing is made.
+    Change or delete one with update_estimate_draft / delete_estimate_draft."""
+    return drafts.create_property_estimate_drafts(client_id, template, properties, fall_cleanup, mowing, notes,
+                                                  terms, source_request_id, external_id)
 
 
 @mcp.tool()

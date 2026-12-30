@@ -252,6 +252,8 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         # one property for the whole estimate; null when each line has its own
         "propertyId": _str(doc.get("propertyId")) or None,
         "propertyAddress": _str(doc.get("propertyAddress")) or None,
+        # estimates quoted together (one per property, one link) share this
+        "groupId": _str(doc.get("groupId")) or None,
         "changeRequestMessage": _str(doc.get("changeRequestMessage")) or None,
         "isScheduled": bool(doc.get("isScheduled", False)),
         "convertedToInvoice": bool(doc.get("convertedToInvoice", False)),
