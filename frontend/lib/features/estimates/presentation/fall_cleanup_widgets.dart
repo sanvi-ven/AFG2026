@@ -6,7 +6,7 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../../../shared/widgets/cash_discount_rows.dart';
+import '../../../shared/widgets/cash_discount_note.dart';
 import '../../../core/router/app_router.dart';
 import '../../../models/estimate.dart';
 import '../../../models/fall_cleanup.dart';
@@ -439,7 +439,6 @@ class FallCleanupSummary extends StatelessWidget {
               ],
             ),
           const SizedBox(height: 4),
-          CashDiscountRows(cashTotal: total, percent: cashDiscountPercent),
           Row(
             children: [
               const Expanded(
@@ -452,6 +451,7 @@ class FallCleanupSummary extends StatelessWidget {
               ),
             ],
           ),
+          CashDiscountNote(total: total, percent: cashDiscountPercent),
           if (details.isTwoVisit)
             Text('Billed 50% after each visit.',
                 style: Theme.of(context).textTheme.bodySmall),

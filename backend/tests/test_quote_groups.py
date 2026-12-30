@@ -66,7 +66,7 @@ SIG = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
 def mow(eid, number, address, weekly, group="g1", client="c1", **extra):
     store["estimates"][eid] = {
         "id": eid, "estimateNumber": number, "clientId": client, "type": "mowing", "status": "pending", "services": [],
-        "groupId": group, "propertyId": eid, "propertyAddress": address, "createdAt": _now(), "revisionNumber": 1,
+        "groupId": group, "propertyId": eid, "propertyAddress": address, "cashDiscountPercent": 3.5, "createdAt": _now(), "revisionNumber": 1,
         "mowing": {"frequencyPrices": {"weekly": weekly, "biweekly": weekly + 15}, "addOnPrices": {},
                    "seasonalPrices": {}, "seasonStart": "2027-04-15", "seasonEnd": "2027-10-31",
                    "selection": {"frequency": None, "addOns": [], "interested": []}}} | extra
@@ -156,6 +156,8 @@ words = pdf_text(signed_sample)
 check("the signed copy covers both properties", all(w in words for w in (
     "2 properties", "1 Maple St", "2 Oak St", "EST-0001", "EST-0002", "Weekly mowing", "$45.00 / mow",
     "Per mow, all properties: $120.00")) and "3 Elm St" not in words, words)
+check("card price once per total, not on every line", words.count("Regular price by card") == 3 and
+      "Regular price by card: $124.35 per mow." in words and "Regular $" not in words, words)
 check("...each signed, policy once", words.count("IP address") == 2 and words.count("Client Approval") == 2
       and words.count("Rules.") == 1, words)
 check("can't approve twice", "already" in (refused(sign, token, [{"id": "a", "picks": weekly}]) or ""))

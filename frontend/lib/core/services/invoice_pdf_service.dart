@@ -147,8 +147,7 @@ class InvoicePdfService {
             ],
           ),
           pw.SizedBox(height: 18),
-          ...PdfLayoutHelpers.lineItems(
-              invoice.services, invoice.cashDiscountPercent),
+          ...PdfLayoutHelpers.lineItems(invoice.services),
           pw.SizedBox(height: 14),
           pw.Align(
             alignment: pw.Alignment.centerRight,
@@ -160,16 +159,20 @@ class InvoicePdfService {
                     color: PdfLayoutHelpers.accentColor, width: 1),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
               ),
-              child: CashDiscount.isOn(invoice.cashDiscountPercent)
-                  ? PdfLayoutHelpers.cashTotals(
-                      invoice.total, invoice.cashDiscountPercent!)
-                  : pw.Text(
-                      'Total: ${currency.format(invoice.total)}',
-                      style: pw.TextStyle(
-                          fontSize: 14, fontWeight: pw.FontWeight.bold),
-                    ),
+              child: pw.Text(
+                'Total: ${currency.format(invoice.total)}',
+                style:
+                    pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+              ),
             ),
           ),
+          ...PdfLayoutHelpers.cashNote(!isPaid
+              ? CashDiscount.note(invoice.total, invoice.cashDiscountPercent)
+              : invoice.paymentMethod == CashDiscount.card &&
+                      CashDiscount.isOn(invoice.cashDiscountPercent)
+                  ? 'Paid by card at the regular price: '
+                      '${currency.format(invoice.amountPaid ?? CashDiscount.amountDue(invoice, CashDiscount.card))}.'
+                  : null),
           if (payUrl != null) ...[
             pw.SizedBox(height: 14),
             payOnline(payUrl),

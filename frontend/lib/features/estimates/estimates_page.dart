@@ -3,7 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../../shared/widgets/cash_discount_rows.dart';
+import '../../shared/widgets/cash_discount_note.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/router/app_router.dart';
@@ -2907,9 +2907,6 @@ class _EstimateCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                 ],
-                CashDiscountRows(
-                    cashTotal: estimate.total,
-                    percent: estimate.cashDiscountPercent),
                 Row(
                   children: [
                     const Expanded(
@@ -2919,6 +2916,9 @@ class _EstimateCard extends StatelessWidget {
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                   ],
                 ),
+                CashDiscountNote(
+                    total: estimate.total,
+                    percent: estimate.cashDiscountPercent),
               ],
               if (estimate.notes.isNotEmpty) ...[
                 const SizedBox(height: 10),

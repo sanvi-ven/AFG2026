@@ -193,9 +193,8 @@ def _items_table(pdf: _Pdf, headers: tuple[str, str], rows: list[dict]) -> None:
     pdf.set_y(y + head_h)
 
     for i, row in enumerate(rows):
-        reg_h = _lh(7.5) if row.get("regular") else 0
         h = max(pdf.text_height(name_w - 2 * pad_x, row["text"], 10),
-                pdf.text_height(amount_w - 2 * pad_x, row["amount"], 10) + reg_h) + 2 * pad_y
+                pdf.text_height(amount_w - 2 * pad_x, row["amount"], 10)) + 2 * pad_y
         pdf.keep(h)
         y = pdf.get_y()
         if i % 2 == 1:
@@ -205,11 +204,7 @@ def _items_table(pdf: _Pdf, headers: tuple[str, str], rows: list[dict]) -> None:
         pdf.rect(x0, y, pdf.content_w, h)
         pdf.line(x0 + name_w, y, x0 + name_w, y + h)
         pdf.text_at(x0 + pad_x, y + pad_y, name_w - 2 * pad_x, row["text"], 10)
-        ah = pdf.text_at(x0 + name_w + pad_x, y + pad_y, amount_w - 2 * pad_x, row["amount"], 10,
-                         "B" if reg_h else "", align="R")
-        if reg_h:  # the regular price, small, under the cash price
-            pdf.text_at(x0 + name_w + pad_x, y + pad_y + ah, amount_w - 2 * pad_x, row["regular"], 7.5,
-                        color=GREY700, align="R")
+        pdf.text_at(x0 + name_w + pad_x, y + pad_y, amount_w - 2 * pad_x, row["amount"], 10, align="R")
         pdf.set_y(y + h)
 
 
@@ -254,14 +249,19 @@ def _standard_body(pdf: _Pdf, doc: dict) -> None:
     if doc.get("discountAmount"):
         lines.append((f"Subtotal: {money(doc.get('subtotal'))}", 11, ""))
         lines.append((f"{doc.get('discountLabel') or 'Discount'}: -{money(doc['discountAmount'])}", 11, ""))
-    cd = doc.get("cashDiscount")
-    if cd:
-        lines.append((f"Regular total: {money(cd['regular'])}", 9.5, ""))
-        lines.append((f"{cd['label']}: -{money(cd['amount'])}", 9.5, ""))
     lines.append((f"Total: {money(doc.get('total'))}", 14, "B"))
     if doc.get("depositText"):
         lines.append((doc["depositText"], 11, ""))
     _total_box(pdf, lines)
+    _cash_note(pdf, doc)
+
+
+def _cash_note(pdf: _Pdf, doc: dict) -> None:
+    """the one line under the total (PdfLayoutHelpers.cashNote)"""
+    if doc.get("cashNote"):
+        pdf.ln(6)
+        y = pdf.get_y()
+        pdf.set_y(y + pdf.text_at(pdf.l_margin, y, pdf.content_w, doc["cashNote"], 9.5, align="R"))
 
 
 # ---------- fall cleanup (EstimateFallCleanupPdf) ----------
@@ -326,8 +326,6 @@ def _card_row(pdf: _Pdf, group: dict) -> None:
         return w - (16 if opt.get("selected") else 0)
 
     head_h = max(pdf.text_height(name_w(o), o["name"], 10, "B") for o in options) + 14
-    if any(o.get("regular") for o in options):
-        head_h = max(head_h, _lh(10) + _lh(7.5) + 12)
     body_h = max(pdf.text_height(col_w - 2 * pad_x, o.get("description", ""), 9, spacing=1.5)
                  for o in options) + 16
     pdf.keep(_lh(12) + 6 + head_h + body_h)
@@ -355,11 +353,7 @@ def _card_row(pdf: _Pdf, group: dict) -> None:
         nw = name_w(opt)
         name_h = pdf.text_height(nw, opt["name"], 10, "B")
         pdf.text_at(tx, y + (head_h - name_h) / 2, nw, opt["name"], 10, "B", color)
-        reg = opt.get("regular")
-        py = y + (head_h - _lh(10) - (_lh(7.5) if reg else 0)) / 2
-        pdf.text_at(x + col_w - pad_x - 80, py, 80, opt["price"], 10, "B", color, "R")
-        if reg:
-            pdf.text_at(x + col_w - pad_x - 80, py + _lh(10), 80, reg, 7.5, "", WHITE if selected else GREY700, "R")
+        pdf.text_at(x + col_w - pad_x - 80, y + (head_h - _lh(10)) / 2, 80, opt["price"], 10, "B", color, "R")
         pdf.text_at(x + pad_x, y + head_h + 7, col_w - 2 * pad_x, opt.get("description", ""), 9, spacing=1.5)
     pdf.set_y(y + head_h + body_h)
 
@@ -393,13 +387,8 @@ def _extras_table(pdf: _Pdf, extras: list[dict], title: str = "Optional Extras",
         ty = y + pad_y
         ty += pdf.text_at(x0 + pad_x + 18, ty, text_w, extra["name"], 10, "B") + 2
         pdf.text_at(x0 + pad_x + 18, ty, text_w, extra.get("description", ""), 9)
-        reg = extra.get("regular")
-        py = y + (h - _lh(10) - (_lh(7.5) if reg else 0)) / 2
-        pdf.text_at(x0 + name_w + pad_x, py, amount_w - 2 * pad_x, extra["price"], 10,
+        pdf.text_at(x0 + name_w + pad_x, y + (h - _lh(10)) / 2, amount_w - 2 * pad_x, extra["price"], 10,
                     "B" if extra.get("checked") else "", align="R")
-        if reg:
-            pdf.text_at(x0 + name_w + pad_x, py + _lh(10), amount_w - 2 * pad_x, reg, 7.5,
-                        color=GREY700, align="R")
         y += h
     pdf.set_y(y)
 
@@ -436,6 +425,7 @@ def _fall_cleanup_body(pdf: _Pdf, doc: dict) -> None:
         pdf.set_y(y + max(pdf.text_height(150, label, 10), _lh(10)) + 3)
     pdf.ln(10)
     _total_box(pdf, box_lines)
+    _cash_note(pdf, doc)
 
 
 # ---------- shared tail ----------
@@ -567,8 +557,8 @@ def _policy(pdf: _Pdf, content: str) -> None:
 def _summary_page(pdf: _Pdf, summary: dict) -> None:
     """the first page when several properties were approved together: each
     one and its price (EstimatePdfService._addSummary). summary: title,
-    count, issued, billTo[str], label, total, regular (or None),
-    rows[{text, amount, regular}]"""
+    count, issued, billTo[str], label, total, cashNote,
+    rows[{text, amount}]"""
     pdf.add_page()
     _letterhead(pdf, summary)
     pdf.ln(18)
@@ -584,8 +574,8 @@ def _summary_page(pdf: _Pdf, summary: dict) -> None:
     pdf.set_y(max(y, right) + 18)
     _items_table(pdf, ("Property", "Price"), summary["rows"])
     pdf.ln(14)
-    lines = [(f"Regular price: {money(summary['regular'])}", 9.5, "")] if summary.get("regular") is not None else []
-    _total_box(pdf, lines + [(f"{summary['label']}: {money(summary['total'])}", 14, "B")])
+    _total_box(pdf, [(f"{summary['label']}: {money(summary['total'])}", 14, "B")])
+    _cash_note(pdf, summary)
     pdf.ln(16)
     pdf.text_at(pdf.l_margin, pdf.get_y(), pdf.content_w,
                 "The details for each property are on the pages that follow.", 10)

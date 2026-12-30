@@ -1,11 +1,16 @@
+import 'package:intl/intl.dart';
+
 import 'invoice.dart';
 
 /// The cash discount (Massachusetts bans card surcharges, so card fees are
 /// covered the other way round): the price the owner enters is the CASH
 /// price, and a client paying by card pays the regular price,
-/// cash ÷ (1 − pct). Documents show the cash price large with the regular
-/// price small under it, then a regular total, a "Cash discount" line, and
-/// the cash total. Stored prices and totals always stay the cash ones.
+/// cash ÷ (1 − pct). Documents show plain cash prices, then ONE line under
+/// the total ([note]) saying so and giving the regular total by card in
+/// dollars. That dollar figure has to stay: under MGL c.140D §1 a single
+/// posted price IS the regular price, and charging a card more than it is a
+/// banned surcharge; with both posted, the card price is the regular one and
+/// the cash price a discount. Stored prices and totals stay the cash ones.
 ///
 /// Each estimate/invoice stamps the owner's percent when it's created
 /// (`cashDiscountPercent`); null means it predates the discount (or it was
@@ -53,31 +58,36 @@ class CashDiscount {
     return (value < 0 ? -cents : cents) / 100;
   }
 
-  /// the regular total: always worked out from the cash total (so a card
-  /// pays exactly cash ÷ (1 − pct)); each line's regular price is shown
-  /// for reference and may not add up to it to the cent
+  /// the regular total, always worked out from the cash total
   static double regularTotal(double cashTotal, double? percent) =>
       regular(cashTotal, percent);
 
-  /// regular total − cash total (the discount line)
-  static double amount(double cashTotal, double? percent) =>
-      _round(regularTotal(cashTotal, percent) - cashTotal);
+  /// the one line under a total (null without a discount). [total] is the
+  /// cash total, null while it depends on what the client picks;
+  /// [regular] overrides the card figure (a sum over several estimates);
+  /// [oneTime] is a mowing contract's one-time work. Mirrored by
+  /// cash_discount_note (estimate_templates.py) and cashNote (quote.html).
+  static String? note(double? total, double? percent,
+      {bool perMow = false, double oneTime = 0, double? regularSum}) {
+    if (!isOn(percent) || total != null && total <= 0) return null;
+    final start =
+        'Prices include our ${_pct(percent)}% cash discount (any payment except card).';
+    if (total == null) {
+      return '$start The regular price by card shows once you pick your options.';
+    }
+    final card = _money(regularSum ?? regularTotal(total, percent));
+    if (!perMow) return '$start Regular total by card: $card.';
+    return '$start Regular price by card: $card per mow'
+        '${oneTime > 0 ? ', plus ${_money(regular(oneTime, percent))} for one-time work' : ''}.';
+  }
 
-  /// the cash discount line's label
-  static String label(double? percent) =>
-      'Cash discount: pay by bank transfer, check, cash, Venmo, PayPal, or '
-      'Zelle (${_pct(percent)}%)';
-
-  /// short form for tight spots (cards, chips)
-  static String shortLabel(double? percent) =>
-      'Cash discount (${_pct(percent)}%)';
+  static String _money(double v) =>
+      NumberFormat.currency(symbol: r'$', decimalDigits: 2).format(v);
 
   static String _pct(double? percent) {
     final p = percent ?? 0;
     return p == p.roundToDouble() ? p.toStringAsFixed(0) : p.toString();
   }
-
-  static double _round(double v) => (v * 100).roundToDouble() / 100;
 
   /// what's owed for an invoice paid by [method]: the regular total by
   /// card, the cash total otherwise

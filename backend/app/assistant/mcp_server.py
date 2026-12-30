@@ -128,8 +128,8 @@ fixes an address, nickname or tenants). A standard estimate (mulch, for example)
 covers several by itself, with property_id on each line. Every price you enter is the CASH price: what the
 client pays by cash, check, bank transfer, Venmo, PayPal or Zelle. Never add
 a card markup to a price, and never write card or cash prices into notes or
-descriptions. When the owner's cash discount is on, Anchor shows the higher
-regular (card) price next to each one by itself; the draft's result says
+descriptions. When the owner's cash discount is on, Anchor adds one
+line under the total with the regular (card) price by itself; the draft's result says
 whether it's on. Read back the line items and total to the owner. You
 can change or delete a draft with update_estimate_draft/delete_estimate_draft
 until the owner sends it; after that it's theirs to change in the app.

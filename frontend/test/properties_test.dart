@@ -116,7 +116,7 @@ void main() {
                 for (var p = 0; p < 8; p++)
                   for (var i = 0; i < 9; i++) line('Line $i', 'p$p', 10),
                 line('Discount', null, -5),
-              ], 3.5)));
+              ])));
     expect((await pdf.save()).length, greaterThan(1000));
   });
 }

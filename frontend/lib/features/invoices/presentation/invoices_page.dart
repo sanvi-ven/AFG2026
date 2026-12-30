@@ -7,7 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/widgets/property_widgets.dart';
-import '../../../shared/widgets/cash_discount_rows.dart';
+import '../../../shared/widgets/cash_discount_note.dart';
 import 'payment_method_dialog.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/client_profile_service.dart';
@@ -725,9 +725,6 @@ class _InvoiceCard extends StatelessWidget {
                 const SizedBox(height: 10),
               ],
               const Divider(height: 16),
-              CashDiscountRows(
-                  cashTotal: invoice.total,
-                  percent: invoice.cashDiscountPercent),
               Row(
                 children: [
                   const Expanded(
@@ -737,6 +734,10 @@ class _InvoiceCard extends StatelessWidget {
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                 ],
               ),
+              if (invoice.status != 'paid')
+                CashDiscountNote(
+                    total: invoice.total,
+                    percent: invoice.cashDiscountPercent),
               if (paymentNote != null) ...[
                 const SizedBox(height: 6),
                 Text(paymentNote,

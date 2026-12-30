@@ -416,7 +416,7 @@ def public_view(token: str) -> dict:
             "price": float(i.get("price") or 0)}),
         "notes": _str(invoice.get("notes")), "terms": _str(invoice.get("terms")),
         "total": total, "bankAmount": amount_due(invoice, "bank"), "cardAmount": amount_due(invoice, "card"),
-        "cashDiscountLabel": templates.cash_discount_label(pct) if templates.cash_discount_on(pct) else None,
+        "cashDiscount": templates.cash_discount_on(pct),
         "paid": {"amount": float(invoice.get("amountPaid") or total)} if current == "paid" else None,
         "failed": online.get("reason") if current == "open" and online.get("status") == "failed" else None,
         "autopay": {

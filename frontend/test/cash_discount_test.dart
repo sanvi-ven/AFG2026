@@ -21,7 +21,17 @@ void main() {
           c[2]!.toDouble(),
           reason: '${c[0]} at ${c[1]}%');
     }
-    expect(CashDiscount.amount(40, 3.5), 1.45);
+  });
+
+  // word for word the backend's (test_estimate_templates.py checks)
+  test('one line under the total, with the card price in dollars', () {
+    expect(CashDiscount.note(1000, 3.5),
+        'Prices include our 3.5% cash discount (any payment except card). Regular total by card: \$1,036.27.');
+    expect(CashDiscount.note(null, 3.5),
+        'Prices include our 3.5% cash discount (any payment except card). The regular price by card shows once you pick your options.');
+    expect(CashDiscount.note(45, 3.5, perMow: true, oneTime: 120),
+        'Prices include our 3.5% cash discount (any payment except card). Regular price by card: \$46.63 per mow, plus \$124.35 for one-time work.');
+    expect(CashDiscount.note(1000, null), isNull);
   });
 
   test('card pays the regular total, everything else the cash total', () {

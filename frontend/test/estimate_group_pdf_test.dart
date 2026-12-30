@@ -19,6 +19,7 @@ Estimate mow(String id, String address, String? frequency) => Estimate.fromMap({
       'services': const [],
       'total': 0,
       'groupId': 'g1',
+      'cashDiscountPercent': 3.5,
       'propertyId': id,
       'propertyAddress': address,
       'createdAt': '2026-12-30T12:00:00',

@@ -53,7 +53,6 @@ def round_half_up_cents(amount: float) -> int:
 # Prices are CASH prices; the regular (card) price is cash / (1 - pct). Each
 # estimate/invoice stamps the owner's `cashDiscountPercent` when created
 # (None = plain prices). Keep this equal to the Dart and quote.html copies.
-CASH_DISCOUNT_METHODS = "bank transfer, check, cash, Venmo, PayPal, or Zelle"
 
 
 def cash_discount_on(percent: Any) -> bool:
@@ -70,15 +69,20 @@ def regular_price(cash: float, percent: Any) -> float:
     return (-cents if value < 0 else cents) / 100
 
 
-def cash_discount_amount(cash_total: float, percent: Any) -> float:
-    """regular total - cash total (the regular total is always worked out
-    from the cash total)"""
-    return round(regular_price(cash_total, percent) - cash_total, 2)
-
-
-def cash_discount_label(percent: Any) -> str:
-    p = float(percent or 0)
-    return f"Cash discount: pay by {CASH_DISCOUNT_METHODS} ({_trim_number(p)}%)"
+def cash_discount_note(total: Optional[float], percent: Any, *, per_mow: bool = False, one_time: float = 0,
+                       regular_sum: Optional[float] = None) -> str:
+    """the one line under a total; mirrors CashDiscount.note (the dollar
+    figure is required, see there) and cashNote in quote.html"""
+    if not cash_discount_on(percent) or (total is not None and total <= 0):
+        return ""
+    start = f"Prices include our {_trim_number(float(percent))}% cash discount (any payment except card)."
+    if total is None:
+        return f"{start} The regular price by card shows once you pick your options."
+    card = f"${regular_price(total, percent) if regular_sum is None else regular_sum:,.2f}"
+    if not per_mow:
+        return f"{start} Regular total by card: {card}."
+    once = f", plus ${regular_price(one_time, percent):,.2f} for one-time work" if one_time > 0 else ""
+    return f"{start} Regular price by card: {card} per mow{once}."
 
 
 def owner_cash_discount(owner: Optional[dict]) -> Optional[float]:

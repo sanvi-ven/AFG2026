@@ -114,14 +114,18 @@ CASH_CASES = [(40, 3.5, 41.45), (385.5, 3.5, 399.48), (0.1, 3.5, 0.1), (-12, 3.5
 def test_cash_discount_matches_app():
     for cash, pct, regular in CASH_CASES:
         assert t.regular_price(cash, pct) == regular, (cash, pct, t.regular_price(cash, pct))
-    assert t.cash_discount_amount(40, 3.5) == 1.45
     assert t.owner_cash_discount({"cash_discount_percent": 3.5}) == 3.5
     assert t.owner_cash_discount({"cash_discount_percent": 0}) is None
     assert t.owner_cash_discount({}) is None
-    assert "Venmo, PayPal, or Zelle (3.5%)" in t.cash_discount_label(3.5)
     dart = (Path(__file__).resolve().parents[2] / "frontend/test/cash_discount_test.dart").read_text()
     for cash, pct, regular in CASH_CASES:
         assert f"[{cash}, {'null' if pct is None else pct}, {regular}]" in dart, f"Dart test is missing {cash}/{pct}"
+    # the line under the total: word for word the app's, always with the card price in dollars
+    for note in (t.cash_discount_note(1000, 3.5), t.cash_discount_note(None, 3.5),
+                 t.cash_discount_note(45, 3.5, per_mow=True, one_time=120)):
+        assert f"'{note}'".replace("$", "\\$") in dart, note
+    assert "Regular total by card: $1,036.27." in t.cash_discount_note(1000, 3.5)
+    assert t.cash_discount_note(1000, None) == "" == t.cash_discount_note(0, 3.5)
 
 
 def test_discount_math_matches_app():

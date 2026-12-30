@@ -298,9 +298,7 @@ class EstimatePdfService {
                   ].join('\n'),
                   row.total == null
                       ? 'You choose'
-                      : PdfLayoutHelpers.amountCell(
-                          row.total!, estimate.cashDiscountPercent,
-                          text: '${currency.format(row.total)}${row.suffix}'),
+                      : '${currency.format(row.total)}${row.suffix}',
                 ],
             ],
           ),
@@ -317,18 +315,9 @@ class EstimatePdfService {
                   borderRadius:
                       const pw.BorderRadius.all(pw.Radius.circular(4)),
                 ),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.end,
-                  children: [
-                    if (samePercent && CashDiscount.isOn(percent))
-                      pw.Text(
-                          'Regular price: ${currency.format(rows.fold<double>(0, (acc, r) => acc + CashDiscount.regularTotal(r.$2.total!, percent)))}',
-                          style: const pw.TextStyle(fontSize: 9.5)),
-                    pw.Text('$label: ${currency.format(total)}',
-                        style: pw.TextStyle(
-                            fontSize: 14, fontWeight: pw.FontWeight.bold)),
-                  ],
-                ),
+                child: pw.Text('$label: ${currency.format(total)}',
+                    style: pw.TextStyle(
+                        fontSize: 14, fontWeight: pw.FontWeight.bold)),
               ),
             )
           else
@@ -338,6 +327,19 @@ class EstimatePdfService {
                   style: pw.TextStyle(
                       fontSize: 11, fontStyle: pw.FontStyle.italic)),
             ),
+          if (samePercent)
+            ...PdfLayoutHelpers.cashNote(CashDiscount.note(
+                known ? total : null, percent,
+                perMow: first.isMowing,
+                oneTime: first.isMowing
+                    ? estimates.expand((e) => e.services).fold<double>(
+                        0, (acc, s) => acc + s.price)
+                    : 0,
+                regularSum: rows.fold<double>(
+                    0,
+                    (acc, r) =>
+                        acc +
+                        CashDiscount.regularTotal(r.$2.total ?? 0, percent)))),
           pw.SizedBox(height: 16),
           pw.Text('The details for each property are on the pages that follow.',
               style: const pw.TextStyle(fontSize: 10)),
@@ -423,8 +425,7 @@ class EstimatePdfService {
           else if (estimate.isCleanup)
             ...EstimateFallCleanupPdf.body(estimate)
           else ...[
-            ...PdfLayoutHelpers.lineItems(
-                estimate.services, estimate.cashDiscountPercent),
+            ...PdfLayoutHelpers.lineItems(estimate.services),
             pw.SizedBox(height: 14),
             pw.Align(
               alignment: pw.Alignment.centerRight,
@@ -449,15 +450,11 @@ class EstimatePdfService {
                           style: const pw.TextStyle(fontSize: 11)),
                       pw.SizedBox(height: 4),
                     ],
-                    if (CashDiscount.isOn(estimate.cashDiscountPercent))
-                      PdfLayoutHelpers.cashTotals(
-                          estimate.total, estimate.cashDiscountPercent!)
-                    else
-                      pw.Text(
-                        'Total: ${currency.format(estimate.total)}',
-                        style: pw.TextStyle(
-                            fontSize: 14, fontWeight: pw.FontWeight.bold),
-                      ),
+                    pw.Text(
+                      'Total: ${currency.format(estimate.total)}',
+                      style: pw.TextStyle(
+                          fontSize: 14, fontWeight: pw.FontWeight.bold),
+                    ),
                     if (depositAmount != null) ...[
                       pw.SizedBox(height: 4),
                       pw.Text(
@@ -470,6 +467,8 @@ class EstimatePdfService {
                 ),
               ),
             ),
+            ...PdfLayoutHelpers.cashNote(
+                CashDiscount.note(estimate.total, estimate.cashDiscountPercent)),
           ],
           if (estimate.notes.trim().isNotEmpty) ...[
             pw.SizedBox(height: 16),

@@ -305,8 +305,7 @@ def _send_invoice(estimate: dict, invoice: dict, client: dict, free_final: bool)
                 f"all season!")
     else:
         pct = invoice.get("cashDiscountPercent")
-        regular = (f" with the cash discount for paying by {templates.CASH_DISCOUNT_METHODS} "
-                   f"(regular price ${templates.regular_price(total, pct):,.2f})"
+        regular = (f" with the cash discount, or ${templates.regular_price(total, pct):,.2f} by card"
                    if templates.cash_discount_on(pct) else "")
         text = (f"Hi {first}, here's your invoice {number} from {business} for ${total:,.2f}{regular}{at}.\n\n"
                 f"{lines}\n\n" + (f"{pay}\n\n" if pay else "")

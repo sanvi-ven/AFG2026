@@ -7,6 +7,7 @@ library;
 
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../models/cash_discount.dart';
 import '../../models/estimate.dart';
 import '../../models/mowing.dart';
 import 'estimate_fall_cleanup_pdf.dart';
@@ -49,14 +50,8 @@ class EstimateMowingPdf {
             (
               name: option.name,
               description: option.description,
-              price: PdfLayoutHelpers.withRegular(
-                  _price(details.frequencyPrices[option.key], 'Not offered') +
-                      (details.frequencyPrices[option.key] != null
-                          ? ' / mow'
-                          : ''),
-                  details.frequencyPrices[option.key],
-                  estimate.cashDiscountPercent,
-                  suffix: ' / mow'),
+              price: _price(details.frequencyPrices[option.key], 'Not offered') +
+                  (details.frequencyPrices[option.key] != null ? ' / mow' : ''),
               selected: option.key == freq,
             ),
         ],
@@ -71,10 +66,7 @@ class EstimateMowingPdf {
             (
               name: option.name,
               description: option.description,
-              price: PdfLayoutHelpers.withRegular(
-                  _price(details.addOnPrices[option.key], 'Upon Request'),
-                  details.addOnPrices[option.key],
-                  estimate.cashDiscountPercent),
+              price: _price(details.addOnPrices[option.key], 'Upon Request'),
               checked: selection.addOns.contains(option.key),
             ),
         ],
@@ -111,8 +103,7 @@ class EstimateMowingPdf {
             }
             return <Object>[
               lines.join('\n'),
-              PdfLayoutHelpers.amountCell(
-                  item.price, estimate.cashDiscountPercent),
+              PdfLayoutHelpers.signed(item.price),
             ];
           }).toList(),
         ),
@@ -126,18 +117,19 @@ class EstimateMowingPdf {
         )
       else
         EstimateFallCleanupPdf.totalBox(
-          breakdown: [
-            ...breakdown,
-            ...PdfLayoutHelpers.cashBreakdown(
-                estimate.total, estimate.cashDiscountPercent,
-                label: 'Regular price per mow'),
-          ],
+          breakdown: breakdown,
           totalText: 'Per mow: ${currency.format(estimate.total)}'
               '${uponRequest ? ' + items upon request' : ''}',
           subText: '${season.isEmpty ? '' : 'Season: $season. '}'
               'Last mow of the season free.'
               '${estimate.services.isEmpty ? '' : ' One-time work: ${currency.format(estimate.services.fold<double>(0, (sum, s) => sum + s.price))}, billed with your first mow.'}',
         ),
+      ...PdfLayoutHelpers.cashNote(CashDiscount.note(
+          details.hasFrequency ? estimate.total : null,
+          estimate.cashDiscountPercent,
+          perMow: true,
+          oneTime:
+              estimate.services.fold<double>(0, (acc, s) => acc + s.price))),
     ];
   }
 }

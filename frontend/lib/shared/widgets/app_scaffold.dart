@@ -2046,9 +2046,10 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                   title: const Text('Cash discount'),
                   subtitle: const Text(
                       'Prices you enter are your cash prices. New quotes and '
-                      'invoices also show the regular (card) price, with a '
-                      'discount for bank transfer, check, cash, Venmo, PayPal, '
-                      'or Zelle. Ones already sent stay as they are.'),
+                      'invoices add one line under the total with the regular '
+                      'price by card. Everything else (bank transfer, check, '
+                      'cash, Venmo, PayPal, Zelle) pays your price. '
+                      'Changing this never changes ones already made.'),
                 ),
                 if (_cashDiscountOn)
                   TextFormField(
@@ -2059,7 +2060,7 @@ class _OwnerSettingsDialogState extends State<_OwnerSettingsDialog> {
                       labelText: 'Cash discount (%)',
                       suffixText: '%',
                       helperText:
-                          'A \$40 cash price shows a \$41.45 regular price at 3.5%.',
+                          'At 3.5%, a \$40 price is \$41.45 by card.',
                     ),
                     validator: (value) {
                       final pct = double.tryParse((value ?? '').trim());

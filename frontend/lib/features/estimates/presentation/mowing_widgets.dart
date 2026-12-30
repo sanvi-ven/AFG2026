@@ -4,7 +4,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import '../../../shared/widgets/cash_discount_rows.dart';
+import '../../../shared/widgets/cash_discount_note.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
@@ -411,10 +411,6 @@ class MowingSummary extends StatelessWidget {
           const Text('The price per mow depends on how often they pick.',
               style: TextStyle(fontStyle: FontStyle.italic))
         else ...[
-          CashDiscountRows(
-              cashTotal: details.perMow,
-              percent: cashDiscountPercent,
-              regularLabel: 'Regular price per mow'),
           Row(
             children: [
               const Expanded(
@@ -426,6 +422,12 @@ class MowingSummary extends StatelessWidget {
               ),
             ],
           ),
+          CashDiscountNote(
+              total: details.perMow,
+              percent: cashDiscountPercent,
+              perMow: true,
+              oneTime:
+                  oneTimeWork.fold<double>(0, (acc, s) => acc + s.price)),
         ],
         Text('Billed after each mow. Last mow of the season free.',
             style: Theme.of(context).textTheme.bodySmall),

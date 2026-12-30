@@ -7,6 +7,7 @@ library;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../models/cash_discount.dart';
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import 'pdf_layout_helpers.dart';
@@ -82,17 +83,13 @@ class EstimateFallCleanupPdf {
     required Map<String, double?> prices,
     required String? selectedKey,
     bool zeroIsIncluded = false,
-    double? cashDiscountPercent,
   }) {
     return cardRow(title: title, hint: hint, cards: [
       for (final option in options)
         (
           name: option.name,
           description: option.description,
-          price: PdfLayoutHelpers.withRegular(
-              _price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
-              prices[option.key],
-              cashDiscountPercent),
+          price: _price(prices[option.key], zeroIsIncluded: zeroIsIncluded),
           selected: option.key == selectedKey,
         ),
     ]);
@@ -139,7 +136,7 @@ class EstimateFallCleanupPdf {
             ],
             pw.Expanded(child: pw.Text(option.name, style: style)),
             pw.SizedBox(width: 6),
-            PdfLayoutHelpers.priceText(option.price, style),
+            pw.Text(option.price, style: style),
           ],
         ),
       );
@@ -198,7 +195,7 @@ class EstimateFallCleanupPdf {
 
   /// all four extras, checked or not, in the standard Line Item / Amount
   /// table styling. Checked rows count toward the total.
-  static pw.Widget _extrasTable(FallCleanupDetails details, [double? cashDiscountPercent]) {
+  static pw.Widget _extrasTable(FallCleanupDetails details) {
     return checkTable(title: 'Optional Extras', hint: 'Add any', header: 'Extra', rows: [
       for (final option in details.season.extras)
         (
@@ -207,10 +204,7 @@ class EstimateFallCleanupPdf {
           price: details.extraPrices[option.key] == null &&
                   details.selection.extras.contains(option.key)
               ? 'Interested'
-              : PdfLayoutHelpers.withRegular(
-                  _price(details.extraPrices[option.key]),
-                  details.extraPrices[option.key],
-                  cashDiscountPercent),
+              : _price(details.extraPrices[option.key]),
           checked: details.selection.extras.contains(option.key),
         ),
     ]);
@@ -283,9 +277,9 @@ class EstimateFallCleanupPdf {
             padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: pw.Align(
               alignment: pw.Alignment.centerRight,
-              child: PdfLayoutHelpers.priceText(
+              child: pw.Text(
                 option.price,
-                pw.TextStyle(
+                style: pw.TextStyle(
                     fontSize: 10,
                     fontWeight: checked ? pw.FontWeight.bold : null),
               ),
@@ -359,11 +353,7 @@ class EstimateFallCleanupPdf {
     final totalText = 'Total: ${currency.format(estimate.total)}'
         '${details.hasUponRequestSelected ? ' + items upon request' : ''}';
     return totalBox(
-      breakdown: [
-        ...breakdown,
-        ...PdfLayoutHelpers.cashBreakdown(
-            estimate.total, estimate.cashDiscountPercent),
-      ],
+      breakdown: breakdown,
       totalText: totalText,
       subText: details.isTwoVisit && !details.hasUponRequestSelected
           ? 'Billed 50% after each visit '
@@ -445,7 +435,6 @@ class EstimateFallCleanupPdf {
         options: details.season.packages,
         prices: details.packagePrices,
         selectedKey: details.selection.package,
-        cashDiscountPercent: estimate.cashDiscountPercent,
       ),
       pw.SizedBox(height: 16),
       _cardRow(
@@ -455,10 +444,9 @@ class EstimateFallCleanupPdf {
         prices: details.disposalPrices,
         selectedKey: details.selection.disposal,
         zeroIsIncluded: true,
-        cashDiscountPercent: estimate.cashDiscountPercent,
       ),
       pw.SizedBox(height: 16),
-      _extrasTable(details, estimate.cashDiscountPercent),
+      _extrasTable(details),
       if (estimate.services.isNotEmpty) ...[
         pw.SizedBox(height: 16),
         _sectionHeading('Additional Work', ''),
@@ -473,14 +461,16 @@ class EstimateFallCleanupPdf {
             }
             return <Object>[
               lines.join('\n'),
-              PdfLayoutHelpers.amountCell(
-                  item.price, estimate.cashDiscountPercent),
+              PdfLayoutHelpers.signed(item.price),
             ];
           }).toList(),
         ),
       ],
       pw.SizedBox(height: 14),
       _total(estimate, details),
+      ...PdfLayoutHelpers.cashNote(CashDiscount.note(
+          details.hasPackage ? estimate.total : null,
+          estimate.cashDiscountPercent)),
     ];
   }
 }
