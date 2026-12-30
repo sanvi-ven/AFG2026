@@ -19,8 +19,8 @@ contract priced per mow. The owner schedules it as a repeating series
         is archived with `skipReason: 'client'`) costs more: weekly → the
         every-other-week rate (125% if none), every other week → 150%. Max 3 client skips a
         season (enforced by the app's Skip button). Weather skips: no change.
-  - Payment hold: a per-mow client with 2 unpaid mowing invoices gets no
-    more mows until one is paid (`payment_holds`, `paymentHold` on jobs).
+  - Payment hold: a per-mow client with 2 unpaid mowing invoices for the
+    same property gets no more mows until one is paid (`payment_holds`, `paymentHold` on jobs).
       * The last mow of a full season is free. "Last" = no later visit in the
         series except skipped ones, and within 3 weeks of the season's end.
         When the contract ends early, the owner cancels the remaining visits
@@ -555,30 +555,33 @@ def interest_reminders(now: Optional[datetime] = None) -> int:
 
 # ---------- payment hold ----------
 
-def _unpaid_mowing_invoices() -> dict[str, list[str]]:
-    """clientId -> numbers of their unpaid mowing invoices"""
-    unpaid: dict[str, list[str]] = {}
+def _unpaid_mowing_invoices() -> dict[str, dict[str, list[str]]]:
+    """clientId -> contract (estimate id) -> numbers of unpaid mowing invoices"""
+    unpaid: dict[str, dict[str, list[str]]] = {}
     for inv in _where("invoices", origin="mowing", status="sent"):
         if inv.get("archived") or float(inv.get("total") or 0) <= 0:
             continue
         if payments.is_settling(inv):
             continue  # a bank payment is clearing, or autopay is about to charge it
-        unpaid.setdefault(_str(inv.get("clientId")), []).append(_str(inv.get("invoiceNumber")))
+        unpaid.setdefault(_str(inv.get("clientId")), {}).setdefault(
+            _str(inv.get("sourceEstimateId")), []).append(_str(inv.get("invoiceNumber")))
     return unpaid
 
 
 def payment_holds(now: Optional[datetime] = None) -> dict:
     """the policy's two-unpaid-mows rule: a per-mow client with
     MAX_UNPAID_MOWS unpaid mowing invoices gets no more mows until one is
-    paid. Upcoming mowing jobs carry `paymentHold` (shown to the owner and
+    paid. Counted per contract, since one round of mowing several properties
+    is already several invoices; once one is behind, every property waits. Upcoming mowing jobs carry `paymentHold` (shown to the owner and
     the crew, and the day-before reminder is skipped); the owner is told
     once per held job when it's close. Monthly-billing clients are exempt."""
     now = now or _now()
     today = now.astimezone(BUSINESS_TZ).date()
     unpaid = _unpaid_mowing_invoices()
     held_clients: dict[str, list[str]] = {}
-    for client_id, numbers in unpaid.items():
-        if len(numbers) >= MAX_UNPAID_MOWS and \
+    for client_id, contracts in unpaid.items():
+        numbers = [n for unpaid_here in contracts.values() for n in unpaid_here]
+        if any(len(c) >= MAX_UNPAID_MOWS for c in contracts.values()) and \
                 _str(_client(client_id).get("mowing_billing")) != "monthly":
             held_clients[client_id] = numbers
     held = released = notified = 0

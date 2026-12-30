@@ -14,6 +14,14 @@ fingerprint no longer matches; the app also marks it `outdated` right away),
 turned off, or 30 days pass, whichever comes first. "New link" replaces the
 token, so an old link dies the moment a new one is made.
 
+Several properties at once: a cleanup or mowing estimate covers one property,
+so quoting several makes one estimate each, sharing a `groupId`. Their links
+share one token, so one URL shows them all: the client picks for each, signs
+once, and approves all of them or only some (the rest stay open on the same
+link). Everything after that (approval record, jobs, billing) is per estimate.
+Editing one only outdates that one; making a new link covers every estimate
+of the group still waiting, and leaves approved ones on the link they had.
+
 The approval itself is `estimate_approvals/{estimateId}` (owner-only): the
 typed name, the drawn signature (PNG), the policy agreement, the picks and
 total, IP and browser. The estimate gets `status: approved`, the picks, and
@@ -69,6 +77,7 @@ APPROVALS = "estimate_approvals"
 LINKABLE = {"pending", "changes_requested"}
 NO_LOGIN_EMAIL_SUFFIX = "@no-login.internal"
 MAX_SIGNATURE_BYTES = 150_000
+MAX_GROUP = 20  # estimates on one link
 SCHEDULE_REMINDER_AFTER = timedelta(hours=20)
 
 NOTIFY_VIEWED = "quoteViewed"
@@ -420,23 +429,49 @@ def link_state(link: Optional[dict], estimate: Optional[dict], now: Optional[dat
     return "active"
 
 
+def _open_group(estimate: dict) -> list[dict]:
+    """the estimates one link covers: this one, plus the others quoted with
+    it (same `groupId`) that are still waiting on the client"""
+    group_id = _str(estimate.get("groupId"))
+    if not group_id:
+        return [estimate]
+    others = [e for e in _repo("estimates").list("groupId", group_id)
+              if _str(e.get("id")) != estimate["id"] and e.get("clientId") == estimate.get("clientId")
+              and _str(e.get("status")) in LINKABLE and not e.get("archived") and not e.get("convertedToInvoice")]
+    rows = [estimate, *others]
+    rows.sort(key=lambda e: _str(e.get("estimateNumber")))
+    return rows[:MAX_GROUP]
+
+
 def create_link(estimate_id: str) -> dict:
-    """a fresh link; any older link for this estimate stops working"""
+    """a fresh link; any older link for this estimate (and the others quoted
+    with it) stops working"""
     estimate = _estimate(estimate_id)
     _check_linkable(estimate)
     token = secrets.token_urlsafe(16)
     now = _now()
     url = f"{settings.frontend_base_url.rstrip('/')}/q/{token}"
-    link = {
-        "estimateId": estimate_id, "estimateNumber": _str(estimate.get("estimateNumber")),
-        "clientId": _str(estimate.get("clientId")), "tokenHash": _hash(token), "url": url, "status": "active",
-        "createdAt": now, "expiresAt": now + _ttl(), "fingerprint": fingerprint(estimate),
-        "views": 0, "firstViewedAt": None, "lastViewedAt": None,
-        "sentAt": None, "sentVia": None, "sentTo": None,
-        "approvedAt": None, "changesRequestedAt": None, "scheduleReminderAt": None,
-    }
-    _repo(LINKS).create_with_id(estimate_id, link)
-    return link_out(link | {"id": estimate_id}, estimate)
+    for member in _open_group(estimate):
+        _repo(LINKS).create_with_id(member["id"], {
+            "estimateId": member["id"], "estimateNumber": _str(member.get("estimateNumber")),
+            "clientId": _str(member.get("clientId")), "tokenHash": _hash(token), "url": url, "status": "active",
+            "createdAt": now, "expiresAt": now + _ttl(), "fingerprint": fingerprint(member),
+            "views": 0, "firstViewedAt": None, "lastViewedAt": None,
+            "sentAt": None, "sentVia": None, "sentTo": None,
+            "approvedAt": None, "changesRequestedAt": None, "scheduleReminderAt": None,
+        })
+    return link_out(_repo(LINKS).get_by_id(estimate_id), estimate)
+
+
+def _link_covers_group(link: Optional[dict], group: list[dict]) -> bool:
+    """every estimate still waiting is live on this same link"""
+    if link is None:
+        return False
+    for member in group:
+        own = _repo(LINKS).get_by_id(member["id"])
+        if link_state(own, member) != "active" or own.get("tokenHash") != link.get("tokenHash"):
+            return False
+    return True
 
 
 def link_out(link: Optional[dict], estimate: Optional[dict]) -> dict:
@@ -461,13 +496,19 @@ def owner_status(estimate_id: str) -> dict:
     picks = "Pick your options, see your total, and approve it here" \
         if templates.get_template(estimate.get("type")).public_groups(templates.details_of(estimate)) \
         else "You can review and approve it here"
+    group = _open_group(estimate)
+    numbers = [_str(e.get("estimateNumber")) for e in group]
+    intro = f"here's your {_template_label(estimate)}quote from {business}"
+    if len(group) > 1:
+        picks = picks.replace("your total", "your totals").replace("it here", "them here")
+        intro = f"here are your {_template_label(estimate)}quotes from {business} for {len(group)} properties"
     return {
         "link": link_out(link, estimate),
         "channels": channels(estimate, contact),
         "clientName": contact["name"],
-        "message": f"Hi {_first_name(contact['name'])}, here's your {_template_label(estimate)}quote from "
-                   f"{business}. {picks}: {{link}}",
-        "subject": f"Your quote from {business} ({_str(estimate.get('estimateNumber'))})",
+        "numbers": numbers,
+        "message": f"Hi {_first_name(contact['name'])}, {intro}. {picks}: {{link}}",
+        "subject": f"Your quote{'s' if len(group) > 1 else ''} from {business} ({', '.join(numbers)})",
     }
 
 
@@ -481,7 +522,8 @@ def send_link(estimate_id: str, channel: str, message: str, subject: str = "", n
     if not options[channel]["available"]:
         raise QuoteLinkError(options[channel]["reason"] or f"Can't send by {channel}.")
     link = _repo(LINKS).get_by_id(estimate_id)
-    if new_link or link_state(link, estimate) != "active":
+    group = _open_group(estimate)
+    if new_link or not _link_covers_group(link, group):
         create_link(estimate_id)
         link = _repo(LINKS).get_by_id(estimate_id)
     url = _str(link.get("url"))
@@ -496,36 +538,42 @@ def send_link(estimate_id: str, channel: str, message: str, subject: str = "", n
         else:
             text = message.replace("{link}", url)
             html_body = _email_html(message.replace("{link}", "").strip().rstrip(":").rstrip() + ".",
-                                    "View your quote", url)
+                                    "View your quotes" if len(group) > 1 else "View your quote", url)
             subject = _str(subject) or owner_status(estimate_id)["subject"]
             _send_email(contact, estimate, subject, text, html_body, sent_by="owner")
             via = "email"
     except (quo_service.QuoError, RuntimeError) as exc:
         raise QuoteLinkError(f"Couldn't send: {exc}", 502) from exc
-    _repo(LINKS).update(estimate_id, {"sentAt": _now(), "sentVia": channel, "sentTo": options[channel]["to"],
-                                      "sentWith": via})
+    now = _now()
+    for member in group:
+        _repo(LINKS).update(member["id"], {"sentAt": now, "sentVia": channel, "sentTo": options[channel]["to"],
+                                           "sentWith": via})
     return {"sent": True, "channel": channel, "link": link_out(_repo(LINKS).get_by_id(estimate_id), estimate)}
 
 
 def revoke(estimate_id: str) -> dict:
     link = _repo(LINKS).get_by_id(estimate_id)
-    if link is not None and _str(link.get("status")) != "approved":
-        _repo(LINKS).update(estimate_id, {"status": "revoked", "revokedAt": _now()})
+    if link is not None:
+        now = _now()
+        for row in _repo(LINKS).list("tokenHash", _str(link.get("tokenHash"))):  # one URL, so all of it goes off
+            if _str(row.get("status")) != "approved":
+                _repo(LINKS).update(_str(row.get("estimateId")), {"status": "revoked", "revokedAt": now})
     return {"revoked": True}
 
 
 # ---------- the client's page ----------
 
-def _find(token: str) -> tuple[Optional[dict], Optional[dict]]:
+def _find_all(token: str) -> list[tuple[dict, Optional[dict]]]:
+    """every (link, estimate) on this URL: one, or a group's, by number"""
     if not token or len(token) > 100:
-        return None, None
-    link = _repo(LINKS).get_one_by_field("tokenHash", _hash(token))
-    if link is None:
-        return None, None
-    estimate_id = _str(link.get("estimateId"))
-    link = link | {"id": estimate_id}
-    estimate = _repo("estimates").get_by_id(estimate_id)
-    return link, (estimate | {"id": estimate_id}) if estimate else None
+        return []
+    rows = []
+    for link in _repo(LINKS).list("tokenHash", _hash(token)):
+        estimate_id = _str(link.get("estimateId"))
+        estimate = _repo("estimates").get_by_id(estimate_id)
+        rows.append((link | {"id": estimate_id}, (estimate | {"id": estimate_id}) if estimate else None))
+    rows.sort(key=lambda r: _str(r[0].get("estimateNumber")))
+    return rows
 
 
 def _policy(template) -> Optional[dict]:
@@ -603,12 +651,45 @@ def _deposit_text(estimate: dict, total: float) -> str:
 
 
 def public_view(token: str, preview: bool = False) -> dict:
-    link, estimate = _find(token)
-    state = link_state(link, estimate) if link else "invalid"
+    rows = _find_all(token)
+    base = {"business": _business() | {"logo": _logo()}, "preview": bool(preview)}
+    if not rows:
+        return base | {"state": "invalid", "message": _STATE_MESSAGES["invalid"]}
+    if len(rows) == 1:
+        view = _quote_view(*rows[0])
+        if view["state"] == "active" and not preview:
+            _record_views(rows)
+        return base | view
+
+    quotes = [_quote_view(link, estimate) | {"id": link["id"], "property": _property_label(estimate)}
+              for link, estimate in rows]
+    states = {q["state"] for q in quotes}
+    main = next((q for state in ("active", "approved") for q in quotes if q["state"] == state), quotes[0])
+    if "client" not in main:  # nothing left to show: expired, turned off, all changed
+        return base | {"state": main["state"], "message": main["message"]}
+    if "active" in states and not preview:
+        _record_views([r for r, q in zip(rows, quotes) if q["state"] == "active"])
+    policies = {q["policy"]["id"]: q["policy"] for q in quotes if q.get("policy")}
+    for q in quotes:
+        if q.get("policy"):
+            q["policy"] = {"id": q["policy"]["id"], "title": q["policy"]["title"]}
+    return base | {"state": main["state"], "group": True, "quotes": quotes, "client": main["client"] | {"address": ""},
+                   "date": main["date"], "expiresAt": main["expiresAt"], "policies": list(policies.values())}
+
+
+def _property_label(estimate: Optional[dict]) -> str:
+    if not estimate:
+        return ""
+    return _str(estimate.get("propertyAddress")) or _contact(estimate)["address"] \
+        or _str(estimate.get("estimateNumber"))
+
+
+def _quote_view(link: dict, estimate: Optional[dict]) -> dict:
+    """one estimate, as the client's page shows it"""
+    state = link_state(link, estimate)
     if state in {"revoked", "none"}:
         state = "invalid"
-    business = _business()
-    base = {"state": state, "business": business | {"logo": _logo()}, "preview": bool(preview)}
+    base = {"state": state}
     if state == "invalid":
         return base | {"message": _STATE_MESSAGES["invalid"]}
     if state == "closed" and _str((estimate or {}).get("status")) == "approved":
@@ -660,20 +741,20 @@ def public_view(token: str, preview: bool = False) -> dict:
                           "at": _iso(estimate.get("changeRequestedAt"))}
         if _str(estimate.get("status")) == "changes_requested" else None,
     }
-    if not preview:
-        _record_view(link, estimate, contact)
     return view
 
 
-def _record_view(link: dict, estimate: dict, contact: dict) -> None:
+def _record_views(rows: list[tuple[dict, dict]]) -> None:
     try:
-        first = not link.get("firstViewedAt")
         now = _now()
-        _repo(LINKS).update(link["id"], {"views": int(link.get("views") or 0) + 1, "lastViewedAt": now,
-                                         **({"firstViewedAt": now} if first else {})})
-        if first:
-            _notify(NOTIFY_VIEWED, f"{contact['name']} opened their quote",
-                    f"{_str(estimate.get('estimateNumber'))} was opened for the first time.", link["id"])
+        new = [link for link, _ in rows if not link.get("firstViewedAt")]
+        for link, _ in rows:
+            _repo(LINKS).update(link["id"], {"views": int(link.get("views") or 0) + 1, "lastViewedAt": now,
+                                             **({} if link.get("firstViewedAt") else {"firstViewedAt": now})})
+        if new:
+            numbers = ", ".join(_str(link.get("estimateNumber")) for link in new)
+            _notify(NOTIFY_VIEWED, f"{_contact(rows[0][1])['name']} opened their quote{'s' if len(new) > 1 else ''}",
+                    f"{numbers} {'were' if len(new) > 1 else 'was'} opened for the first time.", new[0]["id"])
     except Exception:
         logger.exception("couldn't record a quote view")
 
@@ -701,54 +782,62 @@ def _signature(png_b64: Optional[str]) -> Optional[str]:
     return base64.b64encode(data).decode()
 
 
-def _require_active(token: str) -> tuple[dict, dict]:
-    link, estimate = _find(token)
-    state = link_state(link, estimate) if link else "invalid"
-    if state == "active":
-        return link, estimate
-    if state == "approved":
-        raise QuoteLinkError("This quote is already approved.", 409)
-    raise QuoteLinkError(_STATE_MESSAGES.get(state, _STATE_MESSAGES["invalid"]), 410)
+def _require_active(rows: list[tuple[dict, Optional[dict]]]) -> None:
+    """every one of these can still be answered"""
+    if not rows:
+        raise QuoteLinkError(_STATE_MESSAGES["invalid"], 410)
+    for link, estimate in rows:
+        state = link_state(link, estimate)
+        if state == "approved":
+            raise QuoteLinkError("This quote is already approved.", 409)
+        if state != "active":
+            raise QuoteLinkError(_STATE_MESSAGES.get(state, _STATE_MESSAGES["invalid"]), 410)
 
 
-def _commit_approval(link: dict, estimate: dict, estimate_changes: dict, approval: dict) -> bool:
-    """writes the approval only if the link is still active and the estimate
-    still matches what the client saw (one transaction in production)"""
-    estimate_id = link["id"]
-    expected_fp = link.get("fingerprint")
-    token_hash = link.get("tokenHash")
+def _commit_approvals(items: list[dict]) -> bool:
+    """writes the approvals ({link, changes, approval} each) only if every
+    link is still active and every estimate still matches what the client
+    saw: all of them or none (one transaction in production)"""
     links, estimates, approvals = _repo(LINKS), _repo("estimates"), _repo(APPROVALS)
-    link_changes = {"status": "approved", "approvedAt": approval["approvedAt"]}
 
-    def still_valid(cur_link: Optional[dict], cur_est: Optional[dict]) -> bool:
-        return bool(cur_link and cur_est and cur_link.get("tokenHash") == token_hash
+    def still_valid(item: dict, cur_link: Optional[dict], cur_est: Optional[dict]) -> bool:
+        link = item["link"]
+        return bool(cur_link and cur_est and cur_link.get("tokenHash") == link.get("tokenHash")
                     and _str(cur_link.get("status")) == "active"
-                    and _str(cur_est.get("status")) in LINKABLE and fingerprint(cur_est) == expected_fp)
+                    and _str(cur_est.get("status")) in LINKABLE
+                    and fingerprint(cur_est) == link.get("fingerprint"))
+
+    def link_changes(item: dict) -> dict:
+        return {"status": "approved", "approvedAt": item["approval"]["approvedAt"]}
 
     if links.db is None:
-        if not still_valid(links.get_by_id(estimate_id), estimates.get_by_id(estimate_id)):
+        if not all(still_valid(i, links.get_by_id(i["link"]["id"]), estimates.get_by_id(i["link"]["id"]))
+                   for i in items):
             return False
-        estimates.update(estimate_id, estimate_changes)
-        approvals.create_with_id(estimate_id, approval)
-        links.update(estimate_id, link_changes)
+        for i in items:
+            estimates.update(i["link"]["id"], i["changes"])
+            approvals.create_with_id(i["link"]["id"], i["approval"])
+            links.update(i["link"]["id"], link_changes(i))
         return True
 
     from google.cloud import firestore
 
     db = links.db
-    link_ref = db.collection(LINKS).document(estimate_id)
-    est_ref = db.collection("estimates").document(estimate_id)
-    appr_ref = db.collection(APPROVALS).document(estimate_id)
 
     @firestore.transactional
     def run(tx) -> bool:
-        cur_link, cur_est = link_ref.get(transaction=tx), est_ref.get(transaction=tx)
-        if not still_valid(cur_link.to_dict() if cur_link.exists else None,
-                           cur_est.to_dict() if cur_est.exists else None):
-            return False
-        tx.set(est_ref, estimate_changes, merge=True)
-        tx.set(appr_ref, approval | {"id": estimate_id})
-        tx.update(link_ref, link_changes)
+        # every read has to come before the first write
+        for i in items:
+            cur_link = db.collection(LINKS).document(i["link"]["id"]).get(transaction=tx)
+            cur_est = db.collection("estimates").document(i["link"]["id"]).get(transaction=tx)
+            if not still_valid(i, cur_link.to_dict() if cur_link.exists else None,
+                               cur_est.to_dict() if cur_est.exists else None):
+                return False
+        for i in items:
+            doc_id = i["link"]["id"]
+            tx.set(db.collection("estimates").document(doc_id), i["changes"], merge=True)
+            tx.set(db.collection(APPROVALS).document(doc_id), i["approval"] | {"id": doc_id})
+            tx.update(db.collection(LINKS).document(doc_id), link_changes(i))
         return True
 
     return run(db.transaction())
@@ -758,12 +847,26 @@ SIGN_METHODS = {"typed", "drawn"}
 
 
 def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed_to_policy: bool,
-            picks: Any, shown_total: Optional[float], ip: str = "", user_agent: str = "",
-            sign_method: str = "typed") -> dict:
+            picks: Any = None, shown_total: Optional[float] = None, quotes: Optional[list[dict]] = None,
+            ip: str = "", user_agent: str = "", sign_method: str = "typed") -> dict:
     """the client signs one way: types their name (the page also sends that
     name drawn in a handwriting font, as the signature image) or draws a
-    signature (their name is then the client's name on the quote)"""
-    link, estimate = _require_active(token)
+    signature (their name is then the client's name on the quote).
+    [quotes]: on a link covering several properties, the ones they're
+    approving, each {id, picks, shown_total}, all under the one signature"""
+    rows = _find_all(token)
+    if len(rows) > 1:
+        wanted = {_str(q.get("id")): q for q in quotes or []}
+        if not wanted:
+            raise QuoteLinkError("Pick at least one property to approve.")
+        rows = [r for r in rows if r[0]["id"] in wanted]
+        if len(rows) != len(wanted):
+            raise QuoteLinkError("These quotes just changed. Reload the page to see the latest.", 409)
+        answers = [wanted[link["id"]] for link, _ in rows]
+    else:
+        answers = [{"picks": picks, "shown_total": shown_total}]
+    _require_active(rows)
+
     method = sign_method if sign_method in SIGN_METHODS else "typed"
     name = " ".join(_str(typed_name).split())
     if method == "typed" and (len(name) < 2 or len(name) > 100):
@@ -772,100 +875,126 @@ def approve(token: str, *, typed_name: str, signature_png: Optional[str], agreed
         if not signature_png:
             raise QuoteLinkError("Draw your signature to sign.")
         if not (2 <= len(name) <= 100):
-            name = _contact(estimate)["name"]
-    template = templates.get_template(estimate.get("type"))
-    details = templates.details_of(estimate)
-    policy = _policy(template)
-    if policy and not agreed_to_policy:
-        raise QuoteLinkError(f"Please confirm you've read the {policy['title']}.")
-    try:
-        selection = template.selection_from_public(picks, details) if template.public_groups(details) else None
-    except templates.TemplateError as exc:
-        raise QuoteLinkError(str(exc)) from exc
+            name = _contact(rows[0][1])["name"]
     signature = _signature(signature_png)
 
-    field = templates.details_field(template.key)
-    new_details = template.with_selection(details, selection) if field else None
-    priced = estimate | ({field: new_details} if field else {})
-    total = templates.estimate_total(priced)
-    if shown_total is not None and abs(float(shown_total) - total) > 0.005:
-        raise QuoteLinkError("The prices on this quote just changed. Reload the page to see the latest.", 409)
-
     now = _now()
-    summary = _summary(priced)
-    estimate_changes = {
-        "status": "approved", "total": total, "updatedAt": now,
-        "clientApproval": {"method": "link", "name": name, "at": now, "signed": True, "signMethod": method,
-                           "agreedToPolicy": bool(policy and agreed_to_policy)},
-        **({field: new_details} if field else {}),
-    }
-    approval = {
-        "estimateId": link["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
-        "clientId": _str(estimate.get("clientId")), "signerName": name, "signMethod": method,
-        "typedName": name if method == "typed" else "", "signaturePng": signature,
-        "agreedToPolicy": bool(policy and agreed_to_policy),
-        "policyId": policy["id"] if policy else None, "policyTitle": policy["title"] if policy else None,
-        "policyUpdatedAt": policy["updatedAt"] if policy else None, "picks": selection,
-        "lines": summary["lines"], "total": total, "fingerprint": link.get("fingerprint"),
-        "approvedAt": now, "ip": _clip(ip, 64), "userAgent": _clip(user_agent, 400),
-        "linkCreatedAt": link.get("createdAt"),
-    }
-    if not _commit_approval(link, estimate, estimate_changes, approval):
+    items = []
+    for (link, estimate), answer in zip(rows, answers):
+        where = f"{_property_label(estimate)}: " if len(rows) > 1 else ""
+        template = templates.get_template(estimate.get("type"))
+        details = templates.details_of(estimate)
+        policy = _policy(template)
+        if policy and not agreed_to_policy:
+            raise QuoteLinkError(f"Please confirm you've read the {policy['title']}.")
+        try:
+            selection = template.selection_from_public(answer.get("picks"), details) \
+                if template.public_groups(details) else None
+        except templates.TemplateError as exc:
+            raise QuoteLinkError(f"{where}{exc}") from exc
+        field = templates.details_field(template.key)
+        new_details = template.with_selection(details, selection) if field else None
+        priced = estimate | ({field: new_details} if field else {})
+        total = templates.estimate_total(priced)
+        shown = answer.get("shown_total")
+        if shown is not None and abs(float(shown) - total) > 0.005:
+            raise QuoteLinkError("The prices on this quote just changed. Reload the page to see the latest.", 409)
+        summary = _summary(priced)
+        agreed = bool(policy and agreed_to_policy)
+        items.append({
+            "link": link, "estimate": priced, "summary": summary, "total": total,
+            "changes": {
+                "status": "approved", "total": total, "updatedAt": now,
+                "clientApproval": {"method": "link", "name": name, "at": now, "signed": True, "signMethod": method,
+                                   "agreedToPolicy": agreed},
+                **({field: new_details} if field else {}),
+            },
+            "approval": {
+                "estimateId": link["id"], "estimateNumber": _str(estimate.get("estimateNumber")),
+                "clientId": _str(estimate.get("clientId")), "signerName": name, "signMethod": method,
+                "typedName": name if method == "typed" else "", "signaturePng": signature,
+                "agreedToPolicy": agreed,
+                "policyId": policy["id"] if policy else None, "policyTitle": policy["title"] if policy else None,
+                "policyUpdatedAt": policy["updatedAt"] if policy else None, "picks": selection,
+                "lines": summary["lines"], "total": total, "fingerprint": link.get("fingerprint"),
+                "approvedAt": now, "ip": _clip(ip, 64), "userAgent": _clip(user_agent, 400),
+                "linkCreatedAt": link.get("createdAt"),
+                # signed together with these, on one page with one signature
+                "approvedWith": [r[0]["id"] for r in rows if r[0]["id"] != link["id"]],
+            },
+        })
+    if not _commit_approvals(items):
         raise QuoteLinkError("This quote changed while you were looking at it. Reload the page.", 409)
 
-    contact = _contact(estimate)
-    number = _str(estimate.get("estimateNumber"))
-    extra = " (plus items priced on request)" if summary["uponRequest"] else ""
-    per = f" {summary['totalLabel'].lower()}" if summary["totalLabel"] else ""
-    interest = f" Interested in: {', '.join(summary['interested'])}." if summary["interested"] else ""
-    _notify(NOTIFY_APPROVED, f"{contact['name']} approved {number} - schedule it",
-            f"Approved online at ${total:,.2f}{per}{extra}, signed by {name}.{interest} Tap to schedule the work.",
-            link["id"])
-    _confirm(link, priced | estimate_changes, contact, approval)
-    return {"approved": True, "total": total}
+    contact = _contact(rows[0][1])
+    for i in items:  # one each: tapping it schedules that estimate
+        summary, number = i["summary"], _str(i["estimate"].get("estimateNumber"))
+        extra = " (plus items priced on request)" if summary["uponRequest"] else ""
+        per = f" {summary['totalLabel'].lower()}" if summary["totalLabel"] else ""
+        interest = f" Interested in: {', '.join(summary['interested'])}." if summary["interested"] else ""
+        place = f"{_property_label(i['estimate'])}: a" if len(items) > 1 else "A"
+        _notify(NOTIFY_APPROVED, f"{contact['name']} approved {number} - schedule it",
+                f"{place}pproved online at ${i['total']:,.2f}{per}{extra}, signed by {name}.{interest} "
+                "Tap to schedule the work.", i["link"]["id"])
+    _confirm(items, contact)
+    return {"approved": True, "total": round(sum(i["total"] for i in items), 2)}
 
 
-def _confirm(link: dict, estimate: dict, contact: dict, approval: dict) -> None:
-    """the client's copy, on the channel the link went out on"""
+def _confirm(items: list[dict], contact: dict) -> None:
+    """the client's copy, on the channel the link went out on: one message,
+    however many properties they approved"""
+    link, estimate = items[0]["link"], items[0]["estimate"] | items[0]["changes"]
     business = _business()["name"]
-    number = _str(estimate.get("estimateNumber"))
+    numbers = ", ".join(_str(i["estimate"].get("estimateNumber")) for i in items)
+    several = len(items) > 1
     first = _first_name(contact["name"])
     channel = _str(link.get("sentVia")) or channels(estimate, contact)["default"] or ""
     try:
         if channel == "email" and contact["email"] and settings.resend_api_key:
-            pdf = build_pdf(estimate, approval, link)
-            text = (f"Hi {first},\n\nThanks for approving your quote ({number}). Your signed copy is attached. "
+            text = (f"Hi {first},\n\nThanks for approving your quote{'s' if several else ''} ({numbers}). Your signed "
+                    f"{'copies are' if several else 'copy is'} attached. "
                     f"We'll be in touch to get you on the schedule.\n\n{business}")
-            _send_email(contact, estimate, f"Approved: your quote from {business} ({number})", text,
+            _send_email(contact, estimate,
+                        f"Approved: your quote{'s' if several else ''} from {business} ({numbers})", text,
                         _email_html(text, "", ""),
-                        attachments=[{"filename": f"{number or 'quote'}-approved.pdf",
-                                      "content": base64.b64encode(pdf).decode()}])
+                        attachments=[{
+                            "filename": f"{_str(i['estimate'].get('estimateNumber')) or 'quote'}-approved.pdf",
+                            "content": base64.b64encode(build_pdf(i["estimate"] | i["changes"], i["approval"],
+                                                                  i["link"])).decode()} for i in items])
         elif channel == "text" and contact["phone"] and channels(estimate, contact)["text"]["available"]:
             _send_text(contact, estimate,
-                       f"Thanks {first}! Your quote {number} is approved. We'll be in touch to get you on the "
-                       f"schedule. Your signed copy: {_str(link.get('url'))}")
+                       f"Thanks {first}! Your quote{'s' if several else ''} {numbers} {'are' if several else 'is'} "
+                       f"approved. We'll be in touch to get you on the schedule. "
+                       f"Your signed {'copies' if several else 'copy'}: {_str(link.get('url'))}")
     except Exception:
         logger.exception("couldn't send the approval confirmation")
         _notify(NOTIFY_APPROVED, f"Couldn't send {contact['name']} their signed copy",
-                f"{number} is approved, but the confirmation didn't go out. Download the signed copy from the "
-                f"estimate and send it yourself.", link["id"])
+                f"{numbers} {'are' if several else 'is'} approved, but the confirmation didn't go out. Download the "
+                "signed copy from the estimate and send it yourself.", link["id"])
 
 
-def request_changes(token: str, message: str, name: str = "") -> dict:
-    link, estimate = _require_active(token)
+def request_changes(token: str, message: str, name: str = "", quote_id: str = "") -> dict:
+    """[quote_id]: on a link covering several properties, the one it's about;
+    empty = every one still open"""
+    rows = _find_all(token)
+    if len(rows) > 1:
+        rows = [r for r in rows if r[0]["id"] == quote_id] if quote_id \
+            else [r for r in rows if link_state(*r) == "active"] or rows[:1]
+    _require_active(rows)
     message = _str(message)
     if len(message) < 3:
         raise QuoteLinkError("Tell us what you'd like changed.")
     if len(message) > 2000:
         raise QuoteLinkError("That message is too long.")
     now = _now()
-    _repo("estimates").update(link["id"], {"status": "changes_requested", "changeRequestMessage": message,
-                                           "changeRequestedAt": now, "updatedAt": now})
-    _repo(LINKS).update(link["id"], {"changesRequestedAt": now})
-    contact = _contact(estimate)
+    for link, _ in rows:
+        _repo("estimates").update(link["id"], {"status": "changes_requested", "changeRequestMessage": message,
+                                               "changeRequestedAt": now, "updatedAt": now})
+        _repo(LINKS).update(link["id"], {"changesRequestedAt": now})
+    contact = _contact(rows[0][1])
     who = " ".join(_str(name).split())[:100] or contact["name"]
-    _notify(NOTIFY_CHANGES, f"{who} asked for changes on {_str(estimate.get('estimateNumber'))}",
-            _clip(message, 600), link["id"])
+    numbers = ", ".join(_str(estimate.get("estimateNumber")) for _, estimate in rows)
+    _notify(NOTIFY_CHANGES, f"{who} asked for changes on {numbers}", _clip(message, 600), rows[0][0]["id"])
     return {"sent": True}
 
 
@@ -1105,11 +1234,11 @@ def build_pdf(estimate: dict, approval: dict, link: Optional[dict] = None) -> by
     })
 
 
-def signed_pdf_for_token(token: str) -> tuple[bytes, str]:
-    link, estimate = _find(token)
-    if link is None or estimate is None or link_state(link, estimate) != "approved":
-        raise QuoteLinkError("There's no signed copy for this link.", 404)
-    return _signed_pdf(estimate)
+def signed_pdf_for_token(token: str, quote_id: str = "") -> tuple[bytes, str]:
+    for link, estimate in _find_all(token):
+        if estimate and link_state(link, estimate) == "approved" and quote_id in {"", link["id"]}:
+            return _signed_pdf(estimate)
+    raise QuoteLinkError("There's no signed copy for this link.", 404)
 
 
 def signed_pdf_for_owner(estimate_id: str) -> tuple[bytes, str]:

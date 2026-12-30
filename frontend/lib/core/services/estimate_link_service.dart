@@ -101,7 +101,12 @@ class QuoteSendOptions {
     required this.clientName,
     required this.message,
     required this.subject,
+    this.numbers = const [],
   });
+
+  /// every estimate the link will cover: more than one when several
+  /// properties were quoted together
+  final List<String> numbers;
 
   final QuoteChannel text;
   final QuoteChannel email;
@@ -125,6 +130,9 @@ class QuoteSendOptions {
       clientName: (map['clientName'] as String? ?? '').trim(),
       message: (map['message'] as String? ?? '').trim(),
       subject: (map['subject'] as String? ?? '').trim(),
+      numbers: [
+        for (final n in map['numbers'] as List? ?? const []) '$n',
+      ],
     );
   }
 }

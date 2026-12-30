@@ -13,6 +13,8 @@
   routes (backend/app/services/quote_link_service.py). The total is
   computed here as the client taps (mirroring estimate_templates.py), and
   the server recomputes and checks it on approval.
+  A link can cover several properties (data.group): one quote each, all
+  approved together under one signature, or only the ones left ticked.
   API base: quote-config.js (written by build.sh), else ?api=, else prod.
 -->
 <script src="/quote-config.js"></script>
@@ -112,6 +114,11 @@
   .skeleton { height: 18px; background: #e7eae7; border-radius: 6px; margin: 12px 0; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: 0.5; } }
   [hidden] { display: none !important; }
+  .place { margin: 26px 0 12px; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+  .place h2 { font-size: 1.2rem; margin: 0; }
+  .place label { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; white-space: nowrap; min-height: 32px; }
+  .place input { width: 20px; height: 20px; accent-color: var(--accent); }
+  select { width: 100%; padding: 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
 </style>
 </head>
 <body>
@@ -136,7 +143,13 @@
   var preview = params.get("preview") === "1";
   var app = document.getElementById("app");
   var bar = document.getElementById("bar");
-  var data = null, picks = {}, sigDrawn = false, busy = false;
+  var data = null, sigDrawn = false, busy = false;
+  // the quotes on this page (one, or one per property); cur is the one being
+  // worked out, each with its own picks and whether it's being approved
+  var list = [], cur = null;
+  function use(q) { cur = q; return q; }
+  function open(q) { return q.state === "active"; }
+  function chosen() { return list.filter(function (q) { return open(q) && q.include; }); }
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -152,17 +165,17 @@
   // ---------- cash discount (mirror CashDiscount / estimate_templates.regular_price) ----------
   // prices are cash prices; the regular (card) price is cash / (1 - pct)
   function regular(n) {
-    var cd = data && data.cashDiscount;
+    var cd = cur && cur.cashDiscount;
     if (!cd || n == null) return n;
     return cents(n / (1 - cd.percent / 100)) / 100;
   }
   // a price, with the regular price small under it when there's a cash discount
   function priceHtml(n) {
-    var cd = data && data.cashDiscount;
+    var cd = cur && cur.cashDiscount;
     return money(n) + (cd && n != null && n !== 0 ? '<span class="reg">Regular ' + money(regular(n)) + "</span>" : "");
   }
   function cashRows(total, label) {
-    var cd = data && data.cashDiscount;
+    var cd = cur && cur.cashDiscount;
     if (!cd || !(total > 0)) return "";
     var reg = regular(total);
     return '<div class="row"><span>' + esc(label) + '</span><span class="price">' + money(reg) + "</span></div>" +
@@ -203,21 +216,21 @@
   // interestOnly groups (e.g. mowing's seasonal services) are just "let me
   // know about this"; they're never part of the total
   function selectedOptions(interest) {
-    var chosen = [];
-    (data.groups || []).forEach(function (g) {
+    var out = [];
+    (cur.groups || []).forEach(function (g) {
       if (!!g.interestOnly !== !!interest) return;
-      var p = picks[g.key];
+      var p = cur.picks[g.key];
       var keys = g.mode === "many" ? (p || []) : (p ? [p] : []);
-      g.options.forEach(function (o) { if (keys.indexOf(o.key) >= 0) chosen.push(o); });
+      g.options.forEach(function (o) { if (keys.indexOf(o.key) >= 0) out.push(o); });
     });
-    return chosen;
+    return out;
   }
   function totals() {
     var sub = 0, uponRequest = false;
     selectedOptions().forEach(function (o) { if (o.price == null) uponRequest = true; else sub += o.price; });
     // mowing: line items are one-time work, billed with the first mow, not per mow
-    if (!data.linesOneTime) (data.lines || []).forEach(function (l) { sub += Number(l.price) || 0; });
-    var off = 0, d = data.discount;
+    if (!cur.linesOneTime) (cur.lines || []).forEach(function (l) { sub += Number(l.price) || 0; });
+    var off = 0, d = cur.discount;
     if (d && sub > 0 && d.value > 0) {
       var raw = d.type === "percent" ? sub * d.value / 100 : d.value;
       off = Math.min(cents(raw), cents(sub)) / 100;
@@ -225,7 +238,7 @@
     return { subtotal: sub, discount: off, total: cents(sub - off) / 100, uponRequest: uponRequest };
   }
   function missing() {
-    return (data.groups || []).filter(function (g) { return g.required && !picks[g.key]; });
+    return (cur.groups || []).filter(function (g) { return g.required && !cur.picks[g.key]; });
   }
 
   // ---------- render ----------
@@ -242,33 +255,20 @@
     return '<div class="row"><strong>' + esc(p) + "</strong></div>";
   }
 
-  function render() {
-    var d = data;
-    if (d.state === "approved") return renderApproved();
-    if (d.state !== "active") {
-      var msg = esc(d.message || "This link isn't available.");
-      if (d.state === "expired" || d.state === "outdated") msg += " Ask " + esc(d.business.name) + " to send you a new one.";
-      return renderMessage(d, d.state === "invalid" ? "Link not found" : "This link isn't active", msg);
+  // options and line items of one quote
+  function quoteHtml(q, i) {
+    use(q);
+    var h = "";
+    if (q.changeRequest && q.changeRequest.message) {
+      h += '<div class="banner warn"><strong>You asked for changes:</strong> ' + esc(q.changeRequest.message) +
+        "<br><span class=\"small\">" + esc(data.business.name) + " will send an updated quote. You can still approve this one as it is.</span></div>";
     }
-    document.title = "Quote " + d.number + " from " + d.business.name;
-    var h = brand(d.business);
-    if (d.preview) h += '<div class="banner info"><strong>Preview.</strong> This is what your client sees. Approving and requesting changes are turned off here.</div>';
-    h += "<h1>Your quote from " + esc(d.business.name) + "</h1>";
-    h += '<p class="muted small">' + esc(d.number) + (d.revision > 1 ? " (revised)" : "") +
-      (d.date ? " &middot; " + esc(fmtDate(d.date)) : "") + (d.client.address ? " &middot; " + esc(d.client.address) : "") + "</p>";
-    h += "<p>Hi " + esc(d.client.firstName) + ", " + ((d.groups || []).length
-      ? "pick what you'd like below. Your total updates as you go, then sign at the bottom to approve."
-      : "here's your quote. Look it over, then sign at the bottom to approve.") + "</p>";
-    if (d.changeRequest && d.changeRequest.message) {
-      h += '<div class="banner warn"><strong>You asked for changes:</strong> ' + esc(d.changeRequest.message) +
-        "<br><span class=\"small\">" + esc(d.business.name) + " will send an updated quote. You can still approve this one as it is.</span></div>";
-    }
-    (d.groups || []).forEach(function (g) {
+    (q.groups || []).forEach(function (g) {
       h += '<section class="card" aria-label="' + esc(g.title) + '"><h2>' + esc(g.title) + "</h2>" +
         (g.note ? '<p class="muted small">' + esc(g.note) + "</p>" : "");
       g.options.forEach(function (o) {
         h += '<button type="button" class="option" role="' + (g.mode === "many" ? "checkbox" : "radio") +
-          '" aria-checked="false" data-group="' + esc(g.key) + '" data-key="' + esc(o.key) + '">' +
+          '" aria-checked="false" data-q="' + i + '" data-group="' + esc(g.key) + '" data-key="' + esc(o.key) + '">' +
           '<span class="mark ' + (g.mode === "many" ? "many" : "one") + '"></span><span class="opt-body">' +
           '<span class="opt-top"><span>' + esc(o.name) + '</span><span class="price">' + (o.priceText ? esc(o.priceText) : priceHtml(o.price)) + "</span></span>" +
           (o.description ? '<span class="opt-desc" style="display:block">' + esc(o.description) + "</span>" : "") +
@@ -276,26 +276,74 @@
       });
       h += "</section>";
     });
-    if ((d.lines || []).length) {
-      h += '<section class="card"><h2>' + esc(d.linesTitle) + "</h2>";
-      d.lines.forEach(function (l, i) {
-        h += placeRow(d.lines, i) + '<div class="row"><div><div>' + esc(l.name) + "</div>" +
+    if ((q.lines || []).length) {
+      h += '<section class="card"><h2>' + esc(q.linesTitle) + "</h2>";
+      q.lines.forEach(function (l, n) {
+        h += placeRow(q.lines, n) + '<div class="row"><div><div>' + esc(l.name) + "</div>" +
           (l.quantity != null ? '<div class="muted small">' + esc(l.quantity) + " " + esc(l.unit || "unit(s)") + " &times; " + money(l.unitPrice) + "</div>" : "") +
           (l.description ? '<div class="muted small">' + esc(l.description) + "</div>" : "") +
           '</div><div class="price">' + priceHtml(l.price) + "</div></div>";
       });
       h += "</section>";
     }
-    h += '<section class="card" id="summary"></section>';
-    if (d.notes) h += '<section class="card"><h2>Notes</h2><p class="pre">' + esc(d.notes) + "</p></section>";
-    if (d.terms) h += '<section class="card"><h2>Terms</h2><p class="pre small">' + esc(d.terms) + "</p></section>";
+    return h + '<section class="card" id="summary-' + i + '"></section>';
+  }
+  function wordsHtml(q, notes, terms) {
+    return (notes && q.notes ? '<section class="card"><h2>Notes</h2><p class="pre">' + esc(q.notes) + "</p></section>" : "") +
+      (terms && q.terms ? '<section class="card"><h2>Terms</h2><p class="pre small">' + esc(q.terms) + "</p></section>" : "");
+  }
+  // the same words on every property are shown once, at the end
+  function same(key) { return list.every(function (q) { return !open(q) || (q[key] || "") === (list.filter(open)[0][key] || ""); }); }
 
-    h += '<section class="card" id="sign"><h2>Approve your quote</h2>';
-    if (d.policy) {
-      h += '<p class="small">Please read the ' + esc(d.policy.title) + ' before approving.</p>' +
-        '<button type="button" class="link" id="policy-toggle" aria-expanded="false">Read the ' + esc(d.policy.title) + "</button>" +
-        '<div class="policy" id="policy" hidden>' + policyHtml(d.policy.content) + "</div>" +
-        '<label class="check"><input type="checkbox" id="agree"><span>I\'ve read and agree to the ' + esc(d.policy.title) + ".</span></label>";
+  function policies() { return data.group ? data.policies || [] : data.policy ? [data.policy] : []; }
+  function policyNames() { return policies().map(function (p) { return p.title; }).join(" and the "); }
+
+  function render() {
+    var d = data;
+    if (d.state === "approved" && !d.group) return renderApproved();
+    if (d.state !== "active" && d.state !== "approved") {
+      var msg = esc(d.message || "This link isn't available.");
+      if (d.state === "expired" || d.state === "outdated") msg += " Ask " + esc(d.business.name) + " to send you a new one.";
+      return renderMessage(d, d.state === "invalid" ? "Link not found" : "This link isn't active", msg);
+    }
+    if (d.state === "approved") return renderGroupApproved();
+    var several = !!d.group, choices = list.some(function (q) { return open(q) && (q.groups || []).length; });
+    document.title = several ? "Your quotes from " + d.business.name : "Quote " + d.number + " from " + d.business.name;
+    var h = brand(d.business);
+    if (d.preview) h += '<div class="banner info"><strong>Preview.</strong> This is what your client sees. Approving and requesting changes are turned off here.</div>';
+    h += "<h1>Your quote" + (several ? "s" : "") + " from " + esc(d.business.name) + "</h1>";
+    h += '<p class="muted small">' + (several ? list.length + " properties" : esc(d.number) + (d.revision > 1 ? " (revised)" : "")) +
+      (d.date ? " &middot; " + esc(fmtDate(d.date)) : "") + (d.client.address ? " &middot; " + esc(d.client.address) : "") + "</p>";
+    var done = list.filter(function (q) { return q.state === "approved"; });
+    if (several && done.length) h += '<div class="banner ok"><strong>Approved: ' + esc(done.map(function (q) { return q.property; }).join(", ")) +
+      ".</strong> Thanks! Still waiting on you: " + esc(list.filter(open).map(function (q) { return q.property; }).join(", ")) + ".</div>";
+    h += "<p>Hi " + esc(d.client.firstName) + ", " + (several
+      ? (choices ? "pick what you'd like for each property" : "here's a quote for each property") +
+        ", then sign once at the bottom to approve. Untick a property to leave it out for now."
+      : choices ? "pick what you'd like below. Your total updates as you go, then sign at the bottom to approve."
+      : "here's your quote. Look it over, then sign at the bottom to approve.") + "</p>";
+    var oneNotes = !several || same("notes"), oneTerms = !several || same("terms");
+    list.forEach(function (q, i) {
+      if (!several) { h += quoteHtml(q, i); return; }
+      h += '<div class="place"><div><h2>' + esc(q.property) + '</h2><div class="muted small">' + esc(q.number || "") +
+        (q.revision > 1 ? " (revised)" : "") + "</div></div>" +
+        (open(q) ? '<label><input type="checkbox" class="include" data-q="' + i + '"' + (q.include ? " checked" : "") + ">Include</label>" : "") + "</div>";
+      if (open(q)) h += '<div id="quote-' + i + '"' + (q.include ? "" : " hidden") + ">" + quoteHtml(q, i) + wordsHtml(q, !oneNotes, !oneTerms) + "</div>";
+      else if (q.state === "approved") h += approvedCard(q);
+      else h += '<div class="card"><p class="muted" style="margin:0">' + esc(q.message || "This quote isn't available.") +
+        (q.state === "outdated" ? " " + esc(d.business.name) + " will send you the new one." : "") + "</p></div>";
+    });
+    if (several) h += '<div class="place"><h2>All together</h2></div><section class="card" id="summary-all"></section>';
+    h += wordsHtml(list.filter(open)[0], oneNotes, oneTerms);
+
+    h += '<section class="card" id="sign"><h2>Approve your quote' + (several ? "s" : "") + "</h2>";
+    if (policies().length) {
+      policies().forEach(function (p, i) {
+        h += '<p class="small">Please read the ' + esc(p.title) + ' before approving.</p>' +
+          '<button type="button" class="link policy-toggle" data-p="' + i + '" aria-expanded="false">Read the ' + esc(p.title) + "</button>" +
+          '<div class="policy" id="policy-' + i + '" hidden>' + policyHtml(p.content) + "</div>";
+      });
+      h += '<label class="check"><input type="checkbox" id="agree"><span>I\'ve read and agree to the ' + esc(policyNames()) + ".</span></label>";
     }
     h += '<label class="field">Sign</label>' +
       '<div class="seg" role="tablist" aria-label="How to sign">' +
@@ -308,7 +356,9 @@
       '<p class="muted small" id="fineprint"></p>' +
       '<button type="button" class="btn" id="approve">Approve</button><div class="err" id="approve-err" role="alert"></div>' +
       '<p style="margin-top:14px;text-align:center"><button type="button" class="link" id="changes-toggle">Need something changed? Ask for changes instead</button></p>' +
-      '<div id="changes" hidden><label class="field" for="changes-text">What would you like changed?</label>' +
+      '<div id="changes" hidden>' + (several ? '<label class="field" for="changes-for">Which property?</label><select id="changes-for"><option value="">All of them</option>' +
+        list.filter(open).map(function (q) { return '<option value="' + esc(q.id) + '">' + esc(q.property) + "</option>"; }).join("") + "</select>" : "") +
+      '<label class="field" for="changes-text">What would you like changed?</label>' +
       '<textarea id="changes-text" maxlength="2000"></textarea><div style="height:10px"></div>' +
       '<button type="button" class="btn secondary" id="changes-send">Send request</button><div class="err" id="changes-err" role="alert"></div></div>' +
       "</section>";
@@ -320,75 +370,120 @@
     update();
   }
 
-  function update() {
-    document.querySelectorAll(".option").forEach(function (el) {
-      var p = picks[el.dataset.group];
-      var on = Array.isArray(p) ? p.indexOf(el.dataset.key) >= 0 : p === el.dataset.key;
-      el.setAttribute("aria-checked", on ? "true" : "false");
-    });
-    var t = totals(), d = data, s = "";
+  // one quote's summary card
+  function summarize(q, i) {
+    use(q);
+    var t = totals(), s = "";
     selectedOptions().forEach(function (o) { s += '<div class="row"><span>' + esc(o.name) + '</span><span class="price">' + priceHtml(o.price) + "</span></div>"; });
-    if (!d.linesOneTime) (d.lines || []).forEach(function (l, i) { s += placeRow(d.lines, i) + '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + priceHtml(l.price) + "</span></div>"; });
+    if (!q.linesOneTime) (q.lines || []).forEach(function (l, n) { s += placeRow(q.lines, n) + '<div class="row"><span>' + esc(l.name) + '</span><span class="price">' + priceHtml(l.price) + "</span></div>"; });
     if (t.discount > 0) {
       s += '<div class="row"><span>Subtotal</span><span class="price">' + money(t.subtotal) + "</span></div>" +
-        '<div class="row discount"><span>' + esc(d.discount.label) + '</span><span class="price">' + money(-t.discount) + "</span></div>";
-    } else if (d.discount && t.subtotal <= 0) {
-      s += '<div class="row discount"><span>' + esc(d.discount.label) + "</span><span>" +
-        (d.discount.type === "percent" ? esc(d.discount.value) + "% off" : money(d.discount.value) + " off") + "</span></div>";
+        '<div class="row discount"><span>' + esc(q.discount.label) + '</span><span class="price">' + money(-t.discount) + "</span></div>";
+    } else if (q.discount && t.subtotal <= 0) {
+      s += '<div class="row discount"><span>' + esc(q.discount.label) + "</span><span>" +
+        (q.discount.type === "percent" ? esc(q.discount.value) + "% off" : money(q.discount.value) + " off") + "</span></div>";
     }
-    s += cashRows(t.total, d.totalLabel ? "Regular price " + d.totalLabel.toLowerCase() : "Regular total");
-    s += '<div class="row total"><span>' + esc(d.totalLabel || "Total") + '</span><span class="price">' + money(t.total) + "</span></div>";
-    if (d.linesOneTime && (d.lines || []).length) {
-      var once = (d.lines || []).reduce(function (n, l) { return n + (Number(l.price) || 0); }, 0);
-      s += '<div class="row"><span>One-time work (with your first mow)</span><span class="price">' + money(once) + "</span></div>";
+    s += cashRows(t.total, q.totalLabel ? "Regular price " + q.totalLabel.toLowerCase() : "Regular total");
+    s += '<div class="row total"><span>' + esc(q.totalLabel || "Total") + '</span><span class="price">' + money(t.total) + "</span></div>";
+    if (q.linesOneTime && (q.lines || []).length) {
+      s += '<div class="row"><span>One-time work (with your first mow)</span><span class="price">' + money(oneTime(q)) + "</span></div>";
     }
     var interest = selectedOptions(true).map(function (o) { return o.name; });
     if (interest.length) s += '<p class="small">Interested in: ' + esc(interest.join(", ")) + ". We'll reach out with a price.</p>";
-    if (d.totalNote) s += '<p class="muted small">' + esc(d.totalNote) + "</p>";
-    if (t.uponRequest) s += '<p class="muted small">Plus the items priced on request, which ' + esc(d.business.name) + " will confirm with you.</p>";
-    if (picks.package === "both") s += '<p class="muted small">Billed 50% after each visit.</p>';
-    if (d.depositPercent) s += '<p class="muted small">A ' + esc(d.depositPercent) + "% deposit (" + money(cents(t.total * d.depositPercent / 100) / 100) + ") is due to begin work.</p>";
+    if (q.totalNote) s += '<p class="muted small">' + esc(q.totalNote) + "</p>";
+    if (t.uponRequest) s += '<p class="muted small">Plus the items priced on request, which ' + esc(data.business.name) + " will confirm with you.</p>";
+    if (q.picks.package === "both") s += '<p class="muted small">Billed 50% after each visit.</p>';
+    if (q.depositPercent) s += '<p class="muted small">A ' + esc(q.depositPercent) + "% deposit (" + money(cents(t.total * q.depositPercent / 100) / 100) + ") is due to begin work.</p>";
     var miss = missing();
     if (miss.length) s += '<p class="small" style="color:var(--warn)">Still to choose: ' + miss.map(function (g) { return esc(g.title.replace(/\?$/, "")); }).join(", ") + ".</p>";
-    document.getElementById("summary").innerHTML = "<h2>Summary</h2>" + (s || '<p class="muted">Nothing picked yet.</p>');
-    document.getElementById("bar-amount").textContent = money(t.total);
-    document.getElementById("bar-label").textContent = (d.totalLabel || "Your total") + (t.uponRequest ? " (+ priced on request)" : "");
+    document.getElementById("summary-" + i).innerHTML = "<h2>Summary</h2>" + (s || '<p class="muted">Nothing picked yet.</p>');
+    return { total: t.total, uponRequest: t.uponRequest, missing: miss.length, once: q.linesOneTime ? oneTime(q) : 0 };
+  }
+  function oneTime(q) { return (q.lines || []).reduce(function (n, l) { return n + (Number(l.price) || 0); }, 0); }
+
+  function update() {
+    document.querySelectorAll(".option").forEach(function (el) {
+      var p = list[el.dataset.q].picks[el.dataset.group];
+      var on = Array.isArray(p) ? p.indexOf(el.dataset.key) >= 0 : p === el.dataset.key;
+      el.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    var d = data, sum = 0, once = 0, miss = 0, uponRequest = false, label = "", all = "";
+    list.forEach(function (q, i) {
+      if (!open(q)) return;
+      var r = summarize(q, i);
+      label = q.totalLabel || "";
+      if (!q.include) return;
+      sum += r.total; once += r.once; miss += r.missing; uponRequest = uponRequest || r.uponRequest;
+      all += '<div class="row"><span>' + esc(q.property) + (r.missing ? ' <span class="small" style="color:var(--warn)">(still to choose)</span>' : "") +
+        '</span><span class="price">' + priceHtml(r.total) + "</span></div>";
+    });
+    sum = cents(sum) / 100;
+    var picked = chosen();
+    if (d.group) {
+      use(picked[0] || list.filter(open)[0]);
+      document.getElementById("summary-all").innerHTML = picked.length
+        ? all + '<div class="row total"><span>' + esc(label || "Total") + " (" + picked.length + (picked.length === 1 ? " property" : " properties") + ')</span><span class="price">' + money(sum) + "</span></div>" +
+          (once ? '<div class="row"><span>One-time work (with your first mow)</span><span class="price">' + money(once) + "</span></div>" : "")
+        : '<p class="muted" style="margin:0">Tick at least one property to approve.</p>';
+    }
+    document.getElementById("bar-amount").textContent = money(sum);
+    document.getElementById("bar-label").textContent = (label || "Your total") +
+      (d.group ? ", " + picked.length + (picked.length === 1 ? " property" : " properties") : "") + (uponRequest ? " (+ priced on request)" : "");
     var name = (document.getElementById("name").value || "").trim();
     document.getElementById("script-preview").textContent = name;
     var signed = signMode === "typed" ? name.length >= 2 : sigDrawn;
-    var agree = !d.policy || document.getElementById("agree").checked;
-    document.getElementById("fineprint").textContent = "By tapping Approve, you agree to this quote" +
-      (d.policy ? " and the " + d.policy.title : "") + ", and that your " +
+    var agree = !policies().length || document.getElementById("agree").checked;
+    document.getElementById("fineprint").textContent = "By tapping Approve, you agree to " +
+      (d.group ? (picked.length === 1 ? "the quote for " + picked[0].property : "the quotes for the " + picked.length + " properties ticked above") : "this quote") +
+      (policies().length ? " and the " + policyNames() : "") + ", and that your " +
       (signMode === "typed" ? "typed name" : "drawn signature") + " counts as your signature.";
-    document.getElementById("approve").disabled = busy || d.preview || miss.length > 0 || !signed || !agree;
+    var btn = document.getElementById("approve");
+    if (!busy) btn.textContent = approveLabel();
+    btn.disabled = busy || d.preview || !picked.length || miss > 0 || !signed || !agree;
+  }
+  function approveLabel() {
+    var n = chosen().length;
+    return data.group && n > 1 ? "Approve " + n + " properties" : "Approve";
   }
 
   function wire() {
     document.querySelectorAll(".option").forEach(function (el) {
       el.addEventListener("click", function () {
-        var g = el.dataset.group, k = el.dataset.key;
-        var group = data.groups.filter(function (x) { return x.key === g; })[0];
+        var q = list[el.dataset.q], g = el.dataset.group, k = el.dataset.key;
+        var group = q.groups.filter(function (x) { return x.key === g; })[0];
         if (group.mode === "many") {
-          var arr = (picks[g] || []).slice(), i = arr.indexOf(k);
+          var arr = (q.picks[g] || []).slice(), i = arr.indexOf(k);
           if (i >= 0) arr.splice(i, 1); else arr.push(k);
-          picks[g] = arr;
+          q.picks[g] = arr;
         } else {
-          picks[g] = k;
+          q.picks[g] = k;
         }
         update();
       });
     });
+    document.querySelectorAll(".include").forEach(function (el) {
+      el.onchange = function () {
+        list[el.dataset.q].include = el.checked;
+        document.getElementById("quote-" + el.dataset.q).hidden = !el.checked;
+        update();
+      };
+    });
     document.getElementById("bar-go").onclick = function () {
-      var miss = missing();
-      var target = miss.length ? document.querySelector('[data-group="' + miss[0].key + '"]') : document.getElementById("sign");
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      var target = null;
+      chosen().forEach(function (q) {
+        use(q);
+        var miss = missing();
+        if (!target && miss.length) target = document.querySelector('[data-q="' + list.indexOf(q) + '"][data-group="' + miss[0].key + '"]');
+      });
+      (target || document.getElementById("sign")).scrollIntoView({ behavior: "smooth", block: "center" });
     };
-    var toggle = document.getElementById("policy-toggle");
-    if (toggle) toggle.onclick = function () {
-      var p = document.getElementById("policy"); p.hidden = !p.hidden;
-      toggle.setAttribute("aria-expanded", String(!p.hidden));
-      toggle.textContent = (p.hidden ? "Read the " : "Hide the ") + data.policy.title;
-    };
+    document.querySelectorAll(".policy-toggle").forEach(function (toggle) {
+      toggle.onclick = function () {
+        var p = document.getElementById("policy-" + toggle.dataset.p); p.hidden = !p.hidden;
+        toggle.setAttribute("aria-expanded", String(!p.hidden));
+        toggle.textContent = (p.hidden ? "Read the " : "Hide the ") + policies()[toggle.dataset.p].title;
+      };
+    });
     var agree = document.getElementById("agree");
     if (agree) agree.onchange = update;
     document.getElementById("name").oninput = update;
@@ -482,15 +577,17 @@
   function approve() {
     var btn = document.getElementById("approve"), err = document.getElementById("approve-err");
     err.textContent = ""; busy = true; btn.disabled = true; btn.textContent = "Approving...";
-    var t = totals();
-    post("/approve", {
+    function answer(q) { use(q); return { id: q.id, picks: q.picks, shown_total: totals().total }; }
+    var body = {
       sign_method: signMode,
       typed_name: signMode === "typed" ? document.getElementById("name").value.trim() : "",
       signature_png: signaturePng(),
-      agreed_to_policy: !data.policy || document.getElementById("agree").checked,
-      picks: picks, shown_total: t.total
-    }).then(function () { return load(); }).catch(function (e) {
-      busy = false; btn.textContent = "Approve"; err.textContent = e.message; update();
+      agreed_to_policy: !policies().length || document.getElementById("agree").checked
+    };
+    if (data.group) body.quotes = chosen().map(answer);
+    else { var a = answer(list[0]); body.picks = a.picks; body.shown_total = a.shown_total; }
+    post("/approve", body).then(function () { return load(); }).then(function () { window.scrollTo(0, 0); }).catch(function (e) {
+      busy = false; err.textContent = e.message; update();
       if (e.status === 410) load();
     });
   }
@@ -501,19 +598,15 @@
     if (data.preview) { err.textContent = "This is a preview, so nothing was sent."; return; }
     if (text.length < 3) { err.textContent = "Tell us what you'd like changed."; return; }
     btn.disabled = true; btn.textContent = "Sending...";
-    post("/changes", { message: text, name: document.getElementById("name").value.trim() }).then(function () {
+    post("/changes", { message: text, quote_id: data.group ? document.getElementById("changes-for").value : "", name: document.getElementById("name").value.trim() }).then(function () {
       renderMessage(data, "Request sent", esc(data.business.name) + " got your note and will send you an updated quote.");
     }).catch(function (e) { btn.disabled = false; btn.textContent = "Send request"; err.textContent = e.message; });
   }
 
-  function renderApproved() {
-    var d = data, a = d.approval || {};
-    bar.hidden = true;
-    document.title = "Quote " + d.number + " approved";
-    var h = brand(d.business) + '<div class="card center" style="padding-top:24px"><div class="big-check">&#10003;</div>' +
-      "<h1>Approved</h1><p class=\"muted\">Thanks, " + esc(d.client.firstName) + "! " + esc(d.business.name) +
-      " will be in touch to get you on the schedule.</p></div>";
-    h += '<section class="card"><h2>' + esc(d.number) + "</h2>";
+  // what they approved, with the signed copy
+  function approvedCard(q) {
+    use(q);
+    var a = q.approval || {}, h = '<section class="card"><h2>' + esc(q.number) + (data.group ? " &#10003; Approved" : "") + "</h2>";
     (a.lines || []).forEach(function (l, i) { h += placeRow(a.lines, i) + '<div class="row"><span>' + esc(l.name) + (l.oneTime ? " (one-time)" : "") + '</span><span class="price">' + priceHtml(l.price) + "</span></div>"; });
     if (a.discountAmount > 0) h += '<div class="row"><span>Subtotal</span><span class="price">' + money(a.subtotal) + "</span></div>" +
       '<div class="row discount"><span>' + esc(a.discountLabel) + '</span><span class="price">' + money(-a.discountAmount) + "</span></div>";
@@ -522,10 +615,29 @@
     if ((a.interested || []).length) h += '<p class="small">Interested in: ' + esc(a.interested.join(", ")) + ".</p>";
     if (a.totalNote) h += '<p class="muted small">' + esc(a.totalNote) + "</p>";
     if (a.depositText) h += '<p class="muted small">' + esc(a.depositText) + "</p>";
-    h += '<p class="muted small">Signed by ' + esc(a.name) + (a.at ? " on " + esc(fmtDate(a.at)) : "") + ".</p>" +
-      '<a class="btn secondary" href="' + esc(API + encodeURIComponent(token) + "/pdf") + '">Download your signed copy (PDF)</a></section>' +
-      '<p class="muted small center">' + contactLine(d.business) + "</p>";
-    app.innerHTML = h;
+    return h + '<p class="muted small">Signed by ' + esc(a.name) + (a.at ? " on " + esc(fmtDate(a.at)) : "") + ".</p>" +
+      '<a class="btn secondary" href="' + esc(API + encodeURIComponent(token) + "/pdf" + (q.id ? "?quote=" + encodeURIComponent(q.id) : "")) +
+      '">Download your signed copy (PDF)</a></section>';
+  }
+  function approvedTop() {
+    bar.hidden = true;
+    return brand(data.business) + '<div class="card center" style="padding-top:24px"><div class="big-check">&#10003;</div>' +
+      "<h1>Approved</h1><p class=\"muted\">Thanks, " + esc(data.client.firstName) + "! " + esc(data.business.name) +
+      " will be in touch to get you on the schedule.</p></div>";
+  }
+  function renderApproved() {
+    document.title = "Quote " + data.number + " approved";
+    app.innerHTML = approvedTop() + approvedCard(data) + '<p class="muted small center">' + contactLine(data.business) + "</p>";
+    window.scrollTo(0, 0);
+  }
+  function renderGroupApproved() {
+    document.title = "Quotes approved";
+    var h = approvedTop();
+    list.forEach(function (q) {
+      h += '<div class="place"><h2>' + esc(q.property) + "</h2></div>" + (q.state === "approved" ? approvedCard(q)
+        : '<div class="card"><p class="muted" style="margin:0">' + esc(q.message || "This quote isn't available.") + "</p></div>");
+    });
+    app.innerHTML = h + '<p class="muted small center">' + contactLine(data.business) + "</p>";
     window.scrollTo(0, 0);
   }
 
@@ -535,10 +647,9 @@
       .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
       .then(function (d) {
         data = d; busy = false;
-        if (d.state === "active") {
-          picks = {};
-          Object.keys(d.picks || {}).forEach(function (k) { picks[k] = d.picks[k]; });
-        }
+        list = d.group ? d.quotes : [d];
+        list.forEach(function (q) { q.picks = Object.assign({}, q.picks); q.include = true; });
+        use(list[0]);
         render();
       })
       .catch(function () {

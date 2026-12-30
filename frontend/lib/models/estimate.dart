@@ -46,6 +46,7 @@ class Estimate {
     this.clientApproval,
     this.cashDiscountPercent,
     this.property,
+    this.groupId,
   });
 
   final String id;
@@ -134,6 +135,11 @@ class Estimate {
   /// the one property this is for; null when it's the client's own address,
   /// or when it covers several (then each line in [services] has its own)
   final PropertyRef? property;
+
+  /// shared by the cleanup or mowing estimates quoted together, one per
+  /// property: they go out as one link the client signs once. Each is
+  /// otherwise its own estimate (approval, jobs, billing). Null for the rest.
+  final String? groupId;
 
   bool get isDirectInvoice => origin == EstimateOrigin.directInvoice;
 
@@ -281,6 +287,7 @@ class Estimate {
       origin: (map['origin'] as String?)?.trim(),
       clientApproval: EstimateClientApproval.fromMapOrNull(map['clientApproval']),
       property: PropertyRef.from(map['propertyId'], map['propertyAddress']),
+      groupId: (map['groupId'] as String?)?.trim(),
     );
   }
 
@@ -327,6 +334,7 @@ class Estimate {
       'clientApproval': clientApproval?.toMap(),
       'propertyId': property?.id,
       'propertyAddress': property?.address,
+      'groupId': groupId,
     };
   }
 }

@@ -1,0 +1,204 @@
+"""Several properties quoted together: one link, one signature, one estimate
+each (quote_link_service.py), and the mowing payment hold that goes with it.
+Runs on the in-memory database; sends nothing.
+
+  .venv/bin/python tests/test_quote_groups.py
+"""
+
+import base64
+import io
+import os
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+os.environ.update(USE_MOCK_FIRESTORE="true", STRIPE_SECRET_KEY="", RESEND_API_KEY="test", QUO_API_KEY="",
+                  ANTHROPIC_API_KEY="", TWILIO_ACCOUNT_SID="", TWILIO_AUTH_TOKEN="")
+os.environ.pop("GOOGLE_SERVICE_ACCOUNT_JSON_BASE64", None)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from app.main import app  # noqa: E402
+from app.repositories.firestore_repository import FirestoreRepository  # noqa: E402
+from app.services import mowing_service as mowing  # noqa: E402
+from app.services import quote_link_service as quotes  # noqa: E402
+from app.services.anchor_data_service import _now  # noqa: E402
+
+store = FirestoreRepository._memory_store
+api = TestClient(app)
+failures = 0
+emails = []
+quotes._send_email = lambda contact, est, subject, text, html, attachments=None, **k: \
+    emails.append((contact["email"], subject, text, attachments or []))
+
+
+def check(name, ok, detail=""):
+    global failures
+    failures += 0 if ok else 1
+    print(("PASS " if ok else "FAIL ") + name, "" if ok else detail)
+
+
+def refused(fn, *a, **k):
+    try:
+        fn(*a, **k)
+    except quotes.QuoteLinkError as exc:
+        return str(exc)
+    return None
+
+
+for c in ("client_signups", "estimates", "invoices", "scheduled_work", "notifications", "estimate_links",
+          "estimate_approvals", "legal_documents", "requests", "comms_log"):
+    store[c] = {}
+store["owner_settings"] = {"default": {"company_name": "RP Landscaping"}}
+store["client_signups"]["c1"] = {"id": "c1", "first_name": "Lana", "last_name": "Lord", "email": "lana@example.com",
+                                 "address": "1 Maple St"}
+for doc in ("mowing_policy", "fall_cleanup_policy"):
+    store["legal_documents"][doc] = {"id": doc, "title": doc.replace("_", " ").title(), "content": "# P\n\nRules."}
+png = io.BytesIO()
+Image.new("RGB", (60, 20), "white").save(png, "PNG")
+SIG = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+
+
+def mow(eid, number, address, weekly, group="g1", client="c1", **extra):
+    store["estimates"][eid] = {
+        "id": eid, "estimateNumber": number, "clientId": client, "type": "mowing", "status": "pending", "services": [],
+        "groupId": group, "propertyId": eid, "propertyAddress": address, "createdAt": _now(), "revisionNumber": 1,
+        "mowing": {"frequencyPrices": {"weekly": weekly, "biweekly": weekly + 15}, "addOnPrices": {},
+                   "seasonalPrices": {}, "seasonStart": "2027-04-15", "seasonEnd": "2027-10-31",
+                   "selection": {"frequency": None, "addOns": [], "interested": []}}} | extra
+
+
+def fresh():
+    for c in ("estimates", "estimate_links", "estimate_approvals", "notifications"):
+        store[c].clear()
+    emails.clear()
+    mow("a", "EST-0001", "1 Maple St", 45.0)
+    mow("b", "EST-0002", "2 Oak St", 60.0)
+    mow("c", "EST-0003", "3 Elm St", 50.0)
+
+
+def token_of(eid):
+    return store["estimate_links"][eid]["url"].rsplit("/", 1)[-1]
+
+
+def sign(token, answers, **k):
+    return quotes.approve(token, typed_name="Lana Lord", signature_png=SIG, agreed_to_policy=k.pop("agree", True),
+                          quotes=answers, **k)
+
+
+# ---------- one link ----------
+fresh()
+mow("other", "EST-0009", "9 Far St", 40.0, client="c2")  # same groupId, someone else's: never on this link
+status = quotes.owner_status("a")
+check("dialog counts the properties", status["numbers"] == ["EST-0001", "EST-0002", "EST-0003"]
+      and "3 properties" in status["message"], status)
+quotes.send_link("b", "email", "")
+links = store["estimate_links"]
+check("one URL for the group, only this client's", len({links[e]["url"] for e in "abc"}) == 1 and "other" not in links)
+check("sent once, stamped on all", len(emails) == 1 and all(links[e]["sentVia"] == "email" for e in "abc"), emails)
+token = token_of("a")
+quotes.send_link("c", "email", "")
+check("sending again keeps the link", token_of("b") == token)
+
+view = quotes.public_view(token)
+check("page shows each property", view["group"] and [q["property"] for q in view["quotes"]] ==
+      ["1 Maple St", "2 Oak St", "3 Elm St"] and view["state"] == "active", view)
+check("policy once", len(view["policies"]) == 1 and "content" not in view["quotes"][0]["policy"])
+check("opened: one notification", sum(n["type"] == "quoteViewed" for n in store["notifications"].values()) == 1
+      and links["c"]["views"] == 1)
+
+# ---------- approving ----------
+weekly = {"frequency": "weekly"}
+check("nothing ticked is refused", "at least one" in (refused(sign, token, []) or ""))
+err = refused(sign, token, [{"id": "a", "picks": weekly}, {"id": "b", "picks": {}}])
+check("a property with nothing picked is refused, by address", err and err.startswith("2 Oak St"), err)
+check("...and nothing was approved", all(store["estimates"][e]["status"] == "pending" for e in "abc"))
+check("policy required", refused(sign, token, [{"id": "a", "picks": weekly}], agree=False))
+check("another client's estimate is refused", refused(sign, token, [{"id": "other", "picks": weekly}]))
+check("wrong shown total is refused", refused(sign, token, [{"id": "a", "picks": weekly, "shown_total": 44}]))
+
+emails.clear()
+res = api.post(f"/api/v1/quote/{token}/approve", json={
+    "typed_name": "Lana Lord", "signature_png": SIG, "agreed_to_policy": True,
+    "quotes": [{"id": "a", "picks": weekly, "shown_total": 45}, {"id": "b", "picks": {"frequency": "biweekly"}, "shown_total": 75}]})
+est = store["estimates"]
+check("two approved, one left open", res.status_code == 200 and res.json()["total"] == 120 and
+      [est[e]["status"] for e in "abc"] == ["approved", "approved", "pending"], res.text)
+check("own picks and totals", est["a"]["total"] == 45 and est["b"]["mowing"]["selection"]["frequency"] == "biweekly")
+check("a signed record each", set(store["estimate_approvals"]) == {"a", "b"}
+      and store["estimate_approvals"]["a"]["approvedWith"] == ["b"])
+check("one email, both signed copies", len(emails) == 1 and len(emails[0][3]) == 2, [e[:3] for e in emails])
+check("a schedule notification each", sorted(n["relatedId"] for n in store["notifications"].values()
+                                             if n["type"] == "quoteApproved") == ["a", "b"])
+view = quotes.public_view(token)
+check("page: two approved, one to go", [q["state"] for q in view["quotes"]] == ["approved", "approved", "active"])
+check("signed copies by property", api.get(f"/api/v1/quote/{token}/pdf?quote=b").content[:4] == b"%PDF"
+      and api.get(f"/api/v1/quote/{token}/pdf?quote=c").status_code == 404)
+check("can't approve twice", "already" in (refused(sign, token, [{"id": "a", "picks": weekly}]) or ""))
+
+new = quotes.create_link("c")
+check("a new link leaves approved ones on theirs", token_of("a") == token and token_of("c") != token)
+check("old link still has the signed copies", quotes.public_view(token)["quotes"][0]["state"] == "approved")
+check("the last one is a normal single page", "group" not in quotes.public_view(token_of("c")))
+
+# ---------- edits, changes, off ----------
+fresh()
+quotes.create_link("a")
+token = token_of("a")
+est["b"]["mowing"]["frequencyPrices"]["weekly"] = 70.0
+view = quotes.public_view(token)
+check("editing one outdates only it", [q["state"] for q in view["quotes"]] == ["active", "outdated", "active"])
+check("all or nothing when one changed", refused(sign, token, [{"id": "a", "picks": weekly}, {"id": "b", "picks": weekly}])
+      and est["a"]["status"] == "pending")
+quotes.send_link("a", "email", "")
+check("sending again covers the edited one", token_of("a") == token_of("b") != token
+      and all(q["state"] == "active" for q in quotes.public_view(token_of("a"))["quotes"]))
+token = token_of("a")
+quotes.request_changes(token, "Cheaper please", quote_id="b")
+check("changes for one property", [est[e]["status"] for e in "abc"] == ["pending", "changes_requested", "pending"])
+quotes.request_changes(token, "All cheaper")
+check("changes for all", all(est[e]["status"] == "changes_requested" for e in "abc"))
+quotes.revoke("c")
+check("turning it off kills the whole link", quotes.public_view(token)["state"] == "invalid")
+
+# ---------- cleanups, and a plain single quote ----------
+fresh()
+for eid, price in (("a", 400.0), ("b", 650.0)):
+    est[eid] |= {"type": "fall_cleanup", "mowing": None, "discount": {"type": "percent", "value": 10}, "fallCleanup": {
+        "packagePrices": {"essential": price}, "disposalPrices": {"woods_curb": 0.0}, "extraPrices": {},
+        "selection": {"package": None, "disposal": None, "extras": []}}}
+est.pop("c")
+quotes.create_link("a")
+view = quotes.public_view(token_of("a"))
+keys = {g["key"]: g["options"][0]["key"] for g in view["quotes"][0]["groups"] if g.get("required")}
+packages = [o["key"] for o in view["quotes"][0]["groups"][0]["options"]]
+picks = keys | {"package": "essential" if "essential" in packages else packages[0]}
+res = sign(token_of("a"), [{"id": "a", "picks": picks}, {"id": "b", "picks": picks}])
+check("cleanups with a discount on each", [est["a"]["status"], est["b"]["status"]] == ["approved"] * 2, res)
+
+fresh()
+est["a"]["groupId"] = None
+quotes.create_link("a")
+res = api.post(f"/api/v1/quote/{token_of('a')}/approve", json={
+    "typed_name": "Lana Lord", "signature_png": SIG, "agreed_to_policy": True, "picks": weekly, "shown_total": 45})
+view = quotes.public_view(token_of("a"))
+check("an ordinary quote works as before", res.status_code == 200 and view["state"] == "approved"
+      and "group" not in view and est["b"]["status"] == "pending", res.text)
+
+# ---------- payment hold: per property ----------
+fresh()
+for i, (eid, number) in enumerate((("a", "INV-1"), ("b", "INV-2"), ("c", "INV-3"))):
+    store["invoices"][number] = {"id": number, "invoiceNumber": number, "clientId": "c1", "origin": "mowing",
+                                 "status": "sent", "total": 45.0, "sourceEstimateId": eid}
+    store["scheduled_work"][f"j{i}"] = {"id": f"j{i}", "clientId": "c1", "jobType": "mowing", "status": "scheduled",
+                                        "estimateId": eid, "scheduledDate": _now() + timedelta(days=5)}
+check("one unpaid mow at each property: no hold", mowing.payment_holds()["held"] == 0)
+store["invoices"]["INV-4"] = store["invoices"]["INV-1"] | {"id": "INV-4", "invoiceNumber": "INV-4"}
+check("two at one property: every mow waits", mowing.payment_holds()["held"] == 3)
+store["invoices"]["INV-4"]["status"] = "paid"
+check("paid: released", mowing.payment_holds()["released"] == 3)
+
+print(f"\n{failures} failed" if failures else "\nall passed")
+sys.exit(1 if failures else 0)

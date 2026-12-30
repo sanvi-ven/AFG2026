@@ -92,6 +92,13 @@ def owner_signed_pdf(request: Request, estimate_id: str, authorization: Optional
 
 # ---------- the client's page (no login) ----------
 
+class QuoteAnswer(BaseModel):
+    """one property's quote, on a link covering several"""
+    id: str = Field(min_length=1, max_length=100)
+    picks: dict[str, Any] = Field(default_factory=dict)
+    shown_total: Optional[float] = None
+
+
 class ApproveBody(BaseModel):
     typed_name: str = Field(default="", max_length=120)
     sign_method: str = Field(default="typed", pattern=r"^(typed|drawn)$")
@@ -99,11 +106,13 @@ class ApproveBody(BaseModel):
     agreed_to_policy: bool = False
     picks: dict[str, Any] = Field(default_factory=dict)
     shown_total: Optional[float] = None
+    quotes: list[QuoteAnswer] = Field(default_factory=list, max_length=quotes.MAX_GROUP)
 
 
 class ChangesBody(BaseModel):
     message: str = Field(max_length=2000)
     name: str = Field(default="", max_length=120)
+    quote_id: str = Field(default="", max_length=100)
 
 
 @router.get("/quote/{token}")
@@ -119,6 +128,7 @@ def public_approve(request: Request, token: str, body: ApproveBody):
         return quotes.approve(
             token, typed_name=body.typed_name, signature_png=body.signature_png,
             agreed_to_policy=body.agreed_to_policy, picks=body.picks, shown_total=body.shown_total,
+            quotes=[q.model_dump() for q in body.quotes],
             ip=request.client.host if request.client else "", user_agent=request.headers.get("user-agent", ""),
             sign_method=body.sign_method)
     except quotes.QuoteLinkError as exc:
@@ -129,15 +139,15 @@ def public_approve(request: Request, token: str, body: ApproveBody):
 @limiter.limit("10/minute")
 def public_changes(request: Request, token: str, body: ChangesBody):
     try:
-        return quotes.request_changes(token, body.message, body.name)
+        return quotes.request_changes(token, body.message, body.name, body.quote_id)
     except quotes.QuoteLinkError as exc:
         raise _fail(exc) from exc
 
 
 @router.get("/quote/{token}/pdf")
 @limiter.limit("20/minute")
-def public_pdf(request: Request, token: str):
+def public_pdf(request: Request, token: str, quote: str = ""):
     try:
-        return _pdf(*quotes.signed_pdf_for_token(token))
+        return _pdf(*quotes.signed_pdf_for_token(token, quote))
     except quotes.QuoteLinkError as exc:
         raise _fail(exc) from exc

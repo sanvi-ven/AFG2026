@@ -7,6 +7,7 @@ import '../../models/client_property.dart';
 import '../../models/estimate.dart';
 import '../../models/fall_cleanup.dart';
 import '../../models/mowing.dart';
+import '../../models/property_quote.dart';
 import '../../models/invoice.dart';
 import 'invoice_service.dart';
 import 'owner_settings_service.dart';
@@ -62,17 +63,21 @@ class EstimateService {
   }
 
   /// atomically read-and-increment the next estimate number counter
-  static Future<String> consumeNextEstimateNumber() {
-    return _firestore.runTransaction<String>((transaction) async {
+  static Future<String> consumeNextEstimateNumber() async =>
+      _formatEstimateNumber(await _consumeNumbers(1));
+
+  /// takes [count] numbers in a row; returns the first
+  static Future<int> _consumeNumbers(int count) {
+    return _firestore.runTransaction<int>((transaction) async {
       final snapshot = await transaction.get(_ownerSettingsDoc);
       final current =
           (snapshot.data()?['next_estimate_number'] as num?)?.toInt() ?? 1;
       transaction.set(
         _ownerSettingsDoc,
-        {'next_estimate_number': current + 1},
+        {'next_estimate_number': current + count},
         SetOptions(merge: true),
       );
-      return _formatEstimateNumber(current);
+      return current;
     });
   }
 
@@ -391,6 +396,53 @@ class EstimateService {
 
     await doc.set(estimate.toMap());
     return doc.id;
+  }
+
+  /// owner: one estimate per property, all sent (pending) and sharing a
+  /// groupId so they go out as one link (quote_link_service.py). Written
+  /// together, each with the next number. Returns them in the same order.
+  static Future<List<Estimate>> createGroup({
+    required String clientId,
+    required List<PropertyQuote> quotes,
+    String notes = '',
+    String terms = '',
+  }) async {
+    final cashDiscount = await OwnerSettingsService.cashDiscountNow();
+    final first = await _consumeNumbers(quotes.length);
+    final now = DateTime.now();
+    final groupId = _collection.doc().id;
+    final batch = _firestore.batch();
+    final estimates = <Estimate>[];
+    for (final (i, quote) in quotes.indexed) {
+      final doc = _collection.doc();
+      final estimate = Estimate(
+        id: doc.id,
+        estimateNumber: _formatEstimateNumber(first + i),
+        clientId: clientId.trim(),
+        services: quote.services,
+        total: _totalFor(
+            quote.services, quote.fallCleanup, quote.discount, quote.mowing),
+        status: InvoiceStatus.pending,
+        createdAt: now,
+        updatedAt: now,
+        convertedToInvoice: false,
+        notes: notes.trim(),
+        terms: terms.trim(),
+        type: quote.mowing != null
+            ? EstimateType.mowing
+            : quote.fallCleanup?.season.type ?? EstimateType.standard,
+        fallCleanup: quote.fallCleanup,
+        mowing: quote.mowing,
+        discount: quote.discount,
+        cashDiscountPercent: cashDiscount,
+        property: quote.property,
+        groupId: groupId,
+      );
+      batch.set(doc, estimate.toMap());
+      estimates.add(estimate);
+    }
+    await batch.commit();
+    return estimates;
   }
 
   /// owner action: create an estimate that's already approved, with no client

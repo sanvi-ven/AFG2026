@@ -39,8 +39,10 @@ import '../../shared/widgets/property_widgets.dart';
 import '../../shared/widgets/sort_control.dart';
 import '../clients/presentation/quick_add_client_dialog.dart';
 import '../../models/mowing.dart';
+import '../../models/property_quote.dart';
 import 'presentation/fall_cleanup_widgets.dart';
 import 'presentation/mowing_widgets.dart';
+import 'presentation/property_forms.dart';
 import 'presentation/quote_link_section.dart';
 
 part 'direct_invoice_dialog.dart';
@@ -100,6 +102,27 @@ class _EstimatesPageState extends State<EstimatesPage> {
   FallCleanupFormController get _cleanupForm =>
       _template == EstimateType.springCleanup ? _springCleanupForm : _fallCleanupForm;
   final _mowingForm = MowingFormController();
+
+  /// cleanup and mowing for a client with several properties: one form each
+  final _propertyForms = PropertyForms();
+  bool get _usesPropertyForms =>
+      _template != EstimateType.standard && _place.options.length > 1;
+
+  void _toggleProperty(String id, bool on) => setState(() {
+        final before = _propertyForms.chosen(_place.options);
+        _propertyForms.toggle(_place.options, id, on);
+        // lines typed so far were for the one property that was picked
+        if (before.length == 1) {
+          for (final row in _serviceRows) {
+            row.propertyId ??= before.first.id;
+          }
+        }
+      });
+
+  void _resetPlace(ClientProfile? client) {
+    _place.reset(client, _serviceRows);
+    _propertyForms.reset();
+  }
 
   /// the fall cleanup default Terms last auto-filled, so switching back to
   /// the standard template only clears Terms the owner hasn't edited
@@ -190,7 +213,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 .toList();
             if (match.isNotEmpty) {
               _selectedClient = match.first;
-              _place.reset(match.first, _serviceRows);
+              _resetPlace(match.first);
               _clientSuggestions = const [];
             }
           }
@@ -222,6 +245,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _fallCleanupForm.dispose();
     _springCleanupForm.dispose();
     _mowingForm.dispose();
+    _propertyForms.reset();
     for (final row in _serviceRows) {
       row.dispose();
     }
@@ -286,7 +310,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     if (_selectedClient != null && value.trim() != _selectedClient!.signupId) {
       setState(() {
         _selectedClient = null;
-        _place.reset(null, _serviceRows);
+        _resetPlace(null);
       });
     }
 
@@ -317,7 +341,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _clientIdController.text = profile.signupId;
     setState(() {
       _selectedClient = profile;
-      _place.reset(profile, _serviceRows);
+      _resetPlace(profile);
       _clientSuggestions = const [];
     });
   }
@@ -370,7 +394,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     _clientIdController.text = profile.signupId;
     setState(() {
       _selectedClient = profile;
-      _place.reset(profile, _serviceRows);
+      _resetPlace(profile);
       _clientSuggestions = const [];
     });
   }
@@ -521,31 +545,62 @@ class _EstimatesPageState extends State<EstimatesPage> {
       services.add(item);
     }
 
-    FallCleanupDetails? fallCleanup;
-    EstimateDiscount? discount;
-    if (isCleanup) {
-      fallCleanup = _cleanupForm.toDetails(
-        onError: (error) => ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error))),
-      );
-      if (fallCleanup == null) return;
-    }
-    MowingDetails? mowing;
-    if (isMowing) {
-      mowing = _mowingForm.toDetails(
-        onError: (error) => ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error))),
-      );
-      if (mowing == null) return;
-    } else {
-      final discountError = _discount
-          .validate(_discountCap(services: services, fallCleanup: fallCleanup));
-      if (discountError != null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(discountError)));
-        return;
+    void showError(String error) => ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error)));
+
+    // one entry, or one per ticked property
+    final quotes = <PropertyQuote>[];
+    final places = _usesPropertyForms
+        ? _propertyForms.chosen(_place.options)
+        : const <ClientProperty>[];
+    if (places.length > 1) {
+      for (final item in services) {
+        if (!places.any((p) => p.id == item.property?.id)) {
+          showError('Pick a property for "${item.name}".');
+          return;
+        }
       }
-      discount = _discount.discount;
+    }
+    for (final place in places.isEmpty ? <ClientProperty?>[null] : places) {
+      void fail(String error) =>
+          showError(places.length > 1 ? '${place!.address}: $error' : error);
+      final lines = places.length > 1
+          ? [
+              for (final item in services)
+                if (item.property?.id == place!.id) item.withProperty(null),
+            ]
+          : services;
+      FallCleanupDetails? fallCleanup;
+      MowingDetails? mowing;
+      EstimateDiscount? discount;
+      if (isCleanup) {
+        fallCleanup = (place == null
+                ? _cleanupForm
+                : _propertyForms.cleanup(place.id, _cleanupForm))
+            .toDetails(onError: fail);
+        if (fallCleanup == null) return;
+      }
+      if (isMowing) {
+        mowing = (place == null
+                ? _mowingForm
+                : _propertyForms.mowing(place.id, _mowingForm))
+            .toDetails(onError: fail);
+        if (mowing == null) return;
+      } else {
+        final discountError = _discount
+            .validate(_discountCap(services: lines, fallCleanup: fallCleanup));
+        if (discountError != null) {
+          fail(discountError);
+          return;
+        }
+        discount = _discount.discount;
+      }
+      quotes.add(PropertyQuote(
+          property: place?.ref,
+          services: lines,
+          fallCleanup: fallCleanup,
+          mowing: mowing,
+          discount: discount));
     }
 
     setState(() => _isSubmitting = true);
@@ -562,35 +617,51 @@ class _EstimatesPageState extends State<EstimatesPage> {
         return;
       }
       _place.client = existingClient;
-      final placed = _place.apply(
-        services,
-        allowSeveral: !isCleanup && !isMowing,
-        onError: (error) => ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error))),
-      );
-      if (placed == null) return;
+      final List<Estimate> group;
+      final String estimateNumber;
+      final String newEstimateId;
+      final PropertyQuote(:fallCleanup, :mowing, :discount) = quotes.first;
+      if (quotes.length > 1) {
+        group = await EstimateService.createGroup(
+          clientId: clientId,
+          quotes: quotes,
+          notes: _notesController.text.trim(),
+          terms: _termsController.text.trim(),
+        );
+        estimateNumber = group.map((e) => e.estimateNumber).join(', ');
+        newEstimateId = group.first.id;
+      } else {
+        group = const [];
+        final placed = _place.apply(
+          services,
+          allowSeveral: !isCleanup && !isMowing,
+          onError: showError,
+        );
+        if (placed == null) return;
 
-      // Always advance the counter once per estimate created, regardless of
-      // whether the owner overrode the suggested number below.
-      final consumedNumber = await EstimateService.consumeNextEstimateNumber();
-      final estimateNumber = _estimateNumberController.text.trim().isEmpty
-          ? consumedNumber
-          : _estimateNumberController.text.trim();
+        // Always advance the counter once per estimate created, regardless of
+        // whether the owner overrode the suggested number below.
+        final consumedNumber =
+            await EstimateService.consumeNextEstimateNumber();
+        estimateNumber = _estimateNumberController.text.trim().isEmpty
+            ? consumedNumber
+            : _estimateNumberController.text.trim();
 
-      final newEstimateId = await EstimateService.createEstimate(
-        estimateNumber: estimateNumber,
-        clientId: clientId,
-        services: placed.lines,
-        property: placed.property,
-        notes: _notesController.text.trim(),
-        terms: _termsController.text.trim(),
-        depositPercent: _requireDeposit && !isCleanup && !isMowing
-            ? double.tryParse(_depositPercentController.text.trim())
-            : null,
-        fallCleanup: fallCleanup,
-        discount: discount,
-        mowing: mowing,
-      );
+        newEstimateId = await EstimateService.createEstimate(
+          estimateNumber: estimateNumber,
+          clientId: clientId,
+          services: placed.lines,
+          property: quotes.first.property ?? placed.property,
+          notes: _notesController.text.trim(),
+          terms: _termsController.text.trim(),
+          depositPercent: _requireDeposit && !isCleanup && !isMowing
+              ? double.tryParse(_depositPercentController.text.trim())
+              : null,
+          fallCleanup: fallCleanup,
+          discount: discount,
+          mowing: mowing,
+        );
+      }
       if (widget.convertRequestId != null) {
         await RequestService.markConverted(
             requestId: widget.convertRequestId!, estimateId: newEstimateId);
@@ -605,10 +676,11 @@ class _EstimatesPageState extends State<EstimatesPage> {
         smsResult = await _sendEstimateReadySms(
           client: existingClient,
           estimateNumber: estimateNumber,
+          several: group.isNotEmpty,
           // a fall cleanup sent as a menu (no package picked yet), or with
           // an Upon Request item picked, has no single total to quote
           // a mowing total is per mow, not a quote total: leave it out
-          total: mowing != null
+          total: mowing != null || group.isNotEmpty
               ? null
               : fallCleanup == null
               ? () {
@@ -618,7 +690,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 }()
               : fallCleanup.hasPackage && !fallCleanup.hasUponRequestSelected
                   ? () {
-                      final known = fallCleanup!.knownTotal(services);
+                      final known = fallCleanup.knownTotal(services);
                       return known - (discount?.amountFor(known) ?? 0);
                     }()
                   : null,
@@ -649,20 +721,26 @@ class _EstimatesPageState extends State<EstimatesPage> {
       setState(() {
         _estimateNumberController.text = nextPreview;
         _selectedClient = null;
-        _place.reset(null, _serviceRows);
+        _resetPlace(null);
         _clientSuggestions = const [];
       });
       if (isCleanup || isMowing) await _fillFallCleanupTerms();
       if (!mounted) return;
 
       final message = switch (smsResult) {
-        null => 'Estimate sent to client.',
+        null => group.isEmpty
+            ? 'Estimate sent to client.'
+            : '${group.length} estimates made ($estimateNumber).',
         true => 'Estimate sent to client. Text notification sent.',
         false => 'Estimate sent to client. Text notification failed to send.',
       };
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
+      // the point of quoting them together: one link for all of them
+      if (group.isNotEmpty) {
+        await showQuoteSendDialog(context, estimate: group.first);
+      }
     } catch (error) {
       if (!mounted) {
         return;
@@ -687,6 +765,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     required ClientProfile client,
     required String estimateNumber,
     required double? total,
+    bool several = false,
   }) async {
     final phone = client.phoneNumber.trim();
     if (phone.isEmpty || !client.smsOptIn) return false;
@@ -698,10 +777,10 @@ class _EstimatesPageState extends State<EstimatesPage> {
 
     return CommsService.sendSms(
       to: phone,
-      body: '$businessName: A new estimate ($estimateNumber)'
+      body: '$businessName: ${several ? 'New estimates' : 'A new estimate'} ($estimateNumber)'
           '${total == null ? '' : ' for \$${total.toStringAsFixed(2)}'} '
-          'is ready for your review. '
-          'Log in to your account to view it. Reply STOP to opt out.',
+          '${several ? 'are' : 'is'} ready for your review. '
+          'Log in to your account to view ${several ? 'them' : 'it'}. Reply STOP to opt out.',
     );
   }
 
@@ -1602,6 +1681,8 @@ class _EstimatesPageState extends State<EstimatesPage> {
               place: _place,
               onPropertyChanged: (value) =>
                   setState(() => _place.select(value, _serviceRows)),
+              propertyForms: _usesPropertyForms ? _propertyForms : null,
+              onPropertyToggled: _toggleProperty,
               isLoadingClientSuggestions: _isLoadingClientSuggestions,
               clientSuggestions: _clientSuggestions,
               onClientIdChanged: _onClientSearchChanged,
@@ -1737,6 +1818,13 @@ class _EstimatesPageState extends State<EstimatesPage> {
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _EstimateCard(
                           estimate: estimate,
+                          quotedWith: [
+                            if (estimate.groupId != null)
+                              for (final e in allEstimates)
+                                if (e.groupId == estimate.groupId &&
+                                    e.id != estimate.id)
+                                  e.estimateNumber,
+                          ]..sort(),
                           client: ClientProfileService.findIn(
                               _knownClients, estimate.clientId),
                           role: widget.role,
@@ -1878,6 +1966,8 @@ class _OwnerEstimateForm extends StatelessWidget {
     required this.selectedClient,
     required this.place,
     required this.onPropertyChanged,
+    required this.propertyForms,
+    required this.onPropertyToggled,
     required this.isLoadingClientSuggestions,
     required this.clientSuggestions,
     required this.onClientIdChanged,
@@ -1909,6 +1999,11 @@ class _OwnerEstimateForm extends StatelessWidget {
   final ClientProfile? selectedClient;
   final _PropertyChoice place;
   final ValueChanged<String?> onPropertyChanged;
+
+  /// set for a cleanup or mowing estimate when the client has several
+  /// properties: tick any number, each with its own prices and estimate
+  final PropertyForms? propertyForms;
+  final void Function(String id, bool on) onPropertyToggled;
   final bool isLoadingClientSuggestions;
   final List<ClientProfile> clientSuggestions;
   final ValueChanged<String> onClientIdChanged;
@@ -1934,8 +2029,106 @@ class _OwnerEstimateForm extends StatelessWidget {
   final void Function(int oldIndex, int newIndex) onReorderService;
   final VoidCallback onSubmit;
 
+  Widget _editor({
+    required FallCleanupFormController cleanup,
+    required MowingFormController mowing,
+    String id = '',
+  }) =>
+      template == EstimateType.mowing
+          ? MowingEditor(key: ValueKey('mowing|$id'), controller: mowing)
+          : FallCleanupEditor(
+              key: ValueKey('$template|$id'), controller: cleanup);
+
+  /// which properties, then each one's prices and total
+  List<Widget> _propertySections(BuildContext context, PropertyForms forms) {
+    final theme = Theme.of(context);
+    final chosen = forms.chosen(place.options);
+    final several = chosen.length > 1;
+    return [
+      Text('Properties', style: theme.textTheme.titleSmall),
+      Text(
+        several
+            ? 'Each property gets its own estimate and prices. They go out as one link the client signs once.'
+            : 'Tick every property to quote. Each gets its own prices, and they go out as one link.',
+        style: theme.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final option in place.options)
+            FilterChip(
+              label: Text(option.label),
+              selected: chosen.any((c) => c.id == option.id),
+              onSelected: isSubmitting
+                  ? null
+                  : (on) => onPropertyToggled(option.id, on),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      for (final property in chosen) ...[
+        () {
+          final cleanup = EstimateType.isCleanup(template)
+              ? forms.cleanup(property.id, fallCleanupForm)
+              : fallCleanupForm;
+          final mowing = template == EstimateType.mowing
+              ? forms.mowing(property.id, mowingForm)
+              : mowingForm;
+          final editor =
+              _editor(cleanup: cleanup, mowing: mowing, id: property.id);
+          if (!several) return editor;
+          return Container(
+            key: ValueKey('place|$template|${property.id}'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(color: theme.dividerColor),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  const Icon(Icons.place_outlined, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: Text(property.label,
+                          style: theme.textTheme.titleSmall)),
+                ]),
+                const SizedBox(height: 6),
+                editor,
+                const SizedBox(height: 8),
+                _LiveEstimateTotal(
+                  rows: serviceRows,
+                  propertyId: property.id,
+                  title: 'This property',
+                  fallCleanupForm:
+                      EstimateType.isCleanup(template) ? cleanup : null,
+                  mowingForm: template == EstimateType.mowing ? mowing : null,
+                  discount: template == EstimateType.mowing ? null : discount,
+                ),
+              ],
+            ),
+          );
+        }(),
+        const SizedBox(height: 12),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
+    final forms = propertyForms;
+    final chosen = forms?.chosen(place.options) ?? const <ClientProperty>[];
+    final several = chosen.length > 1;
+    // the only property ticked still uses its own form
+    final onlyCleanup = forms != null && EstimateType.isCleanup(template)
+        ? forms.cleanup(chosen.first.id, fallCleanupForm)
+        : fallCleanupForm;
+    final onlyMowing = forms != null && template == EstimateType.mowing
+        ? forms.mowing(chosen.first.id, mowingForm)
+        : mowingForm;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1961,14 +2154,19 @@ class _OwnerEstimateForm extends StatelessWidget {
                   onTemplateChanged(selection.first),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: estimateNumberController,
-              decoration: const InputDecoration(
-                labelText: 'Estimate number',
-                border: OutlineInputBorder(),
-                hintText: 'EST-0001',
+            if (several)
+              Text('Numbered automatically, starting at '
+                  'the next estimate number (one per property).',
+                  style: Theme.of(context).textTheme.bodySmall)
+            else
+              TextField(
+                controller: estimateNumberController,
+                decoration: const InputDecoration(
+                  labelText: 'Estimate number',
+                  border: OutlineInputBorder(),
+                  hintText: 'EST-0001',
+                ),
               ),
-            ),
             const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2045,21 +2243,20 @@ class _OwnerEstimateForm extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            PropertyDropdown(
-              options: place.options,
-              value: place.valueFor(
-                  allowSeveral: template == EstimateType.standard),
-              allowSeveral: template == EstimateType.standard,
-              onChanged: onPropertyChanged,
-            ),
-            if (EstimateType.isCleanup(template)) ...[
-              FallCleanupEditor(
-                  key: ValueKey(template), controller: fallCleanupForm),
-              const SizedBox(height: 12),
-            ],
-            if (template == EstimateType.mowing) ...[
-              MowingEditor(controller: mowingForm),
-              const SizedBox(height: 12),
+            if (forms != null)
+              ..._propertySections(context, forms)
+            else ...[
+              PropertyDropdown(
+                options: place.options,
+                value: place.valueFor(
+                    allowSeveral: template == EstimateType.standard),
+                allowSeveral: template == EstimateType.standard,
+                onChanged: onPropertyChanged,
+              ),
+              if (template != EstimateType.standard) ...[
+                _editor(cleanup: fallCleanupForm, mowing: mowingForm),
+                const SizedBox(height: 12),
+              ],
             ],
             ...[
               Text(
@@ -2082,8 +2279,10 @@ class _OwnerEstimateForm extends StatelessWidget {
               const SizedBox(height: 8),
               _ServiceRowList(
                 rows: serviceRows,
-                properties: place.lineOptions(
-                    allowSeveral: template == EstimateType.standard),
+                properties: forms != null
+                    ? (several ? chosen : const [])
+                    : place.lineOptions(
+                        allowSeveral: template == EstimateType.standard),
                 catalog: catalog,
                 onRemove: onRemoveService,
                 onReorder: onReorderService,
@@ -2117,6 +2316,9 @@ class _OwnerEstimateForm extends StatelessWidget {
             ),
             if (template != EstimateType.mowing)
               _DiscountEditor(controller: discount),
+            if (several && template != EstimateType.mowing)
+              Text('A discount comes off each property\'s estimate.',
+                  style: Theme.of(context).textTheme.bodySmall),
             // fall cleanup and mowing are paid after the work, no deposit
             if (EstimateTemplate.of(template).allowsDeposit)
               CheckboxListTile(
@@ -2149,17 +2351,19 @@ class _OwnerEstimateForm extends StatelessWidget {
                   'Only sent if the client has a phone number on file and has opted in to text reminders.'),
             ),
             const SizedBox(height: 8),
-            _LiveEstimateTotal(
-              rows: serviceRows,
-              fallCleanupForm:
-                  EstimateType.isCleanup(template) ? fallCleanupForm : null,
-              mowingForm: template == EstimateType.mowing ? mowingForm : null,
-              depositPercentController: depositPercentController,
-              requireDeposit:
-                  requireDeposit && EstimateTemplate.of(template).allowsDeposit,
-              discount: template == EstimateType.mowing ? null : discount,
-            ),
-            const SizedBox(height: 12),
+            if (!several) ...[
+              _LiveEstimateTotal(
+                rows: serviceRows,
+                fallCleanupForm:
+                    EstimateType.isCleanup(template) ? onlyCleanup : null,
+                mowingForm: template == EstimateType.mowing ? onlyMowing : null,
+                depositPercentController: depositPercentController,
+                requireDeposit: requireDeposit &&
+                    EstimateTemplate.of(template).allowsDeposit,
+                discount: template == EstimateType.mowing ? null : discount,
+              ),
+              const SizedBox(height: 12),
+            ],
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton(
@@ -2170,7 +2374,9 @@ class _OwnerEstimateForm extends StatelessWidget {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Send Estimate'),
+                    : Text(several
+                        ? 'Create ${chosen.length} Estimates'
+                        : 'Send Estimate'),
               ),
             ),
           ],
@@ -2183,6 +2389,7 @@ class _OwnerEstimateForm extends StatelessWidget {
 class _EstimateCard extends StatelessWidget {
   const _EstimateCard({
     required this.estimate,
+    required this.quotedWith,
     required this.client,
     required this.role,
     required this.isHighlighted,
@@ -2214,6 +2421,9 @@ class _EstimateCard extends StatelessWidget {
   });
 
   final Estimate estimate;
+
+  /// numbers of the other properties' estimates quoted on the same link
+  final List<String> quotedWith;
   final ClientProfile? client;
   final bool isMovingBackToDraft;
 
@@ -2419,6 +2629,9 @@ class _EstimateCard extends StatelessWidget {
                   client: client,
                   clientId: estimate.clientId,
                   address: estimate.property?.address),
+              if (quotedWith.isNotEmpty)
+                Text('Quoted together with ${quotedWith.join(', ')}',
+                    style: Theme.of(context).textTheme.bodySmall),
               if (estimate.revisionNumber > 1) ...[
                 const SizedBox(height: 4),
                 Text(
@@ -4031,7 +4244,13 @@ class _LiveEstimateTotal extends StatelessWidget {
     this.depositPercentController,
     this.requireDeposit = false,
     this.discount,
+    this.propertyId,
+    this.title = 'Current total',
   });
+
+  /// count only the lines for this property
+  final String? propertyId;
+  final String title;
 
   final List<_ServiceRowController> rows;
   final FallCleanupFormController? fallCleanupForm;
@@ -4057,8 +4276,9 @@ class _LiveEstimateTotal extends StatelessWidget {
         if (discount != null) discount!.changes,
       ]),
       builder: (context, _) {
-        final rowsTotal =
-            rows.fold<double>(0, (sum, row) => sum + (row.computedPrice ?? 0));
+        final rowsTotal = rows
+            .where((row) => propertyId == null || row.propertyId == propertyId)
+            .fold<double>(0, (sum, row) => sum + (row.computedPrice ?? 0));
         final details = fallCleanupForm?.liveDetails();
         final theme = Theme.of(context);
 
@@ -4132,7 +4352,7 @@ class _LiveEstimateTotal extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text('Current total', style: theme.textTheme.titleSmall),
+                  Text(title, style: theme.textTheme.titleSmall),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -4419,7 +4639,9 @@ class _ServiceRowController {
   final TextEditingController descriptionController;
 
   /// which property this line is for, on a form covering several
-  String? propertyId;
+  final ValueNotifier<String?> _property = ValueNotifier(null);
+  String? get propertyId => _property.value;
+  set propertyId(String? value) => _property.value = value;
 
   /// flat price, or price-per-unit when [isPerUnit] is true
   final TextEditingController priceController;
@@ -4434,7 +4656,7 @@ class _ServiceRowController {
 
   /// anything that changes this row's price
   Listenable get priceChanges =>
-      Listenable.merge([_perUnit, priceController, quantityController]);
+      Listenable.merge([_perUnit, _property, priceController, quantityController]);
 
   /// nothing typed in at all (an unused Additional Work row)
   bool get isBlank =>
@@ -4494,6 +4716,7 @@ class _ServiceRowController {
     quantityController.dispose();
     unitController.dispose();
     _perUnit.dispose();
+    _property.dispose();
   }
 }
 

@@ -95,6 +95,10 @@ class QuoteLinkSection extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(status, style: theme.textTheme.bodySmall),
+              if (estimate.groupId != null)
+                Text(
+                    'One link covers every property quoted together that\'s still waiting on the client.',
+                    style: theme.textTheme.bodySmall),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
@@ -143,7 +147,8 @@ class QuoteLinkSection extends StatelessWidget {
         final ok = await _confirm(context,
             title: 'Turn off this link?',
             body:
-                'The client won\'t be able to open it anymore. You can send a new one later.');
+                'The client won\'t be able to open it anymore'
+                '${estimate.groupId == null ? '' : ', for any of the properties on it'}. You can send a new one later.');
         if (!ok || !context.mounted) return;
         await _run(context, () => EstimateLinkService.revoke(estimate.id),
             'Link turned off.');
@@ -447,7 +452,8 @@ class _QuoteSendDialogState extends State<_QuoteSendDialog> {
     }
 
     return AlertDialog(
-      title: Text('Send ${widget.estimate.estimateNumber}'
+      title: Text(
+          'Send ${options != null && options.numbers.length > 1 ? '${options.numbers.length} quotes (${options.numbers.join(', ')})' : widget.estimate.estimateNumber}'
           '${options != null && options.clientName.isNotEmpty ? ' to ${options.clientName}' : ''}'),
       content: SizedBox(width: 460, child: SingleChildScrollView(child: body)),
       actions: [
