@@ -434,7 +434,7 @@ class ScheduledWorkService {
     if (data != null) {
       final work = ScheduledWork.fromMap({...data, 'id': snapshot.id});
       if (work.status == ScheduledWorkStatus.invoiced || work.invoiceId != null) {
-        throw Exception("This job has already been invoiced and can't be permanently deleted.");
+        throw Exception("This job has been invoiced. Delete its invoice instead, which deletes the job too.");
       }
     }
 

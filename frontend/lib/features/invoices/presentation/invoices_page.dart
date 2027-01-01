@@ -15,6 +15,7 @@ import '../../../core/services/estimate_service.dart';
 import '../../../core/services/invoice_payment_service.dart';
 import '../../../core/services/invoice_pdf_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../../core/services/linked_delete_service.dart';
 import '../../../core/services/owner_settings_service.dart';
 import '../../../core/state/client_session.dart';
 import '../../../models/client_profile.dart';
@@ -24,6 +25,7 @@ import '../../../models/invoice.dart';
 import '../../../shared/utils/list_highlight_controller.dart';
 import '../../../shared/utils/stream_cache.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import '../../../shared/widgets/linked_delete_dialog.dart';
 import '../../../shared/widgets/list_search_field.dart';
 import '../../../shared/widgets/sort_control.dart';
 
@@ -206,27 +208,15 @@ class _InvoicesPageState extends State<InvoicesPage> {
   }
 
   Future<void> _deleteInvoicePermanently(Invoice invoice) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Invoice Permanently'),
-        content: Text(
-            "Permanently delete ${invoice.invoiceNumber}? This can't be undone."),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
     setState(() => _deletingInvoiceId = invoice.id);
     try {
-      await InvoiceService.deleteInvoicePermanently(invoice.id);
+      final plan = await LinkedDeleteService.forInvoice(invoice);
+      if (!mounted || !await confirmLinkedDelete(context, plan)) return;
+      await LinkedDeleteService.delete(plan);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${plan.title} deleted.')),
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

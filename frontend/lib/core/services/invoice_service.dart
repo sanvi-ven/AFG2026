@@ -69,24 +69,6 @@ class InvoiceService {
     );
   }
 
-  /// owner action: permanently remove an archived invoice, refusing if it's
-  /// still linked to a scheduled job
-  static Future<void> deleteInvoicePermanently(String invoiceId) async {
-    final normalizedId = invoiceId.trim();
-    final match = await FirebaseFirestore.instance
-        .collection('scheduled_work')
-        .where('invoiceId', isEqualTo: normalizedId)
-        .limit(1)
-        .get();
-    if (match.docs.isNotEmpty) {
-      throw Exception(
-        "This invoice is still linked to a scheduled job and can't be permanently deleted.",
-      );
-    }
-
-    await _collection.doc(normalizedId).delete();
-  }
-
   /// create a new invoice with services and auto-calculated total
   static Future<void> createInvoice({
     required String invoiceNumber,

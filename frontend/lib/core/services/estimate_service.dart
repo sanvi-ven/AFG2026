@@ -354,8 +354,8 @@ class EstimateService {
     );
   }
 
-  /// owner action: permanently remove an archived estimate, refusing if it
-  /// still has an invoice or scheduled job on file
+  /// owner action: permanently remove a draft, refusing if it somehow has an
+  /// invoice or job. Anything sent goes through LinkedDeleteService.
   static Future<void> deleteEstimatePermanently(String estimateId) async {
     final normalizedId = estimateId.trim();
     final firestore = FirebaseFirestore.instance;
