@@ -31,6 +31,7 @@ import '../../../shared/widgets/archived_badge.dart';
 import '../../../shared/widgets/google_calendar_booking_button.dart';
 import '../../../shared/widgets/google_calendar_widget.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
+import '../../../shared/widgets/list_filter_bar.dart';
 import '../../../shared/widgets/list_search_field.dart';
 import '../../../shared/widgets/quick_add_job_dialog.dart';
 import '../../../shared/widgets/sort_control.dart';
@@ -64,6 +65,9 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   String? _deletingWorkId;
   String? _reschedulingWorkId;
   ListSortMode _sortMode = ListSortMode.newestFirst;
+
+  /// the status filter's label (see ListStatus); null = all
+  String? _status;
   late final ListHighlightController _highlight =
       ListHighlightController(widget.highlightId);
   final _searchController = TextEditingController();
@@ -510,6 +514,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                             );
 
                             bool matches(ScheduledWork w) =>
+                                ListStatus.passes(workStatuses, _status, w) &&
                                 matchesListSearch(_query, [
                                   w.estimateNumber,
                                   w.status,
@@ -523,7 +528,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                                     s.name,
                                     s.description
                                   ],
-                                ]);
+                                ], statusWords: ListStatus.wordsFor(workStatuses, w));
 
                             final active = sorted
                                 .where((item) => !item.isArchived && matches(item))
@@ -581,22 +586,15 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
                             return Column(
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: ListSearchField(
-                                        controller: _searchController,
-                                        onChanged: (value) =>
-                                            setState(() => _query = value),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    SortControl(
-                                      value: _sortMode,
-                                      onChanged: (mode) =>
-                                          setState(() => _sortMode = mode),
-                                    ),
-                                  ],
+                                ListFilterBar(
+                                  controller: _searchController,
+                                  onSearch: (value) => setState(() => _query = value),
+                                  statuses: workStatuses,
+                                  status: _status,
+                                  onStatus: (value) => setState(() => _status = value),
+                                  items: items.where((i) => !i.isArchived),
+                                  sort: _sortMode,
+                                  onSort: (mode) => setState(() => _sortMode = mode),
                                 ),
                                 const SizedBox(height: 12),
                                 if (active.isEmpty && archived.isEmpty)

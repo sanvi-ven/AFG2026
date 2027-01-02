@@ -26,6 +26,7 @@ import '../../../shared/utils/list_highlight_controller.dart';
 import '../../../shared/utils/stream_cache.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/linked_delete_dialog.dart';
+import '../../../shared/widgets/list_filter_bar.dart';
 import '../../../shared/widgets/list_search_field.dart';
 import '../../../shared/widgets/sort_control.dart';
 
@@ -50,6 +51,9 @@ class _InvoicesPageState extends State<InvoicesPage> {
   String? _archivingInvoiceId;
   String? _deletingInvoiceId;
   ListSortMode _sortMode = ListSortMode.newestFirst;
+
+  /// the status filter's label (see ListStatus); null = all
+  String? _status;
   final _searchController = TextEditingController();
   String _query = '';
   bool _canPayOnline = false;
@@ -96,7 +100,13 @@ class _InvoicesPageState extends State<InvoicesPage> {
     if (invoiceId == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Invoice created.')));
-    setState(() => _highlight = ListHighlightController(invoiceId));
+    setState(() {
+      // so a search or filter can't hide the new one
+      _searchController.clear();
+      _query = '';
+      _status = null;
+      _highlight = ListHighlightController(invoiceId);
+    });
   }
 
   void _openEstimateDrafts() {
@@ -386,7 +396,9 @@ class _InvoicesPageState extends State<InvoicesPage> {
                       }
                     }
 
-                    bool matches(Invoice i) => matchesListSearch(_query, [
+                    bool matches(Invoice i) =>
+                        ListStatus.passes(invoiceStatuses, _status, i) &&
+                        matchesListSearch(_query, [
                           i.invoiceNumber,
                           i.status,
                           i.notes,
@@ -394,7 +406,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
                               ClientProfileService.findIn(clients, i.clientId),
                               i.clientId),
                           for (final s in i.services) ...[s.name, s.description],
-                        ]);
+                        ], statusWords: ListStatus.wordsFor(invoiceStatuses, i));
 
                     final active = invoices
                         .where((i) => !i.isArchived && matches(i))
@@ -453,22 +465,15 @@ class _InvoicesPageState extends State<InvoicesPage> {
 
                     return Column(
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ListSearchField(
-                                controller: _searchController,
-                                onChanged: (value) =>
-                                    setState(() => _query = value),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            SortControl(
-                              value: _sortMode,
-                              onChanged: (mode) =>
-                                  setState(() => _sortMode = mode),
-                            ),
-                          ],
+                        ListFilterBar(
+                          controller: _searchController,
+                          onSearch: (value) => setState(() => _query = value),
+                          statuses: invoiceStatuses,
+                          status: _status,
+                          onStatus: (value) => setState(() => _status = value),
+                          items: invoices.where((i) => !i.isArchived),
+                          sort: _sortMode,
+                          onSort: (mode) => setState(() => _sortMode = mode),
                         ),
                         const SizedBox(height: 12),
                         if (active.isEmpty && archived.isEmpty)

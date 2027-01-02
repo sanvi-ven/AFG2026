@@ -37,6 +37,7 @@ import '../../shared/utils/stream_cache.dart';
 import '../../shared/widgets/app_scaffold.dart';
 import '../../shared/widgets/internal_notes_section.dart';
 import '../../shared/widgets/linked_delete_dialog.dart';
+import '../../shared/widgets/list_filter_bar.dart';
 import '../../shared/widgets/list_search_field.dart';
 import '../../shared/widgets/property_widgets.dart';
 import '../../shared/widgets/sort_control.dart';
@@ -154,6 +155,9 @@ class _EstimatesPageState extends State<EstimatesPage> {
   final _place = _PropertyChoice();
   bool _isLoadingClientSuggestions = true;
   ListSortMode _sortMode = ListSortMode.newestFirst;
+
+  /// the status filter's label (see ListStatus); null = all
+  String? _status;
   final _listSearchController = TextEditingController();
   final _streams = StreamCache();
   String _listQuery = '';
@@ -1885,7 +1889,12 @@ class _EstimatesPageState extends State<EstimatesPage> {
                 final allEstimates = snapshot.data ?? const <Estimate>[];
                 _allEstimates = allEstimates;
                 _maybeOpenInitialSchedule(allEstimates);
-                bool matches(Estimate e) => matchesListSearch(_listQuery, [
+                final statuses = widget.role == 'owner'
+                    ? ownerEstimateStatuses
+                    : estimateStatuses;
+                bool matches(Estimate e) =>
+                    ListStatus.passes(statuses, _status, e) &&
+                    matchesListSearch(_listQuery, [
                       e.estimateNumber,
                       e.status,
                       e.notes,
@@ -1896,7 +1905,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
                               _knownClients, e.clientId),
                           e.clientId),
                       for (final s in e.services) ...[s.name, s.description],
-                    ]);
+                    ], statusWords: ListStatus.wordsFor(statuses, e));
                 final hasAnyEstimates = allEstimates.isNotEmpty;
                 var estimates = allEstimates
                     .where((e) => !e.isArchived && !e.isDraft && matches(e))
@@ -2041,21 +2050,15 @@ class _EstimatesPageState extends State<EstimatesPage> {
 
                 return Column(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ListSearchField(
-                            controller: _listSearchController,
-                            onChanged: (value) =>
-                                setState(() => _listQuery = value),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        SortControl(
-                          value: _sortMode,
-                          onChanged: (mode) => setState(() => _sortMode = mode),
-                        ),
-                      ],
+                    ListFilterBar(
+                      controller: _listSearchController,
+                      onSearch: (value) => setState(() => _listQuery = value),
+                      statuses: statuses,
+                      status: _status,
+                      onStatus: (value) => setState(() => _status = value),
+                      items: allEstimates.where((i) => !i.isArchived),
+                      sort: _sortMode,
+                      onSort: (mode) => setState(() => _sortMode = mode),
                     ),
                     const SizedBox(height: 12),
                     if (widget.role == 'owner' && drafts.isNotEmpty) ...[

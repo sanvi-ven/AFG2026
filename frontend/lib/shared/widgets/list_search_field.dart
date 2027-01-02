@@ -8,7 +8,7 @@ class ListSearchField extends StatelessWidget {
   const ListSearchField({
     required this.controller,
     required this.onChanged,
-    this.hintText = 'Search by client, address, number, or service',
+    this.hintText = 'Search by client, address, number, service, or status',
     super.key,
   });
 
@@ -43,8 +43,10 @@ class ListSearchField extends StatelessWidget {
 
 /// true when every whitespace-separated word of [query] appears in at least
 /// one of [fields] (case-insensitive), so "smith maple" finds the Smith job
-/// on Maple St. an empty query matches everything.
-bool matchesListSearch(String query, Iterable<String?> fields) {
+/// on Maple St. an empty query matches everything. [statusWords] are matched
+/// from the start of the word, so "paid" doesn't find "unpaid".
+bool matchesListSearch(String query, Iterable<String?> fields,
+    {Iterable<String> statusWords = const []}) {
   final terms = query
       .trim()
       .toLowerCase()
@@ -53,7 +55,8 @@ bool matchesListSearch(String query, Iterable<String?> fields) {
   if (terms.isEmpty) return true;
   final haystack =
       fields.whereType<String>().map((f) => f.toLowerCase()).join('\n');
-  return terms.every(haystack.contains);
+  return terms.every((t) =>
+      haystack.contains(t) || statusWords.any((w) => w.startsWith(t)));
 }
 
 /// the client fields every list search should cover
