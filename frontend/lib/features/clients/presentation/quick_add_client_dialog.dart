@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/services/client_profile_service.dart';
 import '../../../models/client_profile.dart';
 import 'client_places_editor.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// dialog for the owner to add a client who won't use the app themselves —
 /// just name, phone and where the work is, no email or password required up front
@@ -195,7 +196,7 @@ Future<ClientProfile?> showQuickAddClientDialog(
   String initialEmail = '',
   bool initialSmsOptIn = false,
 }) {
-  return showDialog<ClientProfile>(
+  return showAppDialog<ClientProfile>(
     context: context,
     builder: (_) => QuickAddClientDialog(
       initialFirstName: initialFirstName,

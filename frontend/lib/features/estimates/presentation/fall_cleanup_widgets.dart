@@ -11,6 +11,7 @@ import '../../../core/router/app_router.dart';
 import '../../../models/estimate.dart';
 import '../../../models/fall_cleanup.dart';
 import '../../../models/invoice.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 String _formatPrice(double? price, {bool zeroIsIncluded = false}) {
   if (price == null) return 'Upon Request';
@@ -482,7 +483,7 @@ Future<FallCleanupSelection?> showFallCleanupSelectionDialog(
   required FallCleanupDetails details,
   required String confirmLabel,
 }) {
-  return showDialog<FallCleanupSelection>(
+  return showAppDialog<FallCleanupSelection>(
     context: context,
     builder: (_) => _FallCleanupSelectionDialog(
         details: details, confirmLabel: confirmLabel),

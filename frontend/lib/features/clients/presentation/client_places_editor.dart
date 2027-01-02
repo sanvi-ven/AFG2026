@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/services/address_autocomplete_service.dart';
 import '../../../models/client_profile.dart';
 import '../../../models/client_property.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 class _TenantFields {
   _TenantFields([PropertyTenant tenant = const PropertyTenant()])
@@ -143,7 +144,7 @@ class _ClientPlacesEditorState extends State<ClientPlacesEditor> {
 
   Future<void> _removeProperty(_PropertyFields property) async {
     if (!property.isBlank) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showAppDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Remove this property?'),

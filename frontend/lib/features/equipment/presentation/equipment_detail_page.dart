@@ -17,6 +17,7 @@ import '../../../models/service_record.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'equipment_service_tab.dart';
 import 'service_common.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// detail view of a catalog item, visible to both roles with full parity:
 /// edit, archive/restore, adjust unit count (Equipment), restock (Supply),
@@ -88,7 +89,7 @@ class EquipmentDetailPage extends StatelessWidget {
 
   Future<void> _toggleArchive(BuildContext context, EquipmentItem item) async {
     final archiving = !item.isArchived;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(archiving ? 'Archive item' : 'Restore item'),
@@ -237,7 +238,7 @@ class EquipmentDetailPage extends StatelessWidget {
     if (units.isEmpty) return;
     var unit = units.first;
     if (units.length > 1) {
-      final picked = await showDialog<EquipmentUnit>(
+      final picked = await showAppDialog<EquipmentUnit>(
         context: context,
         builder: (ctx) => SimpleDialog(
           title: const Text('Which unit?'),
@@ -257,7 +258,7 @@ class EquipmentDetailPage extends StatelessWidget {
       if (picked == null || !context.mounted) return;
       unit = picked;
     }
-    final action = await showModalBottomSheet<String>(
+    final action = await showAppSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -478,7 +479,7 @@ class EquipmentDetailPage extends StatelessWidget {
       return;
     }
 
-    final request = await showDialog<_ReserveRequest>(
+    final request = await showAppDialog<_ReserveRequest>(
       context: context,
       builder: (_) => _ReserveDialog(maxQuantity: available),
     );
@@ -509,7 +510,7 @@ class EquipmentDetailPage extends StatelessWidget {
 
   Future<void> _cancelReservation(
       BuildContext context, EquipmentReservation reservation) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel reservation'),
@@ -590,7 +591,7 @@ class EquipmentDetailPage extends StatelessWidget {
   ) async {
     final openReport = _openReportFor(reports, unit.unitNumber);
 
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: pageContext,
       isScrollControlled: true,
       showDragHandle: true,
@@ -853,7 +854,7 @@ class EquipmentDetailPage extends StatelessWidget {
 
   Future<void> _logService(
       BuildContext context, EquipmentItem item, EquipmentUnit unit) async {
-    final request = await showDialog<_LogServiceRequest>(
+    final request = await showAppDialog<_LogServiceRequest>(
       context: context,
       builder: (_) => _LogServiceDialog(
         defaultInterval:
@@ -1157,7 +1158,7 @@ class EquipmentDetailPage extends StatelessWidget {
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
 
-    return showDialog<String>(
+    return showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
@@ -1206,7 +1207,7 @@ class EquipmentDetailPage extends StatelessWidget {
     final controller = TextEditingController(text: '$initialValue');
     final formKey = GlobalKey<FormState>();
 
-    return showDialog<int>(
+    return showAppDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),

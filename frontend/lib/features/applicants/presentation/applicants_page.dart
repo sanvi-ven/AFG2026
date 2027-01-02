@@ -6,6 +6,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/applicant_service.dart';
 import '../../../models/applicant.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only inbox of job applications from the business website's
 /// careers page — same layout idea as RequestsPage: open applications on
@@ -71,7 +72,7 @@ class _ApplicantCard extends StatelessWidget {
 
   Future<void> _editNotes(BuildContext context) async {
     final controller = TextEditingController(text: applicant.ownerNotes);
-    final saved = await showDialog<bool>(
+    final saved = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Notes'),
@@ -92,7 +93,7 @@ class _ApplicantCard extends StatelessWidget {
   }
 
   Future<void> _delete(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete application?'),

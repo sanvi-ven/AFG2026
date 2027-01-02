@@ -15,6 +15,7 @@ import '../../../models/service_due.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'equipment_service_tab.dart';
 import 'service_common.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// the service checklist for one unit: start (what's due or a full
 /// baseline, plus hours), then tick tasks off. Everything saves as you go, so
@@ -332,7 +333,7 @@ class _ChecklistView extends StatelessWidget {
   final void Function(bool) onFinishing;
 
   Future<void> _discard(BuildContext context) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Discard this service?'),
@@ -359,7 +360,7 @@ class _ChecklistView extends StatelessWidget {
   }
 
   Future<void> _finish(BuildContext context) async {
-    final result = await showModalBottomSheet<_FinishInput>(
+    final result = await showAppSheet<_FinishInput>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -615,7 +616,7 @@ class _TaskCardState extends State<_TaskCard> {
 
   Future<String?> _askProblem(String existing) {
     final controller = TextEditingController(text: existing);
-    return showDialog<String>(
+    return showAppDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text("What's wrong?"),

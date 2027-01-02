@@ -35,6 +35,7 @@ import '../../../shared/widgets/list_filter_bar.dart';
 import '../../../shared/widgets/list_search_field.dart';
 import '../../../shared/widgets/quick_add_job_dialog.dart';
 import '../../../shared/widgets/sort_control.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// page for managing appointments, scheduled work, and calendar bookings
 class AppointmentsPage extends StatefulWidget {
@@ -118,7 +119,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
     }
     if (!mounted || jobs.isEmpty) return;
     if (jobs.length > 1) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showAppDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text('Invoice ${jobs.length} properties together?'),
@@ -211,7 +212,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   }
 
   Future<void> _archiveWork(ScheduledWork work) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Appointment'),
@@ -245,7 +246,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   }
 
   Future<void> _deleteWorkPermanently(ScheduledWork work) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Job Permanently'),
@@ -362,7 +363,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
   Future<void> _openQuickAddJob() async {
     final created =
-        await showDialog<bool>(context: context, builder: (_) => const QuickAddJobDialog());
+        await showAppDialog<bool>(context: context, builder: (_) => const QuickAddJobDialog());
     if (created == true && mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Job added to the schedule.')));
@@ -749,7 +750,7 @@ class _ScheduledWorkCardState extends State<_ScheduledWorkCard> {
   /// next mow is billed at the every-other-week rate) or for weather (no
   /// charge, nothing changes)
   Future<void> _skipMow() async {
-    final reason = await showDialog<String>(
+    final reason = await showAppDialog<String>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
         title: Text(
@@ -1208,7 +1209,7 @@ class _SeriesDetailPageState extends State<_SeriesDetailPage> {
   String? _archivingWorkId;
 
   Future<void> _cancelRemaining() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Cancel Remaining Occurrences'),
@@ -1247,7 +1248,7 @@ class _SeriesDetailPageState extends State<_SeriesDetailPage> {
   }
 
   Future<void> _archiveJob(ScheduledWork work) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Job'),

@@ -31,6 +31,7 @@ import '../../../models/time_entry.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/archived_badge.dart';
 import '../../../shared/widgets/csv_export_buttons.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 enum _ReportRange { thisWeek, thisMonth, allTime }
 
@@ -668,12 +669,12 @@ class _ExpensesTabState extends State<_ExpensesTab> {
   static final DateFormat _dateFormat = DateFormat('MMM d, yyyy');
 
   Future<void> _addExpense() async {
-    await showDialog<void>(
+    await showAppDialog<void>(
         context: context, builder: (_) => const _AddExpenseDialog());
   }
 
   Future<void> _confirmDelete(Expense expense) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Expense'),

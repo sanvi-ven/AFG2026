@@ -19,6 +19,7 @@ import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/get_directions_button.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
 import '../../equipment/presentation/equipment_basket_card.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// job detail + one-time completion form (start/end time, notes, before/after photos)
 class JobDetailPage extends StatefulWidget {
@@ -110,7 +111,7 @@ class _JobDetailPageState extends State<JobDetailPage> {
   /// this crew's route gets an "on the way" text with that ETA. Null = skip.
   Future<int?> _askMinutesToNextJob() {
     final controller = TextEditingController();
-    return showDialog<int>(
+    return showAppDialog<int>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Heading to the next job?'),
@@ -532,7 +533,7 @@ class _JobDetailPageState extends State<JobDetailPage> {
   }
 
   Future<void> _cancelBasket(BuildContext context, EquipmentBasket basket) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel basket'),

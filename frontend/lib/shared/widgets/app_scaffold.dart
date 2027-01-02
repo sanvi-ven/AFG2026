@@ -31,6 +31,7 @@ import '../../models/owner_settings.dart';
 import 'app_logo.dart';
 import 'feedback_dialog.dart';
 import 'legal_link.dart';
+import 'app_selection.dart';
 
 /// reusable app scaffold with navigation, sidebar, and header for business app
 class AppScaffold extends StatelessWidget {
@@ -93,51 +94,55 @@ class AppScaffold extends StatelessWidget {
             ),
             body: Row(
               children: [
-                SizedBox(
-                  width: 180,
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: role == 'owner'
-                            ? _OwnerGroupedSidebar(
-                                items: items,
-                                selectedRoute: selectedRoute,
-                                onSelectRoute: (route) => onDestinationSelected(
-                                    items.indexWhere((i) => i.route == route)),
-                              )
-                            : NavigationRail(
-                                selectedIndex:
-                                    selectedIndex < 0 ? 0 : selectedIndex,
-                                onDestinationSelected: onDestinationSelected,
-                                labelType: NavigationRailLabelType.all,
-                                destinations: [
-                                  for (final item in items)
-                                    NavigationRailDestination(
-                                      icon: item.route == AppRouter.dashboard
-                                          ? const AppLogo(
-                                              size: 20,
-                                              fallbackIcon: Icons.dashboard)
-                                          : Icon(item.icon),
-                                      selectedIcon: item.route ==
-                                              AppRouter.dashboard
-                                          ? const AppLogo(
-                                              size: 22,
-                                              fallbackIcon: Icons.dashboard)
-                                          : Icon(item.icon),
-                                      label: Text(item.label),
-                                    ),
-                                ],
-                              ),
-                      ),
-                      if (showSettings) ...[
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.settings_outlined),
-                          title: const Text('Settings'),
-                          onTap: () => _openSettingsDialog(context),
+                // menus aren't selectable: beside a page, a list with something
+                // under it stops Flutter from highlighting text in the page
+                SelectionContainer.disabled(
+                  child: SizedBox(
+                    width: 180,
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: role == 'owner'
+                              ? _OwnerGroupedSidebar(
+                                  items: items,
+                                  selectedRoute: selectedRoute,
+                                  onSelectRoute: (route) => onDestinationSelected(
+                                      items.indexWhere((i) => i.route == route)),
+                                )
+                              : NavigationRail(
+                                  selectedIndex:
+                                      selectedIndex < 0 ? 0 : selectedIndex,
+                                  onDestinationSelected: onDestinationSelected,
+                                  labelType: NavigationRailLabelType.all,
+                                  destinations: [
+                                    for (final item in items)
+                                      NavigationRailDestination(
+                                        icon: item.route == AppRouter.dashboard
+                                            ? const AppLogo(
+                                                size: 20,
+                                                fallbackIcon: Icons.dashboard)
+                                            : Icon(item.icon),
+                                        selectedIcon: item.route ==
+                                                AppRouter.dashboard
+                                            ? const AppLogo(
+                                                size: 22,
+                                                fallbackIcon: Icons.dashboard)
+                                            : Icon(item.icon),
+                                        label: Text(item.label),
+                                      ),
+                                  ],
+                                ),
                         ),
+                        if (showSettings) ...[
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.settings_outlined),
+                            title: const Text('Settings'),
+                            onTap: () => _openSettingsDialog(context),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
                 const VerticalDivider(width: 1),
@@ -173,7 +178,8 @@ class AppScaffold extends StatelessWidget {
           ),
           body: body,
           // owner: grouped, collapsible bar; client/employee: unchanged
-          bottomNavigationBar: role == 'owner'
+          bottomNavigationBar: SelectionContainer.disabled(
+              child: role == 'owner'
               ? _OwnerMobileNav(
                   items: items,
                   selectedRoute: selectedRoute,
@@ -202,7 +208,7 @@ class AppScaffold extends StatelessWidget {
                   ),
               ],
             ),
-          ),
+          )),
         );
       },
     );
@@ -230,7 +236,7 @@ class AppScaffold extends StatelessWidget {
       return;
     }
 
-    final saved = await showDialog<EmployeeProfile>(
+    final saved = await showAppDialog<EmployeeProfile>(
       context: context,
       builder: (_) => _EmployeeSettingsDialog(initialProfile: currentProfile),
     );
@@ -252,7 +258,7 @@ class AppScaffold extends StatelessWidget {
       return;
     }
 
-    final saved = await showDialog<ClientProfile>(
+    final saved = await showAppDialog<ClientProfile>(
       context: context,
       builder: (_) => _ClientSettingsDialog(initialProfile: currentProfile),
     );
@@ -273,7 +279,7 @@ class AppScaffold extends StatelessWidget {
         return;
       }
 
-      final saved = await showDialog<OwnerSettings>(
+      final saved = await showAppDialog<OwnerSettings>(
         context: context,
         builder: (_) => _OwnerSettingsDialog(initialSettings: settings),
       );
@@ -803,7 +809,7 @@ class _NotificationBell extends StatelessWidget {
 }
 
 Future<void> _confirmLogout(BuildContext context) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Log out'),
@@ -842,7 +848,7 @@ Future<void> _requestAccountDeletion(
   required String roleLabel,
   required String name,
 }) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Request account deletion'),
@@ -1507,7 +1513,7 @@ class _EmployeeSettingsDialogState extends State<_EmployeeSettingsDialog> {
                   child: OutlinedButton.icon(
                     onPressed: _isSaving
                         ? null
-                        : () => showDialog<void>(
+                        : () => showAppDialog<void>(
                               context: context,
                               builder: (_) => _EmployeePersonalInfoDialog(
                                   initialProfile: widget.initialProfile),

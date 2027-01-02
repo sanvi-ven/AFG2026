@@ -14,6 +14,7 @@ import '../../../models/equipment.dart';
 import '../../../models/equipment_service.dart';
 import '../../../models/service_due.dart';
 import '../../../models/service_record.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// shared pieces of the equipment service screens: who's acting, the combined
 /// data stream, status colours, and the hours / details dialogs.
@@ -238,7 +239,7 @@ Future<({double hours, bool correction})?> checkHoursEntry(
   }
   var correction = false;
   if (isOwner && previousHours != null && hours < previousHours) {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Lower than the last reading'),
@@ -280,7 +281,7 @@ Future<bool> showUpdateHoursDialog(
   required String role,
   required double? previousHours,
 }) async {
-  final saved = await showDialog<bool>(
+  final saved = await showAppDialog<bool>(
     context: context,
     builder: (_) => _UpdateHoursDialog(
       equipmentId: equipmentId,
@@ -524,7 +525,7 @@ Future<bool> showUnitDetailsDialog(
 }) async {
   final controllers = UnitDetailsControllers(unit);
   var saving = false;
-  final saved = await showDialog<bool>(
+  final saved = await showAppDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => AlertDialog(

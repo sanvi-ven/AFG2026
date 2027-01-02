@@ -13,6 +13,7 @@ import '../../../shared/utils/stream_cache.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'crew_points_page.dart';
 import 'crew_points_widgets.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// the owner's side of the Crew Points Program: score each day's crews,
 /// add bonuses and deductions, review call-outs and challenges, see the
@@ -197,7 +198,7 @@ class _ScoreDayTabState extends State<_ScoreDayTab> {
               seasonId: widget.season.id, day: dayKey, crews: previous.crews);
     }
     if (!mounted) return;
-    final result = await showDialog<List<PointsCrew>>(
+    final result = await showAppDialog<List<PointsCrew>>(
       context: context,
       builder: (_) => _CrewEditorDialog(
         season: widget.season,
@@ -217,7 +218,7 @@ class _ScoreDayTabState extends State<_ScoreDayTab> {
   }
 
   Future<void> _addPoints(List<PointsCrew> crews, {PointsCrew? crew}) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _AddPointsDialog(
         season: widget.season,
@@ -510,7 +511,7 @@ class _EventListTile extends StatelessWidget {
   final bool dense;
 
   Future<void> _confirmDelete(BuildContext context) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete these points?'),
@@ -1069,7 +1070,7 @@ class _ReviewTab extends StatelessWidget {
   Future<void> _resolve(
       BuildContext context, PointsChallenge challenge, bool upheld) async {
     final note = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(upheld ? 'Uphold the challenge?' : 'Deny the challenge?'),
@@ -1255,7 +1256,7 @@ class _StandingsTab extends StatelessWidget {
 
   Future<void> _toggleFinal(BuildContext context) async {
     final finalize = !season.isFinalized;
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(finalize ? 'Finalize the season?' : 'Unlock the season?'),
@@ -1406,7 +1407,7 @@ class _SeasonTab extends StatelessWidget {
         _SeasonForm(key: ValueKey(season.id), season: season),
         const SizedBox(height: 24),
         OutlinedButton.icon(
-          onPressed: () => showDialog<void>(
+          onPressed: () => showAppDialog<void>(
             context: context,
             builder: (_) => AlertDialog(
               title: const Text('New season'),

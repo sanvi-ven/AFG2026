@@ -4,6 +4,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/service_catalog_service.dart';
 import '../../../models/common_service.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only screen for viewing, adding, editing, and deleting the
 /// reusable "common services" catalog used when building estimates
@@ -14,14 +15,14 @@ class ServiceCatalogPage extends StatelessWidget {
   final String? authToken;
 
   Future<void> _addOrEdit(BuildContext context, {CommonService? existing}) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _CatalogEntryDialog(existing: existing),
     );
   }
 
   Future<void> _confirmDelete(BuildContext context, CommonService entry) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Common Service'),

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/services/internal_note_service.dart';
 import '../../core/state/employee_session.dart';
 import '../../models/internal_note.dart';
+import 'app_selection.dart';
 
 /// staff-only running log of notes attached to an Estimate, a
 /// ScheduledWork job, a request (lead) or a client — never mount this for role == 'client'. See
@@ -90,7 +91,7 @@ class _InternalNotesSectionState extends State<InternalNotesSection> {
   }
 
   Future<void> _deleteNote(InternalNote note) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Note'),

@@ -4,6 +4,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/checklist_template_service.dart';
 import '../../../models/checklist_template.dart';
 import '../../../shared/widgets/app_scaffold.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only screen for viewing, adding, editing, and deleting reusable
 /// job checklist templates
@@ -14,14 +15,14 @@ class ChecklistTemplatesPage extends StatelessWidget {
   final String? authToken;
 
   Future<void> _addOrEdit(BuildContext context, {ChecklistTemplate? existing}) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _ChecklistTemplateDialog(existing: existing),
     );
   }
 
   Future<void> _confirmDelete(BuildContext context, ChecklistTemplate template) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Checklist Template'),

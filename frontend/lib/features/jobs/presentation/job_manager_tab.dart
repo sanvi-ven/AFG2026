@@ -12,6 +12,7 @@ import '../../../models/team.dart';
 import '../../../shared/widgets/property_widgets.dart';
 import '../../../shared/widgets/get_directions_button.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only visual weekly calendar: long-press-drag a job chip to a
 /// different day/hour cell to reschedule it via [ScheduledWorkService.rescheduleWork].
@@ -104,7 +105,7 @@ class _JobManagerTabState extends State<JobManagerTab> {
   }
 
   void _showJobDetails(ScheduledWork job) {
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _JobDetailsSheet(job: job),
@@ -502,7 +503,9 @@ class _JobChip extends StatelessWidget {
         child: SizedBox(width: 130, child: chip),
       ),
       childWhenDragging: Opacity(opacity: 0.3, child: chip),
-      child: GestureDetector(onTap: onTap, child: chip),
+      // press and hold drags it, so it can't also select the text
+      child: SelectionContainer.disabled(
+          child: GestureDetector(onTap: onTap, child: chip)),
     );
   }
 }
@@ -594,7 +597,7 @@ class _NeedsSchedulingChip extends StatelessWidget {
         child: SizedBox(width: 130, child: chip),
       ),
       childWhenDragging: Opacity(opacity: 0.3, child: chip),
-      child: chip,
+      child: SelectionContainer.disabled(child: chip),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/services/estimate_link_service.dart';
 import '../../../core/services/estimate_pdf_service.dart';
 import '../../../models/estimate.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 final _when = DateFormat('MMM d, h:mm a');
 final _day = DateFormat('MMM d');
@@ -174,7 +175,7 @@ class QuoteLinkSection extends StatelessWidget {
 
 Future<bool> _confirm(BuildContext context,
     {required String title, required String body}) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
@@ -288,7 +289,7 @@ class _ClientApprovalBannerState extends State<ClientApprovalBanner> {
 /// edit the wording, send
 Future<void> showQuoteSendDialog(BuildContext context,
     {required Estimate estimate, bool newLink = false}) async {
-  final sent = await showDialog<String>(
+  final sent = await showAppDialog<String>(
     context: context,
     builder: (_) => _QuoteSendDialog(estimate: estimate, newLink: newLink),
   );

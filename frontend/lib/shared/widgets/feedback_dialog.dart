@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/router/app_router.dart';
 import '../../core/services/feedback_service.dart';
+import 'app_selection.dart';
 
 /// the "Send feedback" button's dialog: what got in the way or what the app
 /// couldn't do. Open to every signed-in role; the owner reads them all on
@@ -12,7 +13,7 @@ Future<void> showFeedbackDialog(
   required String area,
   String? authToken,
 }) {
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (_) => _FeedbackDialog(role: role, area: area, authToken: authToken),
   );

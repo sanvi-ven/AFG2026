@@ -9,6 +9,7 @@ import '../../../models/service_due.dart';
 import '../../../models/service_record.dart';
 import 'service_common.dart';
 import 'service_format.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// the Service tab on the equipment detail page: details, hours, start a
 /// service, what's due, and the unit's service history.
@@ -347,7 +348,7 @@ class _EquipmentServiceTabState extends State<EquipmentServiceTab> {
   }
 
   void _showTask(BuildContext context, ServiceTask task, ServiceTaskDue due) {
-    showModalBottomSheet<void>(
+    showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,

@@ -12,6 +12,7 @@ import '../../../shared/utils/stream_cache.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'crew_points_admin_page.dart';
 import 'crew_points_widgets.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// entry point for the Crew Points nav item: the owner gets the scoring
 /// tools, an employee gets the crew view
@@ -461,7 +462,7 @@ class _TodayCrew extends StatelessWidget {
 
   Future<void> _shoutOut(BuildContext context, List<PointsCrew> others) async {
     final me = this.me!;
-    final result = await showDialog<(PointsCrew, String)>(
+    final result = await showAppDialog<(PointsCrew, String)>(
       context: context,
       builder: (_) => _ShoutOutDialog(crews: others),
     );
@@ -1085,7 +1086,7 @@ class _MyActivity extends StatelessWidget {
       '${DateFormat('MMM d').format(event.date)}';
 
   Future<void> _challenge(BuildContext context, PointsEvent event) async {
-    final reason = await showDialog<String>(
+    final reason = await showAppDialog<String>(
       context: context,
       builder: (_) => _ChallengeDialog(summary: summaryOf(event)),
     );

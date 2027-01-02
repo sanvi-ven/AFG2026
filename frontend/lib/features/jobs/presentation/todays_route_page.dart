@@ -10,6 +10,7 @@ import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/get_directions_button.dart';
 import '../../../shared/widgets/quick_add_job_dialog.dart';
 import 'job_manager_tab.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only page: today's cross-team route list, plus a visual drag-and-drop
 /// weekly job manager for rescheduling.
@@ -67,7 +68,7 @@ class TodaysRoutePage extends StatelessWidget {
 
   Future<void> _openQuickAddJob(BuildContext context) async {
     final created =
-        await showDialog<bool>(context: context, builder: (_) => const QuickAddJobDialog());
+        await showAppDialog<bool>(context: context, builder: (_) => const QuickAddJobDialog());
     if (created == true && context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Job added to the schedule.')));

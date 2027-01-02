@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../../models/cash_discount.dart';
 import '../../../models/invoice.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// "How did they pay?" when marking an invoice paid. Returns the method
 /// (a CashDiscount.methodLabels key), or null on cancel. Shows what that
 /// method collects when the invoice carries a cash discount.
 Future<String?> showPaymentMethodDialog(BuildContext context, Invoice invoice) {
-  return showDialog<String>(
+  return showAppDialog<String>(
     context: context,
     builder: (_) => _PaymentMethodDialog(invoice: invoice),
   );

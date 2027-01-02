@@ -7,7 +7,7 @@ part of 'estimates_page.dart';
 /// sequence and everything that expects an estimate behind an invoice keeps
 /// working. Returns the new invoice id, or null if cancelled.
 Future<String?> showDirectInvoiceDialog(BuildContext context) {
-  return showDialog<String>(
+  return showAppDialog<String>(
     context: context,
     barrierDismissible: false,
     builder: (_) => const _DirectInvoiceDialog(),

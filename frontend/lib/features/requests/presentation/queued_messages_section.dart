@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/services/lead_outbox_service.dart';
 import '../../../models/queued_lead_message.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// messages Claude wrote to leads, waiting for the owner. Each one sends at
 /// its time unless the owner cancels it here.
@@ -72,7 +73,7 @@ class _QueuedCard extends StatelessWidget {
   Future<void> _edit(BuildContext context) async {
     final body = TextEditingController(text: message.body);
     final subject = TextEditingController(text: message.subject);
-    final saved = await showDialog<bool>(
+    final saved = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Edit message to ${message.leadName}'),

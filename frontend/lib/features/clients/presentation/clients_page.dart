@@ -11,6 +11,7 @@ import '../../../models/client_profile.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'client_places_editor.dart';
 import 'quick_add_client_dialog.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only page listing every client, including "dummy" (no-login) clients
 class ClientsPage extends StatefulWidget {
@@ -38,14 +39,14 @@ class _ClientsPageState extends State<ClientsPage> {
   }
 
   Future<void> _openEditDialog(ClientProfile profile) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _EditClientDialog(profile: profile),
     );
   }
 
   Future<void> _confirmArchive(ClientProfile profile) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Client'),
@@ -63,7 +64,7 @@ class _ClientsPageState extends State<ClientsPage> {
   }
 
   Future<void> _confirmDelete(ClientProfile profile) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Client Permanently'),
@@ -536,7 +537,7 @@ class _AutopayAgreementsButtonState extends State<_AutopayAgreementsButton> {
         return Align(
           alignment: Alignment.centerLeft,
           child: TextButton(
-            onPressed: () => showDialog<void>(
+            onPressed: () => showAppDialog<void>(
               context: context,
               builder: (dialogContext) => AlertDialog(
                 title: const Text('Autopay agreements'),
@@ -577,7 +578,7 @@ class _AutopayRowState extends State<_AutopayRow> {
   bool _busy = false;
 
   Future<void> _turnOff() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Turn off autopay?'),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/services/assistant_connection_service.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// Owner Settings → Connected Assistants: every assistant the owner has
 /// approved through AssistantAuthorizePage, with a Disconnect button that
@@ -11,7 +12,7 @@ class AssistantConnectionsDialog extends StatelessWidget {
   const AssistantConnectionsDialog({super.key});
 
   static Future<void> show(BuildContext context) =>
-      showDialog<void>(context: context, builder: (_) => const AssistantConnectionsDialog());
+      showAppDialog<void>(context: context, builder: (_) => const AssistantConnectionsDialog());
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +68,7 @@ class AssistantConnectionsDialog extends StatelessWidget {
   }
 
   Future<void> _disconnect(BuildContext context, AssistantConnection connection) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Disconnect ${connection.clientName}?'),

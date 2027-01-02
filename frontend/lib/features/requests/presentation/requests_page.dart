@@ -10,6 +10,7 @@ import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/comms_log_dialog.dart';
 import '../../../shared/widgets/internal_notes_section.dart';
 import 'queued_messages_section.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only inbox for triaging incoming work requests before they become estimates
 class RequestsPage extends StatelessWidget {
@@ -41,7 +42,7 @@ class RequestsPage extends StatelessWidget {
 
   Future<void> _decline(BuildContext context, Request request) async {
     final controller = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Decline Request'),

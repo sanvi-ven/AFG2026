@@ -48,6 +48,7 @@ import 'presentation/fall_cleanup_widgets.dart';
 import 'presentation/mowing_widgets.dart';
 import 'presentation/property_forms.dart';
 import 'presentation/quote_link_section.dart';
+import '../../shared/widgets/app_selection.dart';
 
 part 'direct_invoice_dialog.dart';
 
@@ -443,7 +444,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
       mowing = estimate.mowing!.copyWith(selection: picked);
     }
 
-    final result = await showDialog<_OwnerApprovalResult>(
+    final result = await showAppDialog<_OwnerApprovalResult>(
       context: context,
       builder: (_) => const _OwnerApprovalDialog(),
     );
@@ -857,7 +858,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _requestEstimateChanges(Estimate estimate) async {
-    final message = await showDialog<String>(
+    final message = await showAppDialog<String>(
       context: context,
       builder: (_) => const _RequestEstimateChangesDialog(),
     );
@@ -892,7 +893,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _reviseAndResendEstimate(Estimate estimate) async {
-    final revised = await showDialog<_ReviseEstimateResult>(
+    final revised = await showAppDialog<_ReviseEstimateResult>(
       context: context,
       builder: (_) => _ReviseEstimateDialog(
         estimateNumber: estimate.estimateNumber,
@@ -944,7 +945,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _editEstimate(Estimate estimate) async {
-    final result = await showDialog<_EditEstimateResult>(
+    final result = await showAppDialog<_EditEstimateResult>(
       context: context,
       builder: (_) => _EditPendingEstimateDialog(
         estimate: estimate,
@@ -1000,7 +1001,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// as a draft or send it to the client (the only way a draft reaches them)
   Future<void> _reviewDraft(Estimate draft, {bool inGroup = false}) async {
     final client = ClientProfileService.findIn(_knownClients, draft.clientId);
-    final result = await showDialog<_EditEstimateResult>(
+    final result = await showAppDialog<_EditEstimateResult>(
       context: context,
       builder: (_) => _EditPendingEstimateDialog(
         estimate: draft,
@@ -1139,7 +1140,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _deleteDraft(Estimate draft) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Delete draft ${draft.estimateNumber}?'),
@@ -1176,7 +1177,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   /// owner: pull a sent estimate the client hasn't answered back into
   /// drafts, hiding it from the client again
   Future<void> _moveBackToDraft(Estimate estimate) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Move ${estimate.estimateNumber} back to draft?'),
@@ -1264,13 +1265,13 @@ class _EstimatesPageState extends State<EstimatesPage> {
       pickedTime.minute,
     );
 
-    final recurrence = await showDialog<_RecurrenceChoice>(
+    final recurrence = await showAppDialog<_RecurrenceChoice>(
       context: context,
       builder: (_) => const _RecurrenceDialog(),
     );
     if (recurrence == null || !mounted) return;
 
-    final checklistTemplate = await showDialog<ChecklistTemplate>(
+    final checklistTemplate = await showAppDialog<ChecklistTemplate>(
       context: context,
       builder: (_) => const _ChecklistTemplatePickerDialog(),
     );
@@ -1284,7 +1285,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     final others = _alsoToSchedule(estimate);
     var together = false;
     if (others.isNotEmpty) {
-      final answer = await showDialog<bool>(
+      final answer = await showAppDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Schedule the other properties too?'),
@@ -1414,7 +1415,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
     final others = _alsoToSchedule(estimate);
     var together = others.isNotEmpty;
     var sendNotice = true;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -1551,7 +1552,7 @@ class _EstimatesPageState extends State<EstimatesPage> {
   }
 
   Future<void> _archiveEstimate(Estimate estimate) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Estimate'),

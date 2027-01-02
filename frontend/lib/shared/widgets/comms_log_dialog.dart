@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/comms_entry.dart';
+import 'app_selection.dart';
 
 /// the texts, calls and emails with someone, as logged in Anchor. Read-only:
 /// replies happen in Quo or the info@ inbox (or through Claude).
@@ -10,7 +11,7 @@ Future<void> showCommsLogDialog(
   required String title,
   required Stream<List<CommsEntry>> entries,
 }) {
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),

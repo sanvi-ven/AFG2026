@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.repositories.firestore_repository import FirestoreRepository
+from app.services import estimate_templates as templates
 
 BUSINESS_TZ = ZoneInfo("America/New_York")
 
@@ -188,7 +189,8 @@ def _team_names() -> dict[str, str]:
 def _services(doc: dict) -> list[dict]:
     rows = doc.get("services") or []
     return [
-        {"name": _str(s.get("name")), "price": s.get("price")}
+        {"name": _str(s.get("name")), "description": _str(s.get("description")), "price": s.get("price")}
+        | {k: s.get(k) for k in ("quantity", "unit", "unitPrice") if s.get(k) not in (None, "")}
         | ({"propertyId": _str(s.get("propertyId")), "propertyAddress": _str(s.get("propertyAddress"))}
            if s.get("propertyId") else {})
         for s in rows
@@ -209,6 +211,9 @@ def _client_out(doc: dict) -> dict:
         "properties": client_properties(doc),
         "smsOptIn": bool(doc.get("sms_opt_in", doc.get("smsOptIn", False))),
         "hasLogin": bool(_str(doc.get("uid"))),
+        "mowingBilling": _str(doc.get("mowing_billing")) or "per_mow",
+        "autoSendInvoices": doc.get("auto_send_invoices") is not False,
+        "createdAt": _iso(doc.get("createdAt") or doc.get("created_at")),
         "archived": bool(doc.get("archived", False)),
     }
 
@@ -218,9 +223,13 @@ def _job_out(doc: dict, names: dict[str, str], teams: dict[str, str]) -> dict:
     team_id = _str(doc.get("teamId"))
     return {
         "id": _str(doc.get("id")),
+        "estimateId": _str(doc.get("estimateId")) or None,
         "estimateNumber": _str(doc.get("estimateNumber")),
         "clientId": client_id,
         "clientName": names.get(client_id, client_id),
+        "jobType": _str(doc.get("jobType")) or None,
+        "skipReason": _str(doc.get("skipReason")) or None,
+        "paymentHold": bool(doc.get("paymentHold", False)),
         "scheduledDate": _iso(doc.get("scheduledDate")),
         "status": _str(doc.get("status")) or "scheduled",
         "address": _str(doc.get("address")),
@@ -238,6 +247,27 @@ def _job_out(doc: dict, names: dict[str, str], teams: dict[str, str]) -> dict:
     }
 
 
+def _estimate_total(doc: dict) -> Any:
+    """derived like the app's Estimate.total: the stored one goes stale when
+    a client picks their options"""
+    try:
+        return templates.estimate_total(doc)
+    except (templates.TemplateError, TypeError, ValueError, KeyError):
+        return doc.get("total", 0)
+
+
+def _approval_out(doc: dict) -> Optional[dict]:
+    """who approved it and how (never the signature itself)"""
+    client = doc.get("clientApproval")
+    if isinstance(client, dict):
+        return {"by": "client", "name": _str(client.get("name")), "at": _iso(client.get("at")),
+                "signed": bool(client.get("signed")), "agreedToPolicy": bool(client.get("agreedToPolicy"))}
+    if doc.get("approvedByOwner"):
+        return {"by": "owner", "method": _str(doc.get("ownerApprovalMethod")) or None,
+                "note": _str(doc.get("ownerApprovalNote")) or None, "at": _iso(doc.get("ownerApprovedAt"))}
+    return None
+
+
 def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
     client_id = _str(doc.get("clientId"))
     return {
@@ -247,7 +277,7 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         "clientName": names.get(client_id, client_id),
         "type": _str(doc.get("type")) or "standard",
         "status": _str(doc.get("status")) or "pending",
-        "total": doc.get("total", 0),
+        "total": _estimate_total(doc),
         "services": _services(doc),
         # one property for the whole estimate; null when each line has its own
         "propertyId": _str(doc.get("propertyId")) or None,
@@ -258,6 +288,11 @@ def _estimate_out(doc: dict, names: dict[str, str]) -> dict:
         "isScheduled": bool(doc.get("isScheduled", False)),
         "convertedToInvoice": bool(doc.get("convertedToInvoice", False)),
         "discount": doc.get("discount") if isinstance(doc.get("discount"), dict) else None,
+        "cashDiscountPercent": doc.get("cashDiscountPercent"),
+        "approval": _approval_out(doc),
+        "sentAt": _iso(doc.get("sentAt")),
+        "revisionNumber": doc.get("revisionNumber"),
+        "secondVisitInvoiceId": doc.get("secondVisitInvoiceId"),
         "createdBy": _str(doc.get("createdBy")) or None,
         # 'direct_invoice': an invoice made without a client-approved estimate
         # (or, while status is 'draft', an invoice draft); invoiceNumber is
@@ -282,6 +317,7 @@ def _invoice_is_overdue(doc: dict) -> bool:
 
 def _invoice_out(doc: dict, names: dict[str, str]) -> dict:
     client_id = _str(doc.get("clientId"))
+    online = doc.get("onlinePayment") if isinstance(doc.get("onlinePayment"), dict) else None
     return {
         "origin": _str(doc.get("origin")) or None,
         "sourceEstimateId": doc.get("sourceEstimateId"),
@@ -292,6 +328,23 @@ def _invoice_out(doc: dict, names: dict[str, str]) -> dict:
         "status": _str(doc.get("status")) or "pending",
         "total": doc.get("total", 0),
         "overdue": _invoice_is_overdue(doc),
+        "services": _services(doc),
+        "notes": _str(doc.get("notes")),
+        "terms": _str(doc.get("terms")),
+        "propertyId": _str(doc.get("propertyId")) or None,
+        "propertyAddress": _str(doc.get("propertyAddress")) or None,
+        "cashDiscountPercent": doc.get("cashDiscountPercent"),
+        "paymentMethod": _str(doc.get("paymentMethod")) or None,
+        "amountPaid": doc.get("amountPaid"),
+        "paidAt": _iso(doc.get("paidAt")),
+        "onlinePayment": ({"status": _str(online.get("status")), "method": _str(online.get("method")) or None,
+                           "amount": online.get("amount"), "reason": _str(online.get("reason")) or None,
+                           "refunded": online.get("refunded"), "disputed": bool(online.get("disputed"))}
+                          if online else None),
+        "autopayStatus": _str(doc.get("autopayStatus")) or None,
+        "autopayChargeOn": _iso(doc.get("autopayChargeOn")),
+        "lastSentAt": _iso(doc.get("lastSentAt")),
+        "lastSentVia": _str(doc.get("lastSentVia")) or None,
         "createdAt": _iso(doc.get("createdAt")),
         "lastReminderSentAt": _iso(doc.get("lastReminderSentAt")),
         "archived": bool(doc.get("archived", False)),
@@ -312,6 +365,7 @@ def _request_out(doc: dict) -> dict:
         "preferredContact": _str(doc.get("preferredContact")) or None,
         "smsOptIn": bool(doc.get("smsOptIn", False)),
         "photoCount": len(doc.get("photoUrls") or []),
+        "photoUrls": [_str(u) for u in doc.get("photoUrls") or [] if isinstance(u, str)],
         "contact": {k: (_iso(v) if isinstance(v, datetime) else v)
                     for k, v in (doc.get("contact") or {}).items()} or None,
         "declineReason": _str(doc.get("declineReason")) or None,
@@ -386,6 +440,9 @@ def get_client(client_id: str) -> dict:
     client["recentEstimates"] = [_estimate_out(e, names) for e in _newest_first(repo("estimates"))[:10]]
     client["recentInvoices"] = [_invoice_out(i, names) for i in _newest_first(repo("invoices"))[:10]]
     client["internalNotes"] = _notes_for("client", client_id)
+    from app.services.assistant_read_service import client_billing
+
+    client.update(client_billing(client_id))
     return client
 
 

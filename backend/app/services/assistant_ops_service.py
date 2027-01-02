@@ -827,5 +827,7 @@ def list_job_completion_forms(start: Optional[str] = None, end: Optional[str] = 
     return [{"jobId": _str(f.get("workId") or f.get("id")), "submittedBy": _str(f.get("submittedByName")),
              "submittedAt": _iso(f.get("createdAt")), "startTime": _iso(f.get("startTime")),
              "endTime": _iso(f.get("endTime")), "notes": _clip(_str(f.get("notes")), 1000),
-             "photoCount": len(f.get("beforePhotoUrls") or []) + len(f.get("afterPhotoUrls") or [])}
+             "photoCount": len(f.get("beforePhotoUrls") or []) + len(f.get("afterPhotoUrls") or []),
+             "beforePhotoUrls": [_str(u) for u in f.get("beforePhotoUrls") or []],
+             "afterPhotoUrls": [_str(u) for u in f.get("afterPhotoUrls") or []]}
             for f in _newest_first(forms)]

@@ -6,6 +6,7 @@ import '../../../core/services/equipment_reservation_service.dart';
 import '../../../models/equipment_basket.dart';
 import '../../../models/equipment_reservation.dart';
 import 'equipment_basket_card.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only schedule view: a day-grouped list of active reservations for a
 /// selected day, with prev/next-day controls and a "Today" reset. Reservations
@@ -49,7 +50,7 @@ class _EquipmentScheduleTabState extends State<EquipmentScheduleTab> {
   }
 
   Future<void> _cancelReservation(EquipmentReservation reservation) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel reservation'),
@@ -107,7 +108,7 @@ class _EquipmentScheduleTabState extends State<EquipmentScheduleTab> {
   }
 
   Future<void> _cancelBasket(EquipmentBasket basket) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Cancel basket'),

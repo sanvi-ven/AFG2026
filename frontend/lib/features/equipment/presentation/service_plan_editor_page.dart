@@ -9,6 +9,7 @@ import '../../../models/equipment_service.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'service_common.dart';
 import 'service_format.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only: a unit's service plan. Drag to reorder, switch tasks on and
 /// off, tap one to edit, add new ones, or copy the whole plan to another unit.
@@ -73,7 +74,7 @@ class _ServicePlanEditorPageState extends State<ServicePlanEditorPage> {
   Future<void> _copy(EquipmentItem current) async {
     final items = await EquipmentService.watchAll().first;
     if (!mounted) return;
-    final target = await showDialog<({String id, int unit})>(
+    final target = await showAppDialog<({String id, int unit})>(
       context: context,
       builder: (_) => _CopyDialog(
         items: items.where((i) => i.isEquipment).toList(),

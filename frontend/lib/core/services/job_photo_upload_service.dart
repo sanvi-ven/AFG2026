@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 import '../config/app_config.dart';
+import '../../shared/widgets/app_selection.dart';
 
 /// uploads before/after job-completion photos through the backend, which
 /// forwards them to Cloudinary (the Cloudinary API secret can't live in the
@@ -59,7 +60,7 @@ class JobPhotoUploadService {
   /// the normal photo sheet (camera roll, files, or camera); "Take photo"
   /// goes straight to the camera.
   static Future<ImageSource?> pickPhotoSource(BuildContext context) {
-    return showModalBottomSheet<ImageSource>(
+    return showAppSheet<ImageSource>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(

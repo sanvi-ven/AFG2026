@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// the owner's notes for Claude's automatic replies to leads. Every reply
 /// includes this text (backend lead_autoreply_service.py reads
@@ -8,7 +9,7 @@ class AutoReplyInstructionsDialog extends StatefulWidget {
   const AutoReplyInstructionsDialog({super.key});
 
   static Future<void> show(BuildContext context) =>
-      showDialog(context: context, builder: (_) => const AutoReplyInstructionsDialog());
+      showAppDialog(context: context, builder: (_) => const AutoReplyInstructionsDialog());
 
   @override
   State<AutoReplyInstructionsDialog> createState() => _AutoReplyInstructionsDialogState();

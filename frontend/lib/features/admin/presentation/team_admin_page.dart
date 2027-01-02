@@ -31,6 +31,7 @@ import '../../../shared/widgets/app_scaffold.dart';
 import '../../../shared/widgets/archived_badge.dart';
 import '../../../shared/widgets/contract_status_badge.dart';
 import '../../../shared/widgets/csv_export_buttons.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// owner-only admin hub: employee roster, teams, invite codes,
 /// submitted job completion reports, and time entry review
@@ -96,7 +97,7 @@ class _EmployeesTab extends StatefulWidget {
 
 class _EmployeesTabState extends State<_EmployeesTab> {
   Future<void> _confirmArchive(EmployeeProfile employee) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Employee'),
@@ -120,7 +121,7 @@ class _EmployeesTabState extends State<_EmployeesTab> {
   }
 
   Future<void> _sendPasswordReset(EmployeeProfile employee) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Send password reset?'),
@@ -141,7 +142,7 @@ class _EmployeesTabState extends State<_EmployeesTab> {
         authToken: authToken,
       );
       if (!mounted) return;
-      await showDialog<void>(
+      await showAppDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(result.emailSent ? 'Reset link sent' : 'Email failed to send'),
@@ -567,7 +568,7 @@ class _TeamsTabState extends State<_TeamsTab> {
 
   Future<void> _renameTeam(Team team) async {
     final controller = TextEditingController(text: team.name);
-    final newName = await showDialog<String>(
+    final newName = await showAppDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Rename team'),
@@ -684,7 +685,7 @@ class _InviteCodesTabState extends State<_InviteCodesTab> {
   }
 
   Future<void> _confirmDelete(InviteCode code) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete Invite Code'),
@@ -1032,7 +1033,7 @@ class _TimeEntriesTab extends StatelessWidget {
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
-                          onTap: () => showDialog<void>(
+                          onTap: () => showAppDialog<void>(
                             context: context,
                             builder: (_) => _EditTimeEntryDialog(
                                 entry: entry, employee: employee),
@@ -1245,7 +1246,7 @@ class _ContractsTabState extends State<_ContractsTab> {
       EmployeeProfile employee, void Function(bool? isMinorOverride) onDecided) async {
     bool? isMinorOverride;
     if (employee.dateOfBirth == null) {
-      isMinorOverride = await showDialog<bool>(
+      isMinorOverride = await showAppDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (_) => AlertDialog(
@@ -1314,7 +1315,7 @@ class _ContractsTabState extends State<_ContractsTab> {
   }
 
   Future<void> _uploadPaperContract(EmployeeProfile employee) async {
-    final asPdf = await showDialog<bool>(
+    final asPdf = await showAppDialog<bool>(
       context: context,
       builder: (_) => SimpleDialog(
         title: const Text('Upload signed contract'),
@@ -1367,7 +1368,7 @@ class _ContractsTabState extends State<_ContractsTab> {
   /// owner action: withdraw the contract entirely (it and any amendments
   /// are deleted); "Issue contract" or an upload can replace it later
   Future<void> _cancelContract(EmployeeProfile employee, EmploymentContract contract) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Cancel Contract'),
@@ -1407,7 +1408,7 @@ class _ContractsTabState extends State<_ContractsTab> {
   Future<void> _resendContract(EmployeeProfile employee, EmploymentContract contract) async {
     final hasSignatures =
         contract.employeeSignature != null || contract.guardianSignature != null;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Re-send Contract'),
@@ -1468,7 +1469,7 @@ class _ContractsTabState extends State<_ContractsTab> {
   }
 
   Future<void> _draftAmendment(EmploymentContract contract) async {
-    final draft = await showDialog<_AmendmentDraft>(
+    final draft = await showAppDialog<_AmendmentDraft>(
       context: context,
       builder: (_) => _DraftAmendmentDialog(contract: contract),
     );

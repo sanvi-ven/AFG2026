@@ -7,6 +7,7 @@ import '../../../models/equipment.dart';
 import '../../../models/equipment_service.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'service_common.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// the owner's shopping list of parts, grouped by status, with a running
 /// total of what's still to buy.
@@ -38,7 +39,7 @@ class _PartsBody extends StatelessWidget {
   Future<void> _edit(BuildContext context, PartToBuy? part) async {
     final items = await EquipmentService.watchAll().first;
     if (!context.mounted) return;
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _PartDialog(
         part: part,
@@ -48,7 +49,7 @@ class _PartsBody extends StatelessWidget {
   }
 
   Future<void> _delete(BuildContext context, PartToBuy part) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete part?'),

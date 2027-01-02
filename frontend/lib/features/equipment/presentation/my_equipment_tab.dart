@@ -7,6 +7,7 @@ import '../../../core/state/employee_session.dart';
 import '../../../models/equipment_basket.dart';
 import '../../../models/equipment_reservation.dart';
 import 'equipment_basket_card.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// employee-only view of their own reservations, split into "Current &
 /// Upcoming" (active, ending in the future) and "Past" (active but already
@@ -149,7 +150,7 @@ Future<void> _returnBasket(BuildContext context, EquipmentBasket basket) async {
 }
 
 Future<void> _cancelBasket(BuildContext context, EquipmentBasket basket) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Cancel basket'),

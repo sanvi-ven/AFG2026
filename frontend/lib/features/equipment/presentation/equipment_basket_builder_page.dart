@@ -11,6 +11,7 @@ import '../../../models/equipment_kit.dart';
 import '../../../models/scheduled_work.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'equipment_item_picker_dialog.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// build a basket: optionally start from a saved kit, add/remove equipment
 /// and supply items with quantities, pick one shared date/time window, and
@@ -139,7 +140,7 @@ class _EquipmentBasketBuilderPageState
   }
 
   Future<void> _addItem() async {
-    final item = await showDialog<EquipmentItem>(
+    final item = await showAppDialog<EquipmentItem>(
       context: context,
       builder: (_) => const EquipmentItemPickerDialog(),
     );

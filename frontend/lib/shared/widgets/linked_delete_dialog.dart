@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../core/services/linked_delete_service.dart';
+import 'app_selection.dart';
 
 /// "Delete INV-0042?" with everything that will also be deleted. True = yes.
 Future<bool> confirmLinkedDelete(
     BuildContext context, LinkedDelete plan) async {
   final also = plan.alsoDeleted;
   final blocker = plan.blocker;
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(blocker == null

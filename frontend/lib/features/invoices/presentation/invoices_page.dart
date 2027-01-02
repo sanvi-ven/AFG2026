@@ -29,6 +29,7 @@ import '../../../shared/widgets/linked_delete_dialog.dart';
 import '../../../shared/widgets/list_filter_bar.dart';
 import '../../../shared/widgets/list_search_field.dart';
 import '../../../shared/widgets/sort_control.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// page for viewing and managing invoices with pdf download and payment tracking
 class InvoicesPage extends StatefulWidget {
@@ -184,7 +185,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
       });
 
   Future<void> _archiveInvoice(Invoice invoice) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Archive Invoice'),

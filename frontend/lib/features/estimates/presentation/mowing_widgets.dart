@@ -11,6 +11,7 @@ import '../../../core/router/app_router.dart';
 import '../../../models/legal_document.dart';
 import '../../../models/invoice.dart';
 import '../../../models/mowing.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 String _money(double value) => '\$${value.toStringAsFixed(2)}';
 
@@ -456,7 +457,7 @@ Future<MowingSelection?> showMowingSelectionDialog(
   required MowingDetails details,
   required String confirmLabel,
 }) {
-  return showDialog<MowingSelection>(
+  return showAppDialog<MowingSelection>(
     context: context,
     builder: (_) =>
         _MowingSelectionDialog(details: details, confirmLabel: confirmLabel),

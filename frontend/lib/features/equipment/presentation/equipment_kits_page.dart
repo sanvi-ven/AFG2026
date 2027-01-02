@@ -7,6 +7,7 @@ import '../../../models/equipment.dart';
 import '../../../models/equipment_kit.dart';
 import '../../../shared/widgets/app_scaffold.dart';
 import 'equipment_item_picker_dialog.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 /// list/create/edit/delete equipment kits (preset lists like "Mowing setup").
 /// Open to any staff — owner or employee — matching this app's equipment/teams
@@ -24,14 +25,14 @@ class EquipmentKitsPage extends StatelessWidget {
   }
 
   Future<void> _addOrEdit(BuildContext context, {EquipmentKit? existing}) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (_) => _KitDialog(existing: existing, createdByName: _actorName()),
     );
   }
 
   Future<void> _confirmDelete(BuildContext context, EquipmentKit kit) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete kit'),
@@ -151,7 +152,7 @@ class _KitDialogState extends State<_KitDialog> {
   }
 
   Future<void> _addItem() async {
-    final item = await showDialog<EquipmentItem>(
+    final item = await showAppDialog<EquipmentItem>(
       context: context,
       builder: (_) => const EquipmentItemPickerDialog(),
     );

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/services/employee_availability_service.dart';
 import '../../../models/employee_availability.dart';
+import '../../../shared/widgets/app_selection.dart';
 
 enum _DayAction { markAllDay, setTimeRange, remove }
 
@@ -55,7 +56,7 @@ class _EmployeeAvailabilityCalendarState extends State<EmployeeAvailabilityCalen
   }
 
   Future<void> _openOptions(DateTime day, EmployeeAvailability existing) async {
-    final action = await showModalBottomSheet<_DayAction>(
+    final action = await showAppSheet<_DayAction>(
       context: context,
       builder: (_) => _DayOptionsSheet(availability: existing),
     );
@@ -66,7 +67,7 @@ class _EmployeeAvailabilityCalendarState extends State<EmployeeAvailabilityCalen
         await _markAllDay(day);
         break;
       case _DayAction.setTimeRange:
-        final result = await showDialog<_TimeRangeResult>(
+        final result = await showAppDialog<_TimeRangeResult>(
           context: context,
           builder: (_) => _TimeRangeDialog(day: day, existing: existing),
         );
